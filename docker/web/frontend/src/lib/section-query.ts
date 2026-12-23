@@ -20,6 +20,7 @@ import {
   type ComponentSortKey,
   type SortDir,
 } from "./components";
+import type { CheckKind } from "./conformance";
 import { LICENSE_TIER_ORDER, type LicenseRiskTier } from "./licenses";
 import type { RouteQuery } from "./route";
 import type { VulnSortKey } from "./vulns";
@@ -30,7 +31,7 @@ export type VulnSort = { key: VulnSortKey; dir: SortDir };
 /** The Vulnerabilities table opens worst-first; that ordering needs no query. */
 export const DEFAULT_VULN_SORT: VulnSort = { key: "severity", dir: "desc" };
 
-const COMPONENT_SORT_KEYS: ComponentSortKey[] = ["name", "version", "type", "scope", "risk"];
+const COMPONENT_SORT_KEYS: ComponentSortKey[] = ["name", "version", "type", "scope", "risk", "dependents"];
 const VULN_SORT_KEYS: VulnSortKey[] = ["severity", "cvss", "epss", "nvdSeverity"];
 
 /** Boolean filters travel as `1`; absent means off. */
@@ -41,6 +42,11 @@ const COMPONENT_FLAGS = {
   eol: "eolOnly",
   outdated: "outdatedOnly",
   licensecheck: "licenseUnclear",
+  nolicense: "noLicense",
+  noversion: "noVersion",
+  nopurl: "noPurl",
+  nosupplier: "noSupplier",
+  nohash: "noHash",
 } as const satisfies Record<string, keyof ComponentFilters>;
 
 function dirOf(v: string | undefined, fallback: SortDir): SortDir {
@@ -114,4 +120,50 @@ export function licensesFromQuery(query: RouteQuery | undefined): {
 } {
   const found = LICENSE_TIER_ORDER.find((x) => x === query?.tier);
   return { tier: found ?? "" };
+}
+
+/** A "View in Dependencies" jump: which package to expand to and focus. Only
+ *  ever set by another section routing in (see `NextApp.handleFilterPick`);
+ *  the Dependencies panel itself never writes this back to the URL, so there
+ *  is no matching `dependenciesToQuery`. The query is built directly by the
+ *  section that originates the jump, the same way `q`/`severity`/`tier` are. */
+export function dependenciesFromQuery(
+  query: RouteQuery | undefined,
+): { name: string; version?: string } | null {
+  const name = query?.q;
+  if (!name) return null;
+  return query?.version ? { name, version: query.version } : { name };
+}
+
+/** The four kinds a Conformance chip can name. */
+const CONFORMANCE_KINDS: readonly CheckKind[] = ["actionable", "review", "na", "pass"];
+
+/**
+ * The Conformance screen opens on the checks a reader can act on, or on all of
+ * them when there are none. `kind=all` in the URL is the explicit "no chip", so
+ * a link can name a view that differs from the screen's own start.
+ */
+export function conformanceFromQuery(
+  query: RouteQuery | undefined,
+  defaultKind: CheckKind | null,
+  counts?: Record<CheckKind, number>,
+): { kind: CheckKind | null; term: string } {
+  const raw = query?.kind;
+  const named = CONFORMANCE_KINDS.find((k) => k === raw);
+  // A kind this document has no checks of would open on an empty list: use the start.
+  const usable = named && (!counts || counts[named] > 0) ? named : undefined;
+  const kind = raw === "all" ? null : (usable ?? defaultKind);
+  return { kind, term: query?.q ?? "" };
+}
+
+/** The inverse: a chip that is the screen's own start is left out. */
+export function conformanceToQuery(
+  kind: CheckKind | null,
+  term: string,
+  defaultKind: CheckKind | null,
+): RouteQuery {
+  const q: Record<string, string> = {};
+  if (kind !== defaultKind) q.kind = kind ?? "all";
+  if (term) q.q = term;
+  return q;
 }

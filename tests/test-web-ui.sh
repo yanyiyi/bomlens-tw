@@ -32,7 +32,7 @@ cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$WORK"; }
 trap cleanup EXIT
 
 echo "== starting server.py standalone (SBOM_OUTPUT_DIR=$OUT, port $PORT) =="
-# An extra --mount scan target, as scan-sbom.sh --ui --mount would pass it:
+# An extra --mount scan target, as bomlens.sh --ui --mount would pass it:
 # "<container path>|<host path>" (one per line). A bogus second entry must be
 # dropped with a warning, not break startup.
 SCANROOT="$WORK/scanroot"; mkdir -p "$SCANROOT/etc"
@@ -57,8 +57,8 @@ done
 
 echo "== capabilities + results contract =="
 caps=$(curl -fsS "$BASE/capabilities" 2>/dev/null)
-if echo "$caps" | python3 -c "import sys,json;d=json.load(sys.stdin);assert all(k in d for k in('firmware','docker','scanoss','aibom','firmwareSibling','aibomSibling','deepCve','deepCveSibling','version'))" 2>/dev/null; then
-    pass "/capabilities reports firmware, docker, scanoss, aibom, deepCve (+ sibling) flags and the image version"
+if echo "$caps" | python3 -c "import sys,json;d=json.load(sys.stdin);assert all(k in d for k in('firmware','docker','scanoss','aibom','firmwareSibling','aibomSibling','deepCve','deepCveSibling','reachability','version'))" 2>/dev/null; then
+    pass "/capabilities reports firmware, docker, scanoss, aibom, deepCve (+ sibling), reachability flags and the image version"
 else
     fail "/capabilities missing expected keys" "$caps"
 fi
@@ -78,6 +78,115 @@ assert roots == [{'path': os.environ['SCANROOT'], 'hostPath': '/host/mounted'}],
 else
     fail "/capabilities scanRoots wrong" "$caps"
 fi
+
+echo "== folder info, same-name check and cancelled rows =="
+mkdir -p "$SCANROOT/proj" "$SCANROOT/multi/a" "$SCANROOT/multi/b" "$WORK/elsewhere"
+echo '<project><version>3.2.1</version></project>' > "$SCANROOT/proj/pom.xml"
+echo '{}' > "$SCANROOT/multi/a/package.json"
+echo '{}' > "$SCANROOT/multi/b/package.json"
+ln -s "$WORK/elsewhere" "$SCANROOT/escape"
+info=$(curl -fsS "$BASE/project-info?source=rootfs-dir&target=$SCANROOT/proj" 2>/dev/null)
+if echo "$info" | python3 -c "import sys,json;d=json.load(sys.stdin);assert d['version']=='3.2.1' and d['versionFrom']=='pom.xml' and d['hasManifest'] is True and d['subProjects']==[], d" 2>/dev/null; then
+    pass "/project-info reads the version from the folder's pom.xml"
+else
+    fail "/project-info version" "$info"
+fi
+info=$(curl -fsS "$BASE/project-info?source=rootfs-dir&target=$SCANROOT/multi" 2>/dev/null)
+if echo "$info" | python3 -c "import sys,json;d=json.load(sys.stdin);assert d['hasManifest'] is False and d['subProjects']==['a','b'], d" 2>/dev/null; then
+    pass "/project-info lists the projects a manifest-less folder would merge"
+else
+    fail "/project-info sub-projects" "$info"
+fi
+mkdir -p "$SCANROOT/both" "$SCANROOT/kts" "$SCANROOT/linked"
+echo '<project/>' > "$SCANROOT/both/pom.xml"; echo "" > "$SCANROOT/both/build.gradle"
+echo "" > "$SCANROOT/kts/build.gradle.kts"
+ln -s "$SCANROOT/both/pom.xml" "$SCANROOT/linked/pom.xml"
+bt() { curl -fsS "$BASE/project-info?source=rootfs-dir&target=$SCANROOT/$1" | python3 -c "import sys,json;print(json.dumps(json.load(sys.stdin)['buildTools'],sort_keys=True))"; }
+if [ "$(bt both)" = '{"gradle": true, "maven": true}' ] && [ "$(bt kts)" = '{"gradle": true, "maven": false}' ] \
+   && [ "$(bt proj)" = '{"gradle": false, "maven": true}' ] && [ "$(bt multi)" = '{"gradle": false, "maven": false}' ] \
+   && [ "$(bt linked)" = '{"gradle": false, "maven": false}' ]; then
+    pass "/project-info buildTools reports pom.xml and build.gradle(.kts) directly in the folder, not through a link"
+else
+    fail "/project-info buildTools" "both=$(bt both) kts=$(bt kts) proj=$(bt proj) multi=$(bt multi) linked=$(bt linked)"
+fi
+info=$(curl -fsS "$BASE/project-info?source=rootfs-dir&target=$SCANROOT/proj" 2>/dev/null)
+if echo "$info" | python3 -c "import sys,json;d=json.load(sys.stdin);assert d['otherScanRunning'] is False and 'engineMemoryLowGb' not in d, d" 2>/dev/null; then
+    pass "/project-info adds no memory warning when the engine cannot be asked"
+else
+    fail "/project-info without an engine" "$info"
+fi
+# The memory warning against a fake docker: 3 GiB warns, 4 GiB and an unreadable answer do not,
+# a folder without Maven or Gradle never asks, and a running scan is reported.
+mkdir -p "$WORK/memfake"
+cat > "$WORK/memfake/docker" <<'STUB'
+#!/bin/sh
+[ "$1" = info ] || exit 1
+[ -n "$FAKE_MEM" ] && { echo "$FAKE_MEM"; exit 0; }
+exit 1
+STUB
+chmod +x "$WORK/memfake/docker"
+touch "$WORK/memfake/sock"
+mem_check() {  # mem_check <MemTotal bytes or empty> -> prints the advisory as JSON
+    PATH="$WORK/memfake:$PATH" SBOM_DOCKER_SOCK="$WORK/memfake/sock" FAKE_MEM="$1" \
+        SBOM_OUTPUT_DIR="$OUT" python3 -I - "$ROOT_DIR" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+print(json.dumps(server.prescan_advisory({"buildTools": {"maven": True, "gradle": False}}), sort_keys=True))
+print(json.dumps(server.prescan_advisory({"buildTools": {"maven": False, "gradle": False}}), sort_keys=True))
+server._scan_active.add("x_1")
+print(json.dumps(server.prescan_advisory({"buildTools": {"maven": False, "gradle": True}}), sort_keys=True))
+PY
+}
+m3=$(mem_check 3221225472); m4=$(mem_check 4294967296); mx=$(mem_check "")
+if [ "$(echo "$m3" | sed -n 1p)" = '{"engineMemoryLowGb": 3, "otherScanRunning": false}' ] \
+   && [ "$(echo "$m3" | sed -n 2p)" = '{"otherScanRunning": false}' ] \
+   && [ "$(echo "$m3" | sed -n 3p)" = '{"engineMemoryLowGb": 3, "otherScanRunning": true}' ] \
+   && [ "$(echo "$m4" | sed -n 1p)" = '{"otherScanRunning": false}' ] \
+   && [ "$(echo "$mx" | sed -n 1p)" = '{"otherScanRunning": false}' ]; then
+    pass "the pre-scan check warns below 3.5 GiB of engine memory for Maven or Gradle only, and reports a running scan"
+else
+    fail "pre-scan memory advisory" "3GiB=$m3 4GiB=$m4 unreadable=$mx"
+fi
+for bad in "$SCANROOT/escape" "$SCANROOT/../elsewhere" "/etc" "../../etc" "$SCANROOT/nope"; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --get --data-urlencode "target=$bad" --data-urlencode "source=rootfs-dir" "$BASE/project-info")
+    [ "$code" = "404" ] || fail "/project-info answered $code for $bad"
+done
+pass "/project-info refuses a link out, .., a system path and a missing folder"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://evil.example" "$BASE/project-info?source=current-dir")
+[ "$code" = "403" ] && pass "/project-info checks the request origin" || fail "/project-info origin check answered $code"
+
+mkdir -p "$OUT/exist_1.0"
+echo '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"exist","version":"1.0"}},"components":[]}' > "$OUT/exist_1.0/exist_1.0_bom.json"
+ex=$(curl -fsS "$BASE/scan-exists?project=exist&version=1.0" 2>/dev/null)
+ne=$(curl -fsS "$BASE/scan-exists?project=nothere&version=1.0" 2>/dev/null)
+if echo "$ex" | python3 -c "import sys,json;assert json.load(sys.stdin)['exists'] is True" 2>/dev/null \
+   && echo "$ne" | python3 -c "import sys,json;assert json.load(sys.stdin)['exists'] is False" 2>/dev/null; then
+    pass "/scan-exists says whether a finished scan of that name is in the results"
+else
+    fail "/scan-exists" "$ex $ne"
+fi
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/scan-exists?project=&version=1")
+[ "$code" = "400" ] && pass "/scan-exists needs a project and a version" || fail "/scan-exists without a project answered $code"
+
+mkdir -p "$OUT/.cancelled"
+echo '{"project":"gone","version":"2.0","source":"scan-target-src","sourceLabel":"/h/gone","cancelledAt":1700000000}' > "$OUT/.cancelled/gone_2.0.json"
+if curl -fsS "$BASE/scans" 2>/dev/null | python3 -c "
+import sys, json
+rows = [r for r in json.load(sys.stdin) if r['id'] == 'gone_2.0']
+assert len(rows) == 1 and rows[0]['cancelled'] is True and rows[0]['components'] == 0 and rows[0]['project'] == 'gone', rows
+" 2>/dev/null; then
+    pass "/scans lists a cancelled scan from its record, with no run folder"
+else
+    fail "/scans cancelled row missing"
+fi
+curl -fsS -X POST "$BASE/scan-delete?id=gone_2.0" >/dev/null 2>&1
+if [ ! -e "$OUT/.cancelled/gone_2.0.json" ]; then
+    pass "deleting a cancelled row removes its record"
+else
+    fail "cancelled record survived scan-delete"
+fi
+rm -rf "$OUT/exist_1.0" "$OUT/.cancelled" "$SCANROOT/proj" "$SCANROOT/multi" "$SCANROOT/escape"
 
 echo "== sibling docker-run dispatch is allowlist-guarded =="
 # Firmware/AI scans hand the job to a dedicated image via a sibling `docker run`.
@@ -185,6 +294,20 @@ assert not any(a.endswith(":/host-output") for a in args), args
 assert ("HOST_OUTPUT_DIR=%s" % run_out) in args, args
 assert args[args.index("-w") + 1] == run_out, args
 
+# The extra CA bundle path is forwarded by name; the file itself reaches the
+# sibling through --volumes-from.
+captured.clear()
+os.environ["BOMLENS_EXTRA_CA_CERTS"] = "/bomlens-ca/extra.pem"
+try:
+    server.run_sibling_scan(
+        "ghcr.io/sktelecom/bomlens-aibom:1.5.0", "AIBOM", run_out,
+        lambda ln: None, model_id="openai/clip",
+    )
+finally:
+    del os.environ["BOMLENS_EXTRA_CA_CERTS"]
+_ca = captured["args"]
+assert any(_ca[i] == "-e" and _ca[i + 1] == "BOMLENS_EXTRA_CA_CERTS" for i in range(len(_ca) - 1)), _ca
+
 # Cancel support: a valid container_name reaches docker run as a `--name`
 # (so a cancelled scan can be stopped); an invalid one is dropped, not smuggled.
 captured.clear()
@@ -230,6 +353,19 @@ _a = captured["args"]
 assert "MODE=ANALYZE" in _a, _a
 assert ("ANALYZE_SBOM=%s" % up_file) in _a, _a
 assert not any(x.startswith("TARGET_FILE=") for x in _a), _a
+assert "YOCTO_FROM_BUILD=true" not in _a, _a
+# A document found in a Yocto build directory keeps that mark in the sibling.
+_saved_args = list(_a)
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"DEEP_CVE": "true", "GENERATE_SECURITY": "true", "YOCTO_FROM_BUILD": "true"},
+)
+assert rc == 0, rc
+assert "YOCTO_FROM_BUILD=true" in captured["args"], captured["args"]
+captured["args"] = _saved_args
+_a = _saved_args
 assert "DEEP_CVE=true" in _a, _a
 assert "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0" in _a, _a
 # DEEP_CVE is NOT forwarded when off (kept out of the argv entirely).
@@ -268,6 +404,56 @@ assert not any(x.startswith("TARGET_FILE=") for x in _a), _a
 assert not any(x.startswith("TARGET_DIR=") for x in _a), _a
 assert not any(x.startswith("TARGET_IMAGE=") for x in _a), _a
 assert not any(x.startswith("ANALYZE_SBOM=") for x in _a), _a
+assert not any(x.startswith("DECLARED_COMPONENTS_") for x in _a), _a
+
+# Declared components on the deep CVE sibling. --no-components on a source
+# scan is forwarded as the fixed literal; an operator's own
+# DECLARED_COMPONENTS_* in this server's environment never is.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "DECLARED_COMPONENTS_SKIP": "1"},
+)
+assert rc == 0 and "DECLARED_COMPONENTS_SKIP=1" in captured["args"], captured["args"]
+os.environ["DECLARED_COMPONENTS_SKIP"] = "1"
+os.environ["DECLARED_COMPONENTS_FILES"] = "/etc/passwd"
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root, extra_env={"DEEP_CVE": "true"},
+)
+assert rc == 0, rc
+assert not any(x.startswith("DECLARED_COMPONENTS_") for x in captured["args"]), captured["args"]
+assert "DECLARED_COMPONENTS_SKIP" not in (captured["env"] or {}), "operator SKIP reached the sibling env"
+# A Yocto document with a staged declaration file: its fixed path in the run
+# folder and the fixed label are forwarded; the operator's FILES is not.
+os.makedirs(run_out, exist_ok=True)
+staged = os.path.join(run_out, server.DECLARED_COPY_NAME)
+open(staged, "w").write("{}")
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"DEEP_CVE": "true", "YOCTO_FROM_BUILD": "true",
+               "DECLARED_COMPONENTS_FILES": staged,
+               "DECLARED_COMPONENTS_LABELS": "anything the request said"},
+)
+assert rc == 0, rc
+_a = captured["args"]
+assert ("DECLARED_COMPONENTS_FILES=%s" % staged) in _a, _a
+assert ("DECLARED_COMPONENTS_LABELS=%s" % server.DECLARED_YOCTO_LABEL) in _a, _a
+assert not any(x == "DECLARED_COMPONENTS_SKIP=1" for x in _a), _a
+# Without a request value the operator's /etc/passwd is not forwarded.
+captured.clear()
+server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"DEEP_CVE": "true", "YOCTO_FROM_BUILD": "true"},
+)
+assert not any(x.startswith("DECLARED_COMPONENTS_") for x in captured["args"]), captured["args"]
+os.remove(staged)
+del os.environ["DECLARED_COMPONENTS_SKIP"], os.environ["DECLARED_COMPONENTS_FILES"]
 
 captured.clear()
 rc = server.run_sibling_scan(
@@ -363,6 +549,82 @@ rc = server.run_sibling_scan(
 assert rc == 0, rc
 assert not any(x.startswith("SOURCE_ROOT_HOST=") for x in captured["args"]), captured["args"]
 
+# Deep license with deep CVE: the licence scan this server ran first is
+# handed to the deep-cve sibling as its exit code and start time, re-formatted;
+# a malformed value is not forwarded.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "DEEP_LICENSE": "true", "BOMLENS_DEEP_LICENSE_RC": "6",
+               "BOMLENS_DEEP_LICENSE_STARTED": "2026-01-02T03:04:05Z"},
+)
+assert rc == 0, rc
+assert "BOMLENS_DEEP_LICENSE_RC=6" in captured["args"], captured["args"]
+assert "BOMLENS_DEEP_LICENSE_STARTED=2026-01-02T03:04:05Z" in captured["args"], captured["args"]
+captured.clear()
+server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "BOMLENS_DEEP_LICENSE_RC": "0; rm -rf /",
+               "BOMLENS_DEEP_LICENSE_STARTED": "now"},
+)
+assert not any(x.startswith("BOMLENS_DEEP_LICENSE_") for x in captured["args"]), captured["args"]
+# run_deep_license_first runs deep-license.sh here (scancode stubbed) and
+# leaves the exit code and start time in env for the sibling.
+import tempfile as _tf, os as _os, re
+_dl_src = _tf.mkdtemp(); _dl_out = _tf.mkdtemp(); _dl_bin = _tf.mkdtemp()
+open(_os.path.join(_dl_src, "LICENSE"), "w").write("MIT License\n")
+_stub = _os.path.join(_dl_bin, "scancode")
+open(_stub, "w").write('#!/bin/bash\nout=""\nwhile [ $# -gt 0 ]; do case "$1" in --json-pp) out="$2"; shift 2 ;; *) shift ;; esac; done\necho \'{"files":[]}\' > "$out"\n')
+_os.chmod(_stub, 0o755)
+_dl_env = {"PATH": _os.environ.get("PATH", ""), "BOMLENS_SCANCODE": _stub}
+_dl_rc = server.run_deep_license_first(_dl_src, _dl_out, "My App", "1.0", _dl_env, lambda ln: None)
+assert _dl_rc == 0 and _dl_env["BOMLENS_DEEP_LICENSE_RC"] == "0", (_dl_rc, _dl_env)
+assert _os.path.isfile(_os.path.join(_dl_out, "My_App_1.0_scancode.json"))
+assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", _dl_env["BOMLENS_DEEP_LICENSE_STARTED"])
+assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", _dl_env["BOMLENS_DEEP_LICENSE_ENDED"])
+captured.clear()
+server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "DEEP_LICENSE": "true", "BOMLENS_DEEP_LICENSE_RC": "0",
+               "BOMLENS_DEEP_LICENSE_STARTED": "2026-01-02T03:04:05Z",
+               "BOMLENS_DEEP_LICENSE_ENDED": "2026-01-02T03:09:05Z"},
+)
+assert "BOMLENS_DEEP_LICENSE_ENDED=2026-01-02T03:09:05Z" in captured["args"], captured["args"]
+# Cancel during the licence scan: scancode prints nothing, so the cancel is
+# polled, not read per line. The whole process group is ended (the stub's own
+# child included) within the grace period, and no exit code is handed on.
+import time as _time, signal as _signal
+_slow = _os.path.join(_dl_bin, "scancode-slow")
+_kid = _os.path.join(_dl_bin, "kid.pid")
+open(_slow, "w").write('#!/bin/bash\ntrap "" TERM\nsleep 60 &\necho $! > "%s"\nwait\n' % _kid)
+_os.chmod(_slow, 0o755)
+_saved_grace = server.CANCEL_GRACE_SECONDS
+server.CANCEL_GRACE_SECONDS = 2
+_c_env = {"PATH": _os.environ.get("PATH", ""), "BOMLENS_SCANCODE": _slow}
+_t0 = _time.monotonic()
+_beats = []
+_c_rc = server.run_deep_license_first(_dl_src, _dl_out, "My App", "1.0", _c_env, lambda ln: None,
+                                      cancel=lambda: _time.monotonic() - _t0 > 1.5,
+                                      heartbeat=lambda: _beats.append(1))
+_elapsed = _time.monotonic() - _t0
+server.CANCEL_GRACE_SECONDS = _saved_grace
+assert _c_rc is None and "BOMLENS_DEEP_LICENSE_RC" not in _c_env, (_c_rc, _c_env)
+assert _elapsed < 10, _elapsed
+_kpid = int(open(_kid).read().strip())
+_gone = False
+for _i in range(20):
+    try:
+        _os.kill(_kpid, 0)
+    except ProcessLookupError:
+        _gone = True
+        break
+    _time.sleep(0.1)
+assert _gone, "the licence scan's child process is still running"
+assert not _os.path.exists(_os.path.join(_dl_out, "My_App_1.0_scancode.json"))
+
 # Vendored-OSS identification (SCANOSS) can ride the same SOURCE sibling: the
 # flag is forwarded verbatim, and a credential goes by NAME ONLY, never as its
 # value, mirroring API_KEY/HF_TOKEN.
@@ -390,6 +652,28 @@ rc = server.run_sibling_scan(
 assert rc == 0, rc
 assert not any(x.startswith("IDENTIFY_VENDORED") for x in captured["args"]), captured["args"]
 assert not any(x.startswith("SCANOSS_API_KEY") for x in captured["args"]), captured["args"]
+# Hub lookup of the referenced models: source scans only, token by NAME ONLY.
+captured.clear()
+os.environ["HF_TOKEN"] = "hf-secret-should-not-appear"
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "MODEL_RESOLVE": "true"},
+)
+assert rc == 0, rc
+_a = captured["args"]
+assert "MODEL_RESOLVE=true" in _a and "HF_TOKEN" in _a, _a
+assert "hf-secret-should-not-appear" not in " ".join(_a), "HF token leaked onto the argv"
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "IMAGE", run_out,
+    lambda ln: None, target_image=target_image,
+    extra_env={"DEEP_CVE": "true", "MODEL_RESOLVE": "true"},
+)
+assert rc == 0, rc
+assert not any(x.startswith("MODEL_RESOLVE") for x in captured["args"]), captured["args"]
+assert "HF_TOKEN" not in captured["args"], captured["args"]
+del os.environ["HF_TOKEN"]
 
 # Path-safety regression: SOURCE_ROOT / TARGET_DIR outside every allowed scan
 # root (SRC_DIR, UPLOAD_DIR, ALLOWED_SCAN_ROOTS) is refused before any docker
@@ -420,9 +704,9 @@ rc = server.run_sibling_scan(
 )
 assert rc == -1 and "args" not in captured, (rc, captured)
 
-# Opt-in OSV (includeOsv): the firmware path sets the two control env vars and
-# they are forwarded to the sibling as exactly two fixed -e literals. AIBOM and
-# the default (off) firmware path must NOT carry them.
+# The retired firmware OSV option: the cve-bin-tool control vars are never
+# forwarded to a sibling, on the firmware path or any other, even if present
+# in extra_env.
 captured.clear()
 rc = server.run_sibling_scan(
     "ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run_out,
@@ -430,19 +714,8 @@ rc = server.run_sibling_scan(
     extra_env={"CVE_BIN_TOOL_DISABLE_SOURCES": "GAD", "CVE_BIN_TOOL_MODE": "online"},
 )
 assert rc == 0, rc
-assert "CVE_BIN_TOOL_DISABLE_SOURCES=GAD" in captured["args"], captured["args"]
-assert "CVE_BIN_TOOL_MODE=online" in captured["args"], captured["args"]
-
-# Default firmware (no opt-in) forwards neither var -> offline-bundle default.
-captured.clear()
-rc = server.run_sibling_scan(
-    "ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run_out,
-    lambda ln: None, upload_file=up_file,
-)
-assert rc == 0, rc
 assert not any(a.startswith("CVE_BIN_TOOL_") for a in captured["args"]), captured["args"]
 
-# AIBOM never carries the OSV control vars even if present in extra_env.
 captured.clear()
 rc = server.run_sibling_scan(
     "ghcr.io/sktelecom/bomlens-aibom:1.5.0", "AIBOM", run_out,
@@ -479,6 +752,260 @@ rc = server.run_sibling_scan(
 )
 assert rc == 0, rc
 assert not any(a.startswith("AI_USAGE_CONTEXT") for a in captured["args"]), captured["args"]
+
+# The dataset-source walk limits are operator environment variables: forwarded
+# to the AIBOM sibling only as whole numbers, never as raw text.
+_saved_ds = {k: os.environ.get(k) for k in ("AIBOM_DATASET_DEPTH", "AIBOM_DATASET_MAX_LOOKUPS")}
+os.environ["AIBOM_DATASET_DEPTH"] = "0"
+os.environ["AIBOM_DATASET_MAX_LOOKUPS"] = "5; rm -rf /"
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-aibom:1.5.0", "AIBOM", run_out,
+    lambda ln: None, model_id="openai/clip",
+)
+assert rc == 0, rc
+assert "AIBOM_DATASET_DEPTH=0" in captured["args"], captured["args"]
+assert not any(a.startswith("AIBOM_DATASET_MAX_LOOKUPS") for a in captured["args"]), captured["args"]
+for _k, _v in _saved_ds.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+
+# CONFORMANCE_PROFILE reaches the deep-cve sibling ANALYZE runs on when the base
+# image lacks grype: a missed forward would silently re-grade a submission
+# under review against the wrong thresholds. Forwarded only as one of the two
+# recognized values, same allowlist rule as AI_USAGE_CONTEXT above.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"CONFORMANCE_PROFILE": "skt-submission"},
+)
+assert rc == 0, rc
+assert "CONFORMANCE_PROFILE=skt-submission" in captured["args"], captured["args"]
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"CONFORMANCE_PROFILE": "bogus; rm -rf /"},
+)
+assert rc == 0, rc
+assert not any(a.startswith("CONFORMANCE_PROFILE") for a in captured["args"]), captured["args"]
+
+# CYCLONEDX_SPEC_VERSION (the form's CycloneDX version) reaches a sibling the
+# same way: only as 1.6 or 1.7, and nothing at all for any other value.
+for _sv in ("1.6", "1.7"):
+    captured.clear()
+    rc = server.run_sibling_scan(
+        "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+        lambda ln: None, upload_file=up_file,
+        extra_env={"CYCLONEDX_SPEC_VERSION": _sv},
+    )
+    assert rc == 0, rc
+    assert "CYCLONEDX_SPEC_VERSION=%s" % _sv in captured["args"], captured["args"]
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"CYCLONEDX_SPEC_VERSION": "1.7; rm -rf /"},
+)
+assert rc == 0, rc
+assert not any(a.startswith("CYCLONEDX_SPEC_VERSION") for a in captured["args"]), captured["args"]
+
+# PURL/LICENSE/HASH/FIELD_MIN_PCT: an operator's environment variable on this
+# server's own container (docs/reference/docker-image.md), not a request field
+# -- so _pct_env reads os.environ directly, and the test sets it there too
+# (not via extra_env, which run_sibling_scan merges in as if it were a request
+# field). A missed forward would silently re-grade a scan against the default
+# thresholds instead of the operator's own, the same class of bug as
+# CONFORMANCE_PROFILE above.
+_PCT_VARS = ("PURL_MIN_PCT", "LICENSE_MIN_PCT", "HASH_MIN_PCT", "FIELD_MIN_PCT")
+for _v in _PCT_VARS:
+    os.environ[_v] = "77"
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+)
+assert rc == 0, rc
+for _v in _PCT_VARS:
+    assert ("%s=77" % _v) in captured["args"], (_v, captured["args"])
+for _v in _PCT_VARS:
+    del os.environ[_v]
+
+# Unset -> not forwarded at all (validate-sbom.sh's own default applies).
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+)
+assert rc == 0, rc
+assert not any(a.startswith(_PCT_VARS) for a in captured["args"]), captured["args"]
+
+# A bad value (non-numeric, or numeric but out of 0-100) is dropped, not
+# forwarded as-is -- validate-sbom.sh's `--argjson` would crash the whole
+# conformance step on the non-numeric one.
+for _bad in ("abc", "150", "-5", "12.5", ""):
+    os.environ["PURL_MIN_PCT"] = _bad
+    captured.clear()
+    rc = server.run_sibling_scan(
+        "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+        lambda ln: None, upload_file=up_file,
+    )
+    assert rc == 0, rc
+    assert not any(a.startswith("PURL_MIN_PCT") for a in captured["args"]), (_bad, captured["args"])
+    del os.environ["PURL_MIN_PCT"]
+
+# DEEP_LICENSE and BYTE_STABLE: plain New scan checkboxes the request already
+# sets on the in-process env dict (server's own env.update above), not an
+# operator environment variable like the four PCT vars -- so the test drives
+# them via extra_env, the same way CONFORMANCE_PROFILE above does. A missed
+# forward would silently drop a checkbox the reader just turned on.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_LICENSE": "true", "BYTE_STABLE": "true"},
+)
+assert rc == 0, rc
+assert "DEEP_LICENSE=true" in captured["args"], captured["args"]
+assert "BYTE_STABLE=true" in captured["args"], captured["args"]
+
+# Off (or simply not set) forwards the explicit "false", not silence -- a
+# missing key must not fall back to _bool_env's default-true.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+)
+assert rc == 0, rc
+assert "DEEP_LICENSE=false" in captured["args"], captured["args"]
+assert "BYTE_STABLE=false" in captured["args"], captured["args"]
+
+# ANALYZE_CPE_INDEX: the Analyze form's opt-in toggle, read like DEEP_LICENSE.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+    extra_env={"ANALYZE_CPE_INDEX": "true"},
+)
+assert rc == 0, rc
+assert "ANALYZE_CPE_INDEX=true" in captured["args"], captured["args"]
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ANALYZE", run_out,
+    lambda ln: None, upload_file=up_file,
+)
+assert rc == 0, rc
+assert "ANALYZE_CPE_INDEX=false" in captured["args"], captured["args"]
+
+# SECURITY_ENRICH/ENRICH_MALICIOUS: an operator's own container environment
+# (docs/reference/cli.md, docs/reference/docker-image.md), not a request
+# field -- same as the PCT vars, forwarded via extra_env the way
+# run_sibling_scan's caller passes its own os.environ.copy()-based env
+# through. Both default on and must reach the sibling explicitly off when the
+# operator turned them off (e.g. air-gapped, no EPSS/KEV/malicious lookup);
+# a missed forward would silently re-enable them only in the sibling.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"SECURITY_ENRICH": "false", "ENRICH_MALICIOUS": "false"},
+)
+assert rc == 0, rc
+assert "SECURITY_ENRICH=false" in captured["args"], captured["args"]
+assert "ENRICH_MALICIOUS=false" in captured["args"], captured["args"]
+
+# Unset (or any other value) forwards the explicit default "true" -- the
+# missing-key case _bool_env is meant for, unlike DEEP_LICENSE/BYTE_STABLE.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+)
+assert rc == 0, rc
+assert "SECURITY_ENRICH=true" in captured["args"], captured["args"]
+assert "ENRICH_MALICIOUS=true" in captured["args"], captured["args"]
+
+# STALENESS_ENRICH: same operator-environment story, but opt-in (default off)
+# like DEEP_LICENSE/BYTE_STABLE -- on must be explicit, and unset must forward
+# the explicit "false", not silence.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"STALENESS_ENRICH": "true"},
+)
+assert rc == 0, rc
+assert "STALENESS_ENRICH=true" in captured["args"], captured["args"]
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+)
+assert rc == 0, rc
+assert "STALENESS_ENRICH=false" in captured["args"], captured["args"]
+
+# REACHABILITY: the scan form's Go reachability toggle, opt-in like
+# DEEP_LICENSE -- on must be explicit, unset forwards the explicit "false".
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"REACHABILITY": "true"},
+)
+assert rc == 0, rc
+assert "REACHABILITY=true" in captured["args"], captured["args"]
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+)
+assert rc == 0, rc
+assert "REACHABILITY=false" in captured["args"], captured["args"]
+
+# SECURITY_NVD_VERIFY + NVD_API_KEY: opt-in, meaningful only alongside
+# DEEP_CVE (gated the same way scan-security.sh gates scan-nvd-cpe.py). The
+# key is a secret, forwarded by NAME ONLY like SCANOSS_API_KEY above -- never
+# inlined as NVD_API_KEY=value.
+NVD_SENTINEL = "nvd_sentinel_do_not_leak_7c2e"
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "SECURITY_NVD_VERIFY": "true", "NVD_API_KEY": NVD_SENTINEL},
+)
+assert rc == 0, rc
+_a = captured["args"]
+assert "SECURITY_NVD_VERIFY=true" in _a, _a
+assert "NVD_API_KEY" in _a and not any(x.startswith("NVD_API_KEY=") for x in _a), _a
+assert not any(NVD_SENTINEL in a for a in _a), "NVD_API_KEY value leaked into argv"
+assert (captured["env"] or {}).get("NVD_API_KEY") == NVD_SENTINEL, "subprocess env must carry the key for name-only -e"
+
+# SECURITY_NVD_VERIFY without DEEP_CVE -> not forwarded (the version filter it
+# controls never runs outside a deep-cve scan).
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"SECURITY_NVD_VERIFY": "true", "NVD_API_KEY": NVD_SENTINEL},
+)
+assert rc == 0, rc
+assert not any(x.startswith("SECURITY_NVD_VERIFY") for x in captured["args"]), captured["args"]
+assert not any(x == "NVD_API_KEY" for x in captured["args"]), captured["args"]
+
+# SECURITY_NVD_VERIFY off (default) with DEEP_CVE on -> stays out of the argv,
+# and no key is forwarded without it.
+captured.clear()
+rc = server.run_sibling_scan(
+    "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out,
+    lambda ln: None, source_root=src_root,
+    extra_env={"DEEP_CVE": "true", "NVD_API_KEY": NVD_SENTINEL},
+)
+assert rc == 0, rc
+assert not any(x.startswith("SECURITY_NVD_VERIFY") for x in captured["args"]), captured["args"]
+assert not any(x == "NVD_API_KEY" for x in captured["args"]), captured["args"]
 
 # HF_TOKEN: inherited from THIS container's environment (never posted to the UI)
 # and forwarded by name only, so the secret stays out of the docker-run argv.
@@ -544,34 +1071,59 @@ rc = server.run_sibling_scan(
 )
 assert rc == -1 and "args" not in captured, (rc, captured)
 
-# Firmware CVE-DB progress markers become a `progress` channel call (clamped
-# 0..100); everything else stays a plain log line. A missing progress handler
-# falls back to log so older callers keep working.
-logs = []; progs = []
-server._emit_or_log("[firmware-cvedb-progress] 42%", logs.append, progs.append)
-server._emit_or_log("[firmware-cvedb-progress] 250%", logs.append, progs.append)
-server._emit_or_log("regular build line", logs.append, progs.append)
-server._emit_or_log("[firmware-cvedb-progress] 10%", logs.append, None)
-assert progs == [42, 100], progs
-assert logs == ["regular build line", "[firmware-cvedb-progress] 10%"], logs
-
-# Deep-cve NVD-verification progress markers get their own channel
-# (on_deepcve_progress), separate from the firmware CVE-DB one above — a
-# missing on_deepcve_progress falls back to log the same way.
-logs = []; progs = []; deep_progs = []
-server._emit_or_log("[deep-cve-progress] 7%", logs.append, progs.append, deep_progs.append)
-server._emit_or_log("[deep-cve-progress] 150%", logs.append, progs.append, deep_progs.append)
-server._emit_or_log("[firmware-cvedb-progress] 5%", logs.append, progs.append, deep_progs.append)
-server._emit_or_log("regular build line", logs.append, progs.append, deep_progs.append)
-server._emit_or_log("[deep-cve-progress] 20%", logs.append, progs.append, None)
+# Deep-cve NVD-verification progress markers become an on_deepcve_progress
+# call (clamped 0..100); a missing handler falls back to log. The retired
+# firmware CVE-DB marker is no longer parsed and stays a plain log line.
+logs = []; deep_progs = []
+server._emit_or_log("[deep-cve-progress] 7%", logs.append, deep_progs.append)
+server._emit_or_log("[deep-cve-progress] 150%", logs.append, deep_progs.append)
+server._emit_or_log("[firmware-cvedb-progress] 5%", logs.append, deep_progs.append)
+server._emit_or_log("regular build line", logs.append, deep_progs.append)
+server._emit_or_log("[deep-cve-progress] 20%", logs.append, None)
 assert deep_progs == [7, 100], deep_progs
-assert progs == [5], progs
-assert logs == ["regular build line", "[deep-cve-progress] 20%"], logs
+assert logs == ["[firmware-cvedb-progress] 5%", "regular build line", "[deep-cve-progress] 20%"], logs
 PY
 then
     pass "sibling dispatch allowlists image/mode/model-id and sanitizes env (no flag/shell injection)"
 else
     fail "sibling dispatch guard failed (see assertion above)"
+fi
+
+echo "== scan-stream log/error cleanup: ANSI stripped, git failures classified =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+# A colored notice (cdxgen and friends) must reach on_log with the CSI
+# sequences gone, not just the ESC byte: this codebase saw a real case where
+# only the ESC byte was dropped upstream, leaving literal "[1;35m...[0m".
+logs = []
+server._emit_or_log("\x1b[1;35mNotice: something\x1b[0m", logs.append)
+assert logs == ["Notice: something"], logs
+server._emit_or_log("plain line, no color", logs.append)
+assert logs[-1] == "plain line, no color", logs
+
+# git failure classification: only the two patterns this codebase has actually
+# confirmed (missing/private repo, network) get a key; anything else is None,
+# and the caller then falls back to showing the raw text unclassified.
+assert server._classify_git_failure(
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+) == "run.errorGitNotFoundOrPrivate"
+assert server._classify_git_failure(
+    "remote: Repository not found."
+) == "run.errorGitNotFoundOrPrivate"
+assert server._classify_git_failure(
+    "fatal: unable to access '...': Could not resolve host: github.com"
+) == "run.errorGitNetwork"
+assert server._classify_git_failure("fatal: some other git error entirely") is None
+assert server._classify_git_failure("") is None
+assert server._classify_git_failure(None) is None
+PY
+then
+    pass "ANSI stripped from scan log lines, git failures classified into i18n keys"
+else
+    fail "scan-stream log/error cleanup failed (see assertion above)"
 fi
 
 echo "== safe_extract_zip rejects members that are unsafe once bind-mounted onto Windows =="
@@ -773,6 +1325,213 @@ else
     fail "/spdx-export idempotent case failed" "$spdx_body"
 fi
 
+echo '{"@graph":[]}' > "$OUT/spdxrun_1.0/spdxrun_1.0_bom.spdx-3.0.json"
+spdx3_body=$(curl -fsS "$BASE/spdx-export?id=spdxrun_1.0&version=3.0.1" 2>/dev/null)
+if echo "$spdx3_body" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+assert d['name'] == 'spdxrun_1.0_bom.spdx-3.0.json', d
+assert any(f['name'] == d['name'] for f in d['results']), d
+" 2>/dev/null; then
+    pass "/spdx-export?version=3.0.1 returns the software export under its own name"
+else
+    fail "/spdx-export?version=3.0.1 failed" "$spdx3_body"
+fi
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx-export?id=spdxrun_1.0&version=9")
+[ "$code" = "400" ] && pass "/spdx-export rejects an unknown version (400)" || fail "/spdx-export unknown version returned $code"
+
+mkdir -p "$OUT/spdxai_1.0"
+echo '{"bomFormat":"CycloneDX"}' > "$OUT/spdxai_1.0/spdxai_1.0_bom.json"
+echo '{"source":"ai-model"}' > "$OUT/spdxai_1.0/$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import server;print(server.SCANMETA_NAME)' "$ROOT_DIR/docker/web")"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx-export?id=spdxai_1.0&version=3.0.1")
+[ "$code" = "400" ] && pass "/spdx-export refuses the software 3.0.1 export for an AI scan (400)" || fail "/spdx-export AI scan returned $code"
+
+echo "== SPDX 3.0.1 AI document and the publisher's declaration =="
+# The document is written from the finished CycloneDX BOM plus a declaration the
+# UI saves after the scan. A saved declaration is checked against the scan
+# first (422 with the reasons when refused), and the document is rebuilt only
+# when the BOM or the declaration is newer than it.
+FIX3="$ROOT_DIR/tests/fixtures/spdx3"
+mkdir -p "$OUT/aidecl_1.0" "$OUT/plain_1.0"
+cp "$FIX3/bom-ai-sample.json" "$OUT/aidecl_1.0/aidecl_1.0_bom.json"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"library","name":"x"}]}' > "$OUT/plain_1.0/plain_1.0_bom.json"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx3-export?id=../etc")
+[ "$code" = "400" ] && pass "/spdx3-export rejects a traversal id (400)" || fail "/spdx3-export bad id returned $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx3-export?id=no_such_scan")
+[ "$code" = "404" ] && pass "/spdx3-export 404s a scan with no BOM" || fail "/spdx3-export missing scan returned $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx3-export?id=plain_1.0")
+[ "$code" = "409" ] && pass "/spdx3-export refuses a scan with no model or dataset (409)" || fail "/spdx3-export non-AI scan returned $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://evil.example" "$BASE/spdx3-export?id=aidecl_1.0")
+[ "$code" = "403" ] && pass "/spdx3-export checks the Origin (403)" || fail "/spdx3-export cross-site returned $code"
+body=$(curl -fsS "$BASE/spdx3-export?id=aidecl_1.0" 2>/dev/null)
+if echo "$body" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+assert d['name'] == 'aidecl_1.0_bom.spdx3.json', d
+names = {f['name'] for f in d['results']}
+assert {'aidecl_1.0_bom.spdx3.json', 'aidecl_1.0_spdx3-check.json', 'aidecl_1.0_spdx3-check.md'} <= names, names
+assert d['spdx3']['draft'] is True and d['spdx3']['counts']['missingRequired'] > 0, d['spdx3']
+" 2>/dev/null; then pass "/spdx3-export writes the document and its check, a draft without a declaration"
+else fail "/spdx3-export first write" "$body"; fi
+m1=$(python3 -c "import os,sys;print(os.stat(sys.argv[1]).st_mtime_ns)" "$OUT/aidecl_1.0/aidecl_1.0_bom.spdx3.json")
+curl -fsS "$BASE/spdx3-export?id=aidecl_1.0" >/dev/null 2>&1
+m2=$(python3 -c "import os,sys;print(os.stat(sys.argv[1]).st_mtime_ns)" "$OUT/aidecl_1.0/aidecl_1.0_bom.spdx3.json")
+[ "$m1" = "$m2" ] && pass "/spdx3-export does not rebuild an up-to-date document" || fail "/spdx3-export rebuilt without a change"
+
+post_decl() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "$1" "$BASE/ai-declaration?id=${3:-aidecl_1.0}"; }
+[ "$(post_decl '{}' /dev/null '../../etc')" = "400" ] && pass "/ai-declaration blocks a traversal id (400)" || fail "traversal id on /ai-declaration"
+[ "$(post_decl '{"schema":"bomlens-ai-declaration/1","model":{"license":"my own terms"}}' "$WORK/decl-bad.json")" = "422" ] \
+    && python3 -c "import json,sys; r=json.load(open(sys.argv[1]))['reasons']; assert any('license' in x for x in r), r" "$WORK/decl-bad.json" 2>/dev/null \
+    && pass "/ai-declaration refuses a value it cannot take, with the reason (422)" || fail "bad value on /ai-declaration" "$(cat "$WORK/decl-bad.json" 2>/dev/null)"
+[ ! -f "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json" ] && pass "a refused declaration is not saved" || fail "a refused declaration was saved"
+python3 -c "print('{\"pad\":\"' + 'x' * 1100000 + '\"}')" > "$WORK/big-decl.json"
+big=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/big-decl.json" "$BASE/ai-declaration?id=aidecl_1.0")
+[ "$big" = "413" ] && pass "/ai-declaration rejects a body over the size cap (413)" || fail "oversized declaration returned $big"
+cross=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://evil.example" -H "Content-Type: application/json" -d '{}' "$BASE/ai-declaration?id=aidecl_1.0")
+[ "$cross" = "403" ] && pass "a cross-site Origin on /ai-declaration is rejected (403)" || fail "cross-site /ai-declaration returned $cross"
+code=$(post_decl "$(cat "$FIX3/declaration-complete.json")" "$WORK/decl-ok.json")
+if [ "$code" = "200" ] && python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['spdx3']['draft'] is False, d['spdx3']
+assert any(f['name'] == 'aidecl_1.0_ai-declaration.json' for f in d['results']), d['results']
+" "$WORK/decl-ok.json" 2>/dev/null; then pass "/ai-declaration saves a valid declaration and the document is no longer a draft"
+else fail "/ai-declaration valid save returned $code" "$(cat "$WORK/decl-ok.json" 2>/dev/null)"; fi
+python3 -c "import json,sys; assert json.load(open(sys.argv[1])) == json.load(open(sys.argv[2]))" "$FIX3/declaration-complete.json" "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json" 2>/dev/null \
+    && pass "the declaration is saved as sent" || fail "the saved declaration differs from the request"
+detail=$(curl -fsS "$BASE/scan?id=aidecl_1.0" 2>/dev/null)
+echo "$detail" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['spdx3']['draft'] is False and d['spdx3']['name']=='aidecl_1.0_bom.spdx3.json' and d['spdx3']['upToDate'] is True, d.get('spdx3')" 2>/dev/null \
+    && pass "/scan carries the SPDX 3.0.1 summary, up to date after a save" || fail "/scan spdx3 summary" "$(echo "$detail" | head -c 300)"
+tpl=$(curl -fsS "$BASE/ai-declaration-template?id=aidecl_1.0" 2>/dev/null)
+{ echo "$tpl" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['name']=='aidecl_1.0_ai-declaration.template.json'" 2>/dev/null \
+  && [ -f "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.template.json" ]; } && pass "/ai-declaration-template writes the empty declaration" || fail "/ai-declaration-template" "$tpl"
+map=$(curl -fsS "$BASE/spdx3-map" 2>/dev/null)
+echo "$map" | python3 -c "import json,sys; assert json.load(sys.stdin)['schema']=='bomlens-spdx3-ai-map/1'" 2>/dev/null \
+    && pass "/spdx3-map serves the field mapping" || fail "/spdx3-map" "$(echo "$map" | head -c 200)"
+curl -fsS "$BASE/capabilities" 2>/dev/null | python3 -c "import json,sys; assert json.load(sys.stdin)['spdx3'] is True" 2>/dev/null \
+    && pass "/capabilities reports spdx3" || fail "/capabilities spdx3 missing"
+# The rest needs the server module itself: a running scan (_scan_active) and an
+# image without the converter (LIB_DIR) cannot be set up over HTTP.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$FIX3/declaration-complete.json" "$WORK" <<'PY'
+import http.server, os, shutil, sys, threading, urllib.error, urllib.request
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+base = "http://127.0.0.1:%d" % httpd.server_address[1]
+def call(path, body=None):
+    req = urllib.request.Request(base + path, data=body, method="POST" if body is not None else "GET",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+decl = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "aidecl_1.0", "aidecl_1.0_ai-declaration.json")
+kept = open(decl, "rb").read()
+server._scan_active.add("aidecl_1.0")
+try:
+    body = b'{"schema":"bomlens-ai-declaration/1"}'
+    assert call("/ai-declaration?id=aidecl_1.0", body) == 409
+    assert open(decl, "rb").read() == kept, "a refused save changed the kept declaration"
+    assert call("/spdx3-export?id=aidecl_1.0") == 409
+    assert call("/ai-declaration-template?id=aidecl_1.0") == 409
+finally:
+    server._scan_active.discard("aidecl_1.0")
+# An image without the converter: 503, and the capability says so.
+empty = os.path.join(sys.argv[3], "emptylib"); os.makedirs(empty, exist_ok=True)
+server.LIB_DIR = empty
+assert server.spdx3_usable() is False
+assert call("/spdx3-export?id=aidecl_1.0") == 503
+assert call("/ai-declaration?id=aidecl_1.0", b"{}") == 503
+httpd.shutdown()
+PY
+then pass "a running scan's folder is left alone (409) and an image without the converter answers 503"
+else fail "running-scan or no-converter handling"; fi
+tmp_left=$(find "$OUT/aidecl_1.0" -name '*.tmp' | head -1)
+[ -z "$tmp_left" ] && pass "no temporary file is left after a refused or accepted save" || fail "a temporary file was left in the run folder: $tmp_left"
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://evil.example" "$BASE/ai-declaration-template?id=aidecl_1.0")
+[ "$code" = "403" ] && pass "/ai-declaration-template checks the Origin (403)" || fail "/ai-declaration-template cross-site returned $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/ai-declaration-template?id=plain_1.0")
+[ "$code" = "409" ] && pass "/ai-declaration-template refuses a scan with no model or dataset (409)" || fail "/ai-declaration-template non-AI returned $code"
+mkdir -p "$OUT/broken_1.0"; echo '{not json' > "$OUT/broken_1.0/broken_1.0_bom.json"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx3-export?id=broken_1.0")
+[ "$code" = "500" ] && pass "a converter fault is a 500, not 'no AI model'" || fail "/spdx3-export broken SBOM returned $code"
+
+# Staleness is by content: a deleted declaration, or one restored with an old
+# modification time, still changes the document.
+spdx3_state() { curl -fsS "$BASE/spdx3-export?id=aidecl_1.0" 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin)['spdx3']; print(d['draft'], d['declaration']['state'])"; }
+cp "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json" "$WORK/kept-decl.json"
+rm -f "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json"
+curl -fsS "$BASE/scan?id=aidecl_1.0" 2>/dev/null | python3 -c "import json,sys; assert json.load(sys.stdin)['spdx3']['upToDate'] is False" 2>/dev/null \
+    && pass "/scan says the document is behind a declaration changed outside the screens" || fail "upToDate not false after the declaration changed"
+[ "$(spdx3_state)" = "True none" ] && pass "deleting the declaration rebuilds the document as a draft" || fail "deleted declaration not noticed: $(spdx3_state)"
+cp "$WORK/kept-decl.json" "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json"
+touch -t 200001010000 "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json"
+[ "$(spdx3_state)" = "False applied" ] && pass "a declaration restored with an old modification time is applied" || fail "old-mtime declaration ignored: $(spdx3_state)"
+# A kept declaration the scan no longer matches: the document is written without
+# it, and the refusal keeps being reported on later calls.
+python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1])); d['model']['license'] = 'my own terms'
+json.dump(d, open(sys.argv[1], 'w'))" "$OUT/aidecl_1.0/aidecl_1.0_ai-declaration.json"
+r1=$(curl -fsS "$BASE/spdx3-export?id=aidecl_1.0" 2>/dev/null)
+r2=$(curl -fsS "$BASE/spdx3-export?id=aidecl_1.0" 2>/dev/null)
+for r in "$r1" "$r2"; do echo "$r" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)['spdx3']
+assert d['draft'] is True and d['declaration']['state'] == 'refused', d
+assert any('license' in x for x in d['declaration']['reasons']), d
+"; done 2>/dev/null && pass "a kept declaration that no longer fits is reported refused, on every call" || fail "refusal not reported" "$r2"
+# A signature over the earlier document no longer verifies once it changes.
+cp "$WORK/kept-decl.json" "$WORK/resave.json"
+echo sig > "$OUT/aidecl_1.0/aidecl_1.0_bom.spdx3.json.sig"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/resave.json" "$BASE/ai-declaration?id=aidecl_1.0")
+{ [ "$code" = "200" ] && [ ! -f "$OUT/aidecl_1.0/aidecl_1.0_bom.spdx3.json.sig" ]; } \
+    && pass "rewriting the document removes the signature made over the earlier one" || fail "stale signature kept (code $code)"
+# A declared service (the app or API the model runs in): saved after the scan,
+# the CycloneDX SBOM does not have it until the next scan, and the summary says
+# so ("pendingScan"); once the SBOM carries the same service it is "applied".
+svc_state() { curl -fsS "$BASE/scan?id=aisvc_1.0" 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['spdx3']['service']['state'])"; }
+mkdir -p "$OUT/aisvc_1.0"; cp "$FIX3/bom-ai-sample.json" "$OUT/aisvc_1.0/aisvc_1.0_bom.json"
+curl -fsS "$BASE/spdx3-export?id=aisvc_1.0" >/dev/null 2>&1
+[ "$(svc_state)" = "none" ] && pass "the SPDX 3.0.1 summary says no service is declared (service.state none)" || fail "service.state without a service: $(svc_state)"
+code=$(post_decl "$(cat "$FIX3/declaration-service.json")" "$WORK/decl-svc.json" aisvc_1.0)
+if [ "$code" = "200" ] && python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))['spdx3']
+assert d['service'] == {'state': 'pendingScan'}, d
+" "$WORK/decl-svc.json" 2>/dev/null; then pass "a service saved after the scan is pendingScan until the next scan"
+else fail "service save returned $code" "$(head -c 400 "$WORK/decl-svc.json" 2>/dev/null)"; fi
+[ "$(svc_state)" = "pendingScan" ] && pass "/scan carries service.state pendingScan" || fail "/scan service.state: $(svc_state)"
+python3 - "$OUT/aisvc_1.0/aisvc_1.0_bom.json" "$OUT/aisvc_1.0/aisvc_1.0_spdx3-check.json" <<'PY'
+import json, sys
+bom = json.load(open(sys.argv[1]))
+digest = json.load(open(sys.argv[2]))["service"]["digest"]
+bom["services"] = [{"bom-ref": "service:declared/acme-support-assistant", "name": "Acme Support Assistant",
+                    "properties": [{"name": "bomlens:origin", "value": "declared-input"},
+                                   {"name": "bomlens:service:kind", "value": "application"},
+                                   {"name": "bomlens:service:declarationDigest", "value": digest}]}]
+json.dump(bom, open(sys.argv[1], "w"))
+PY
+curl -fsS "$BASE/spdx3-export?id=aisvc_1.0" >/dev/null 2>&1
+[ "$(svc_state)" = "applied" ] && pass "a CycloneDX SBOM carrying the same declared service is applied" || fail "service.state after the SBOM has it: $(svc_state)"
+SBOM_OUTPUT_DIR="$OUT" python3 -c "
+import json, sys
+sys.path.insert(0, sys.argv[1] + '/docker/web')
+import server
+c = json.load(open(sys.argv[2])); c['service'] = {'state': 'odd'}; json.dump(c, open(sys.argv[2], 'w'))
+assert server.spdx3_summary('aisvc_1.0')['service'] == {'state': 'none'}
+c.pop('service'); json.dump(c, open(sys.argv[2], 'w'))
+assert server.spdx3_summary('aisvc_1.0')['service'] == {'state': 'none'}
+" "$ROOT_DIR" "$OUT/aisvc_1.0/aisvc_1.0_spdx3-check.json" 2>/dev/null \
+    && pass "an unknown or missing service state reads as none" || fail "service.state not bounded to its values"
+
+# A project named only in Korean gets the prefix "_1.0".
+mkdir -p "$OUT/_1.0"; cp "$FIX3/bom-ai-sample.json" "$OUT/_1.0/_1.0_bom.json"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx3-export?id=_1.0")
+{ [ "$code" = "200" ] && [ -f "$OUT/_1.0/_1.0_bom.spdx3.json" ]; } && pass "a scan whose prefix starts with _ gets its document" || fail "_1.0 export returned $code"
+
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
@@ -865,7 +1624,7 @@ else
     fail "safe_scan_dir extra-root boundary failed (see assertion above)"
 fi
 
-echo "== Yocto build directory detection (parity with scripts/scan-sbom.sh) =="
+echo "== Yocto build directory detection (parity with scripts/bomlens.sh) =="
 # The UI must read a Yocto build directory exactly as the CLI does, or the same
 # folder would be analyzed one way from a terminal and another from the browser.
 YFIX="$WORK/yocto-fixtures"
@@ -974,6 +1733,72 @@ else
     fail "Yocto detection parity failed (see assertion above)"
 fi
 
+echo "== nested_rootfs_hint: mirrors bomlens.sh's shape check for the web UI's deep source scan =="
+if python3 - "$ROOT_DIR" <<'PY'
+import os, sys, tempfile
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+with tempfile.TemporaryDirectory() as root:
+    def mk(*parts):
+        p = os.path.join(root, *parts)
+        os.makedirs(p, exist_ok=True)
+        return p
+
+    # Same four fixtures, same names and shapes, as
+    # tests/test-input-routing.sh's "nested_rootfs_hint" section,
+    # kept in sync deliberately (see the comment on nested_rootfs_hint in
+    # scripts/bomlens.sh and in this file's own nested_rootfs_hint).
+
+    # A directory that is itself a rootfs (etc/ + 2 of bin/sbin/usr/lib/var)
+    # gets no hint -- it has nothing to add there, this check exists only for
+    # the SOURCE-branch diagnostic.
+    flat = mk("flat")
+    for sub in ("etc", "bin", "sbin", "usr", "lib"):
+        mk("flat", sub)
+    assert server.nested_rootfs_hint(flat) is None, "a rootfs itself should get no hint"
+
+    # The common wrapped-delivery shape, named relative to the picked folder --
+    # what the web UI's own diagnostic will show the user.
+    delivery = mk("delivery")
+    mk("delivery", "release-20260919", "rootfs", "etc")
+    mk("delivery", "release-20260919", "rootfs", "bin")
+    mk("delivery", "release-20260919", "rootfs", "usr")
+    assert server.nested_rootfs_hint(delivery) == os.path.join("release-20260919", "rootfs"), \
+        server.nested_rootfs_hint(delivery)
+
+    onelevel = mk("onelevel")
+    mk("onelevel", "rootfs", "etc")
+    mk("onelevel", "rootfs", "bin")
+    mk("onelevel", "rootfs", "var")
+    assert server.nested_rootfs_hint(onelevel) == "rootfs", server.nested_rootfs_hint(onelevel)
+
+    # No nested rootfs anywhere -- no hint, same as an ordinary source tree.
+    nodeps = mk("nodeps")
+    mk("nodeps", "src")
+    assert server.nested_rootfs_hint(nodeps) is None
+PY
+then
+    pass "nested_rootfs_hint matches the CLI's shape check (self/wrapped/one-level/none)"
+else
+    fail "nested_rootfs_hint parity with bomlens.sh failed (see assertion above)"
+fi
+
+# A deep source scan copies and builds the folder the user chose (the added
+# folder itself, or a sub-folder of it), and the nested-rootfs hint must look
+# in the same place the scan covers so the CLI and web UI diagnostics agree on
+# what "one or two levels below the scanned folder" means. The copy source and
+# the hint both come from find_scan_entry's listing of the registered root,
+# not from the request path, which keeps request input off the copytree sink.
+# Guarded by source text rather than the request handler (no scan-target-src
+# integration harness exists yet to drive it end to end).
+if grep -qF 'hint = nested_rootfs_hint(copy_src)' "$ROOT_DIR/docker/web/server.py" \
+   && grep -qF 'copy_src = base if rel_dir == "." else find_scan_entry(base, rel_dir)' "$ROOT_DIR/docker/web/server.py"; then
+    pass "the deep-scan copy source and nested-rootfs hint come from the listed scan root, not the request path"
+else
+    fail "the deep-scan copy source / nested-rootfs hint no longer come from find_scan_entry -- did it regress to the request-derived scan_dir?"
+fi
+
 echo "== upload round-trip (the regression that shows as 'Failed to fetch') =="
 echo "hello" > "$WORK/payload.txt"
 ( cd "$WORK" && zip -q sample.zip payload.txt )
@@ -995,6 +1820,64 @@ c_kind=$(curl -s -o /dev/null -w '%{http_code}' -F "file=@$WORK/sample.zip" "$BA
 [ "$c_kind" = "400" ] && pass "unknown upload kind rejected (400)" || fail "bogus kind returned $c_kind (expected 400)"
 c_ext=$(curl -s -o /dev/null -w '%{http_code}' -F "kind=zip" -F "file=@$WORK/payload.txt" "$BASE/upload?kind=zip")
 [ "$c_ext" = "415" ] && pass "wrong extension rejected (415)" || fail ".txt as zip returned $c_ext (expected 415)"
+# CycloneDX XML is accepted: the pipeline converts it to JSON. Any other XML
+# (SPDX RDF/XML in practice) is refused here rather than in the container, since
+# accepting it would only spend a scan to fail, and the answer names the format
+# and the fix instead of reading as "unsupported file type".
+printf '<?xml version="1.0"?><bom xmlns="http://cyclonedx.org/schema/bom/1.6"/>\n' > "$WORK/supplier.xml"
+xml_ok=$(curl -s -o /dev/null -w '%{http_code}' -F "kind=sbom" -F "file=@$WORK/supplier.xml" "$BASE/upload?kind=sbom")
+[ "$xml_ok" = "200" ] && pass "CycloneDX XML SBOM upload accepted (200)" || fail "CycloneDX .xml as sbom returned $xml_ok (expected 200)"
+# UTF-16 (what some Windows tools write) puts a NUL between every character, so
+# a plain byte search for the namespace misses it; the converter reads it fine.
+printf '<?xml version="1.0"?><bom xmlns="http://cyclonedx.org/schema/bom/1.6"/>\n' | iconv -f UTF-8 -t UTF-16 > "$WORK/supplier-u16.xml"
+xml_u16=$(curl -s -o /dev/null -w '%{http_code}' -F "kind=sbom" -F "file=@$WORK/supplier-u16.xml" "$BASE/upload?kind=sbom")
+[ "$xml_u16" = "200" ] && pass "UTF-16 CycloneDX XML upload accepted (200)" || fail "UTF-16 .xml as sbom returned $xml_u16 (expected 200)"
+printf '<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>\n' > "$WORK/supplier-rdf.xml"
+xml_body=$(curl -s -o "$WORK/xml-resp.json" -w '%{http_code}' -F "kind=sbom" -F "file=@$WORK/supplier-rdf.xml" "$BASE/upload?kind=sbom")
+[ "$xml_body" = "415" ] && pass "non-CycloneDX XML SBOM upload rejected (415)" || fail "RDF .xml as sbom returned $xml_body (expected 415)"
+xml_err=$(python3 -c "import json;print(json.load(open('$WORK/xml-resp.json')).get('error',''))" 2>/dev/null)
+case "$xml_err" in
+    *"Only CycloneDX XML is read"*) pass "the 415 names the accepted XML format and the fix" ;;
+    *) fail "XML upload error text unexpected" "got '$xml_err'" ;;
+esac
+# A JSON SBOM upload is unaffected by that guard.
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1}\n' > "$WORK/supplier.json"
+c_json=$(curl -s -o /dev/null -w '%{http_code}' -F "kind=sbom" -F "file=@$WORK/supplier.json" "$BASE/upload?kind=sbom")
+[ "$c_json" = "200" ] && pass "JSON SBOM upload still accepted (200)" || fail ".json as sbom returned $c_json (expected 200)"
+
+# A supplier SBOM that cannot be parsed is refused at upload, each way with its
+# own code, so no scan is spent on it and the screen can say whose problem it is.
+# Only parse failures are refused: a document that parses but breaks the schema
+# (or is not an SBOM at all) is still accepted and judged by the conformance check.
+: > "$WORK/empty.json"
+printf '   \n\t\n' > "$WORK/blank.json"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"a","version":"1"},{"name":"b' > "$WORK/cut-in-string.json"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"a","version":"1"},' > "$WORK/cut-after-comma.json"
+printf 'this is a plain text note, not an SBOM\n' > "$WORK/plain.json"
+printf '{"bomFormat": "CycloneDX" "specVersion": "1.6"}\n' > "$WORK/syntax.json"
+printf '{"hello":"world"}\n' > "$WORK/other-json.json"
+printf '{"bomFormat":"CycloneDX","specVersion":"9.9","components":"not-a-list"}\n' > "$WORK/schema-bad.json"
+: > "$WORK/empty.xml"
+up_code() { # file -> "<status> <code>"
+    local st
+    st=$(curl -s -o "$WORK/up-resp.json" -w '%{http_code}' -F "kind=sbom" -F "file=@$1" "$BASE/upload?kind=sbom")
+    echo "$st $(python3 -c "import json;print(json.load(open('$WORK/up-resp.json')).get('code',''))" 2>/dev/null)"
+}
+[ "$(up_code "$WORK/empty.json")" = "422 SBOM_FILE_EMPTY" ] && pass "0-byte .json SBOM refused with SBOM_FILE_EMPTY (422)" || fail "empty .json SBOM not refused as SBOM_FILE_EMPTY" "$(up_code "$WORK/empty.json")"
+[ "$(up_code "$WORK/empty.xml")" = "422 SBOM_FILE_EMPTY" ] && pass "0-byte .xml SBOM refused with SBOM_FILE_EMPTY" || fail "empty .xml SBOM not refused as SBOM_FILE_EMPTY" "$(up_code "$WORK/empty.xml")"
+[ "$(up_code "$WORK/blank.json")" = "422 SBOM_FILE_EMPTY" ] && pass "blank-only .json SBOM refused with SBOM_FILE_EMPTY" || fail "blank .json SBOM not refused as SBOM_FILE_EMPTY" "$(up_code "$WORK/blank.json")"
+[ "$(up_code "$WORK/cut-in-string.json")" = "422 SBOM_JSON_TRUNCATED" ] && pass "JSON cut inside a string refused with SBOM_JSON_TRUNCATED" || fail "JSON cut inside a string not SBOM_JSON_TRUNCATED" "$(up_code "$WORK/cut-in-string.json")"
+[ "$(up_code "$WORK/cut-after-comma.json")" = "422 SBOM_JSON_TRUNCATED" ] && pass "JSON cut after a comma refused with SBOM_JSON_TRUNCATED" || fail "JSON cut after a comma not SBOM_JSON_TRUNCATED" "$(up_code "$WORK/cut-after-comma.json")"
+[ "$(up_code "$WORK/plain.json")" = "422 SBOM_NOT_RECOGNIZED" ] && pass "plain text named .json refused with SBOM_NOT_RECOGNIZED" || fail "plain text .json not SBOM_NOT_RECOGNIZED" "$(up_code "$WORK/plain.json")"
+[ "$(up_code "$WORK/syntax.json")" = "422 SBOM_NOT_RECOGNIZED" ] && pass "JSON with a syntax error in the middle refused with SBOM_NOT_RECOGNIZED" || fail "mid-file JSON syntax error not SBOM_NOT_RECOGNIZED" "$(up_code "$WORK/syntax.json")"
+[ "$(up_code "$WORK/other-json.json" | cut -d' ' -f1)" = "200" ] && pass "valid JSON that is not an SBOM is accepted (judged by the conformance check)" || fail "valid non-SBOM JSON was refused at upload" "$(up_code "$WORK/other-json.json")"
+[ "$(up_code "$WORK/schema-bad.json" | cut -d' ' -f1)" = "200" ] && pass "valid JSON that breaks the CycloneDX schema is accepted (never refused at upload)" || fail "schema-violating JSON was refused at upload" "$(up_code "$WORK/schema-bad.json")"
+# A refused upload leaves nothing behind that a scan could pick up.
+if [ -z "$(find "$OUT/.uploads" -name 'empty.json' 2>/dev/null | head -1)" ] && [ -z "$(find "$OUT/.uploads" -name 'plain.json' 2>/dev/null | head -1)" ]; then
+    pass "a refused SBOM upload leaves no file under .uploads/"
+else
+    fail "a refused SBOM upload left its file under .uploads/"
+fi
 
 # Regression: the filename sanitizer used to be an ASCII-only allowlist
 # (re.sub(r"[^A-Za-z0-9._-]", "_", ...)), so a Korean filename — the common
@@ -1069,7 +1952,7 @@ fi
 # A Yocto SPDX 2.2 build deploys one <image>.spdx.tar.zst and no document, so
 # that archive is the only SBOM such a build can hand over. It has to be
 # uploadable, while a bare zstd tarball stays out.
-: > "$WORK/core-image-minimal.rootfs.spdx.tar.zst"
+printf "not a real archive" > "$WORK/core-image-minimal.rootfs.spdx.tar.zst"  # content only; an empty file is refused
 : > "$WORK/something.tar.zst"
 zst_tok=$(curl -fsS -F "kind=sbom" -F "file=@$WORK/core-image-minimal.rootfs.spdx.tar.zst" \
     "$BASE/upload?kind=sbom" 2>/dev/null \
@@ -1197,6 +2080,43 @@ then
 else
     fail "Risk/Scope join produced wrong values (see assertion above)"
 fi
+echo "== component fields and dependents (sbom_summary) =="
+# Supplier, "has a hash" and the number of components depending on each row. The
+# root's own edges do not count, a cycle counts once per side, and a flat SBOM
+# has no dependents at all.
+cat > "$OUT/fields_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"bom-ref":"root","name":"fields","version":"1.0"}},
+ "components":[
+   {"bom-ref":"a","name":"a","version":"1","supplier":{"name":"Acme"},"hashes":[{"alg":"SHA-256","content":"ab"}]},
+   {"bom-ref":"b","name":"b","version":"1","supplier":"not-an-object","hashes":[{"alg":"MD5"}]},
+   {"name":"c","version":"1","purl":"pkg:npm/c@1","hashes":"x"}
+ ],
+ "dependencies":[
+   {"ref":"root","dependsOn":["a"]},
+   {"ref":"a","dependsOn":["b","pkg:npm/c@1","a"]},
+   {"ref":"b","dependsOn":["a","pkg:npm/c@1","pkg:npm/c@1"]}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("fields_1.0")
+assert s["componentFields"] is True, s
+rows = {r["name"]: r for r in s["componentList"]}
+assert (rows["a"]["supplier"], rows["a"]["hasHash"], rows["a"]["ref"]) == ("Acme", True, "a"), rows["a"]
+assert (rows["b"]["supplier"], rows["b"]["hasHash"]) == ("", False), rows["b"]
+assert rows["c"]["hasHash"] is False and "ref" not in rows["c"], rows["c"]
+assert [rows[n]["dependents"] for n in "abc"] == [1, 1, 2], rows
+flat = server.sbom_summary("flat_1.0")["componentList"][0]
+assert "dependents" not in flat, flat
+PY
+then
+    pass "rows carry supplier, hasHash and dependents (self-edge, root edge, flat SBOM)"
+else
+    fail "component fields or dependents are wrong (see assertion above)"
+fi
 echo "== EOL flag surfaced + counted (sbom_summary) =="
 # enrich-eol.sh writes bomlens:eol / bomlens:eol:date on mapped components.
 # sbom_summary must surface them per-row (eol/eolDate) and aggregate: eolCount =
@@ -1292,6 +2212,111 @@ then
 else
     fail "maliciousCount was present with nothing flagged"
 fi
+echo "== AI usage listed apart from components (sbom_summary) =="
+# The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
+# cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two
+# pypi packages plus models, an AI service, MCP servers and configurations,
+# and instruction files, all marked bomlens:ai:usage. Those must not be rows,
+# must not count as components, and must not make the scan an AI model scan.
+mkdir -p "$OUT/aiuse_1.0" "$OUT/aiuseno_1.0"
+cp "$ROOT_DIR/tests/fixtures/ai-usage-summary-bom.json" "$OUT/aiuse_1.0/aiuse_1.0_bom.json"
+echo '{"bomFormat":"CycloneDX","components":[{"name":"a","version":"1","type":"library","purl":"pkg:npm/a@1"}]}' \
+    > "$OUT/aiuseno_1.0/aiuseno_1.0_bom.json"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("aiuse_1.0")
+names = sorted(r["name"] for r in s["componentList"])
+assert names == ["openai", "transformers"], names
+assert s["components"] == 2, s["components"]
+assert not any(r["type"] == "machine-learning-model" for r in s["componentList"]), s["componentList"]
+assert "assessCounts" not in s, s
+u = s["aiUsage"]
+assert "aiUsageTruncated" not in s, s
+assert [(e["kind"], e["name"]) for e in u] == [
+    ("model", "Llama-3.1-8B-Instruct"), ("model", "gpt-4o"),
+    ("ai-service", "OpenAI API"),
+    ("mcp-server", "docs"), ("mcp-server", "fs"), ("mcp-server", "github"),
+    ("mcp-config", "mcp.json"), ("mcp-config", "mcp.json"),
+    ("instruction-file", "AGENTS.md"), ("instruction-file", "copilot-instructions.md"),
+    ("instruction-file", "style.mdc"),
+], [(e["kind"], e["name"]) for e in u]
+allowed = {"kind", "name", "purl", "provider", "scope", "path", "reviewReasons", "models", "detectedBy"}
+for e in u:
+    assert set(e) <= allowed, e
+    assert e["scope"] in ("runtime", "development"), e
+    assert isinstance(e["reviewReasons"], list), e
+    assert ("models" in e) == (e["kind"] == "ai-service"), e
+gpt = u[1]
+assert gpt == {"kind": "model", "name": "gpt-4o", "purl": "pkg:generic/openai/gpt-4o",
+               "provider": "openai", "scope": "runtime", "path": "src/app.py#L14",
+               "reviewReasons": []}, gpt
+svc = u[2]
+assert svc == {"kind": "ai-service", "name": "OpenAI API", "provider": "openai",
+               "scope": "runtime", "reviewReasons": [], "models": ["gpt-4o"]}, svc
+mcp = {e["name"]: e for e in u if e["kind"] == "mcp-server"}
+assert mcp["fs"]["reviewReasons"] == ["broad-filesystem-access"], mcp["fs"]
+assert mcp["fs"]["path"] == ".vscode/mcp.json", mcp["fs"]
+assert mcp["github"]["reviewReasons"] == ["unpinned-package"], mcp["github"]
+assert mcp["docs"]["reviewReasons"] == ["unencrypted-transport"], mcp["docs"]
+assert "provider" not in mcp["fs"], mcp["fs"]
+inst = {e["name"]: e for e in u if e["kind"] == "instruction-file"}
+assert inst["style.mdc"]["path"] == ".cursor/rules/style.mdc", inst["style.mdc"]
+assert inst["style.mdc"]["detectedBy"] == "bomlens", inst["style.mdc"]
+assert "detectedBy" not in inst["AGENTS.md"], inst["AGENTS.md"]
+# No other property value reaches the summary (endpoints, commands, env).
+import json
+blob = json.dumps(u)
+assert "docs.example.com" not in blob and "npx" not in blob, blob
+# The Recent list counts and labels the scan the same way.
+row = next(r for r in server.list_scans() if r["id"] == "aiuse_1.0")
+assert row["components"] == 2 and row["isAiScan"] is False, row
+assert "aiUsage" not in server.sbom_summary("aiuseno_1.0")
+PY
+then
+    pass "AI usage kept out of componentList and counts, listed in aiUsage (shape, order, reasons, models)"
+else
+    fail "AI usage summary produced wrong values (see assertion above)"
+fi
+
+echo "== AI usage models carry the hub lookup facts (sbom_summary) =="
+mkdir -p "$OUT/aires_1.0"
+cp "$ROOT_DIR/tests/fixtures/ai-usage-resolved-bom.json" "$OUT/aires_1.0/aires_1.0_bom.json"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("aires_1.0")
+models = {e["name"]: e for e in s["aiUsage"] if e["kind"] == "model"}
+llama = models["Llama-3.1-8B-Instruct"]
+assert llama["resolved"] == "huggingface", llama
+assert llama["license"] == "llama3.1", llama
+assert llama["gated"] == "manual", llama
+assert llama["weightFormats"] == ["bin", "safetensors"], llama
+assert llama["pickleFiles"] == 1, llama
+assert llama["lineage"] == "meta-llama/Llama-3.1-8B:llama3.1 > acme/loop-a:apache-2.0", llama
+assert llama["verdict"] == "conditional", llama
+assert llama["hubUrl"] == "https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct", llama
+assert "resolvedStatus" not in llama, llama
+gone = models["gone"]
+assert gone["resolved"] == "unreadable" and gone["resolvedStatus"] == 404, gone
+assert "verdict" not in gone and "license" not in gone, gone
+new = {"resolved", "resolvedStatus", "license", "gated", "weightFormats", "pickleFiles",
+       "lineage", "verdict", "modelSbom", "hubUrl", "modelSbomLink"}
+assert not (set(models["gpt-4o"]) & new), models["gpt-4o"]
+assert not any(set(e) & new for e in s["aiUsage"] if e["kind"] != "model"), s["aiUsage"]
+# Usage models are not packages: not rows, not counted, not in any assessment KPI.
+names = [r["name"] for r in s["componentList"]]
+assert not ({"gpt-4o", "Llama-3.1-8B-Instruct", "gone"} & set(names)), names
+assert s["components"] == 2, s["components"]
+assert "assessCounts" not in s, s
+PY
+then
+    pass "AI usage models carry resolved/license/gated/weights/lineage/verdict/hubUrl, kept out of componentList and KPIs"
+else
+    fail "AI usage hub lookup facts wrong (see assertion above)"
+fi
 echo "== version currency surfaced + counted (sbom_summary) =="
 # enrich-eol.sh writes bomlens:currency:* (offline, behind latest patch in cycle);
 # enrich-staleness.py (opt-in) writes bomlens:staleness:* (deps.dev absolute). The
@@ -1378,6 +2403,87 @@ else
 fi
 rm -f "$OUT"/kern_1.0_* "$OUT"/nokern_1.0_*
 
+echo "== security_summary carries the direct dependency behind each finding =="
+cat > "$OUT/intro_1.0_security.json" <<'JSON'
+{"IntroducedBy":{"State":"ok","Max":3},"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-I1","Severity":"HIGH","PkgName":"tomcat-embed-core","InstalledVersion":"10.1.1",
+   "PkgIdentifier":{"PURL":"pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.1"},
+   "introducedBy":[{"name":"spring-boot-starter-web","version":"3.2.0","purl":"pkg:maven/x/y@1","direct":false},
+                   {"name":"b","version":"","direct":true},{"name":"c"},{"name":"d"},"junk",{"version":"9"}]},
+  {"VulnerabilityID":"CVE-I2","Severity":"LOW","PkgName":"rake","InstalledVersion":"13.0",
+   "PkgIdentifier":{"PURL":"pkg:gem/rake@13.0"}}
+]}]}
+JSON
+cat > "$OUT/intro_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
+ {"name":"rake","version":"13.0","purl":"pkg:gem/rake@13.0","properties":[{"name":"bomlens:dependency-role","value":"build-tool"}]},
+ {"name":"tomcat-embed-core","version":"10.1.1","purl":"pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.1"}]}
+JSON
+cat > "$OUT/nograph_1.0_security.json" <<'JSON'
+{"IntroducedBy":{"State":"no-graph","Max":3},"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-N1","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2"}]}]}
+JSON
+cat > "$OUT/oldrep_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-O1","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2"}]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+sm = server.security_summary("intro_1.0")
+rows = {v["id"]: v for v in sm["vulnerabilities"]}
+by = rows["CVE-I1"]["introducedBy"]
+# At most three, reduced to name, version and direct; entries without a name are dropped.
+assert [e["name"] for e in by] == ["spring-boot-starter-web", "b", "c"], by
+assert by[0] == {"name": "spring-boot-starter-web", "version": "3.2.0"}, by[0]
+assert by[1] == {"name": "b", "direct": True}, by[1]
+assert "purl" not in by[0], by[0]
+assert "introducedBy" not in rows["CVE-I2"], rows["CVE-I2"]
+assert sm["introducedByState"] == "ok", sm.get("introducedByState")
+# The gem the SBOM marks as build tooling is tagged; the app dependency is not.
+assert rows["CVE-I2"].get("buildTool") is True, rows["CVE-I2"]
+assert "buildTool" not in rows["CVE-I1"], rows["CVE-I1"]
+ng = server.security_summary("nograph_1.0")
+assert ng["introducedByState"] == "no-graph", ng
+assert "introducedBy" not in ng["vulnerabilities"][0] and "buildTool" not in ng["vulnerabilities"][0]
+# A report from before the trace carries no state at all.
+assert "introducedByState" not in server.security_summary("oldrep_1.0")
+# An unknown state is not passed through.
+import json, pathlib
+out = pathlib.Path(os.environ["SBOM_OUTPUT_DIR"])
+(out / "badstate_1.0_security.json").write_text(json.dumps({"IntroducedBy": {"State": "<script>"}, "Results": []}))
+assert "introducedByState" not in server.security_summary("badstate_1.0")
+PY
+then
+    pass "security_summary reports introducedBy, its state and the build-tool tag, defensively"
+else
+    fail "security_summary introducedBy handling is wrong (see assertion above)"
+fi
+rm -f "$OUT"/intro_1.0_* "$OUT"/nograph_1.0_* "$OUT"/oldrep_1.0_* "$OUT"/badstate_1.0_*
+
+echo "== pull failure classes and the completeness artifact =="
+if python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+c = server.classify_pull_failure
+assert c("Error response from daemon: manifest unknown: manifest unknown") == "notfound"
+assert c("manifest for ghcr.io/x/y:9 not found: manifest unknown") == "notfound"
+# The daemon's one sentence for "missing or refused" stays an auth failure, and a
+# refusal next to a "not found" is still a refusal.
+assert c("pull access denied for x, repository does not exist or may require 'docker login'") == "auth"
+assert c("unauthorized: authentication required\nmanifest unknown") == "auth"
+assert c("dial tcp: lookup registry.example.com: no such host") == "dns"
+assert "x_1.0_completeness.json".endswith(server.ARTIFACT_SUFFIXES)
+assert "SBOM_FILE_EMPTY" in server.KNOWN_ERROR_CODES and "SBOM_JSON_TRUNCATED" in server.KNOWN_ERROR_CODES and "SBOM_NOT_RECOGNIZED" in server.KNOWN_ERROR_CODES
+PY
+then
+    pass "classify_pull_failure separates a missing image from a refused login; _completeness.json is a listed artifact"
+else
+    fail "pull failure classes or the completeness artifact are wrong (see assertion above)"
+fi
+
 echo "== EPSS / KEV enrichment join (security_summary) =="
 # The raw _security.json has no EPSS/KEV; scan-security.sh writes them as a
 # sidecar map. security_summary must join them onto the matching CVE rows.
@@ -1446,6 +2552,9 @@ JSON
 cat > "$OUT/sok_1.0_security.json" <<'JSON'
 {"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}]}]}
 JSON
+cat > "$OUT/sos_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}]}],"ScanError":{"Engine":"Trivy","Scope":"os-packages","NotChecked":3,"Message":"Operating-system packages (3) were not checked for vulnerabilities"}}
+JSON
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
@@ -1455,13 +2564,262 @@ assert s["TOTAL"] == 0, s
 assert "invalid specification version" in s["scanError"], s
 ok = server.security_summary("sok_1.0")
 assert "scanError" not in ok, ok
+assert "scanErrorScope" not in s and "scanErrorScope" not in ok, (s, ok)
+part = server.security_summary("sos_1.0")
+assert part["TOTAL"] == 1 and "not checked" in part["scanError"], part
+assert part["scanErrorScope"] == "os-packages", part
 PY
 then
-    pass "scanError surfaced on failure, absent on a clean report"
+    pass "scanError surfaced on failure, absent on a clean report, scoped when only OS packages went unchecked"
 else
     fail "scanError exposure is wrong"
 fi
-rm -f "$OUT"/serr_1.0_* "$OUT"/sok_1.0_*
+rm -f "$OUT"/serr_1.0_* "$OUT"/sok_1.0_* "$OUT"/sos_1.0_*
+
+echo "== uncheckedComponents exposure (security_summary) =="
+# scan-security.sh records components no vulnerability check could reach as
+# UncheckedComponents. A report with zero findings but unchecked components
+# must carry them so the UI never calls it clean; both keys are omitted when
+# the block is absent, empty or malformed.
+cat > "$OUT/unchk_1.0_security.json" <<'JSON'
+{"Results":[],"UncheckedComponents":{"Count":3,"Components":[
+ {"Name":"busybox","Version":"","PURL":"","Reason":"no-version"},
+ {"Name":"libvendor","Version":"2.1","PURL":"pkg:generic/libvendor@2.1","Reason":"no-identifier"},
+ {"Name":"","Version":"1","Reason":"no-version"},
+ "junk"]}}
+JSON
+cat > "$OUT/unchk0_1.0_security.json" <<'JSON'
+{"Results":[],"UncheckedComponents":{"Count":0,"Components":[]}}
+JSON
+cat > "$OUT/unchkbad_1.0_security.json" <<'JSON'
+{"Results":[],"UncheckedComponents":"oops"}
+JSON
+cat > "$OUT/unchknone_1.0_security.json" <<'JSON'
+{"Results":[]}
+JSON
+cat > "$OUT/unchkcap_1.0_security.json" <<'JSON'
+{"Results":[],"UncheckedComponents":{"Count":1,"Components":[]}}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+# A long list is capped at MAX_UNCHECKED_ROWS but the count is kept.
+n = server.MAX_UNCHECKED_ROWS + 5
+big = {"Results": [], "UncheckedComponents": {"Count": n, "Components": [
+    {"Name": "c%d" % i, "Version": "", "PURL": "", "Reason": "no-version"} for i in range(n)]}}
+with open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "unchkbig_1.0_security.json"), "w") as f:
+    json.dump(big, f)
+s = server.security_summary("unchk_1.0")
+assert s["TOTAL"] == 0, s
+assert s["uncheckedCount"] == 3, s
+rows = s["uncheckedComponents"]
+assert rows == [
+    {"name": "busybox", "version": "", "reason": "no-version"},
+    {"name": "libvendor", "version": "2.1", "reason": "no-identifier", "purl": "pkg:generic/libvendor@2.1"},
+], rows
+for rid in ("unchk0_1.0", "unchkbad_1.0", "unchknone_1.0"):
+    o = server.security_summary(rid)
+    assert "uncheckedCount" not in o and "uncheckedComponents" not in o, (rid, o)
+c = server.security_summary("unchkcap_1.0")
+assert c["uncheckedCount"] == 1 and c["uncheckedComponents"] == [], c
+b = server.security_summary("unchkbig_1.0")
+assert b["uncheckedCount"] == n and len(b["uncheckedComponents"]) == server.MAX_UNCHECKED_ROWS, b["uncheckedCount"]
+PY
+then
+    pass "uncheckedCount/uncheckedComponents surfaced, normalized and capped; absent when none"
+else
+    fail "uncheckedComponents exposure is wrong"
+fi
+rm -f "$OUT"/unchk*_1.0_*
+
+echo "== Go reachability: findings judged not reachable are listed apart and not counted =="
+# scan-security.sh marks each finding govulncheck judged with
+# "bomlens:reachability" and adds a Reachability summary. not_affected ones
+# leave the severity figures (as in the generated report) and are listed in
+# notReachable; a reached one stays in the table with its judgement.
+cat > "$OUT/rch_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2022-32149","Severity":"HIGH","PkgName":"golang.org/x/text","InstalledVersion":"v0.3.7",
+   "PkgIdentifier":{"PURL":"pkg:golang/golang.org/x/text@v0.3.7"},
+   "bomlens:reachability":{"state":"exploitable","detail":"govulncheck (source, call graph): an affected function is called: main.main -> language.ParseAcceptLanguage","level":"symbol","engine":"govulncheck","mode":"source"}},
+  {"VulnerabilityID":"CVE-2026-56852","Severity":"CRITICAL","PkgName":"golang.org/x/text","InstalledVersion":"v0.3.7",
+   "PkgIdentifier":{"PURL":"pkg:golang/golang.org/x/text@v0.3.7"},
+   "bomlens:reachability":{"state":"not_affected","justification":"code_not_present","detail":"govulncheck (source): the module is required, but no affected package (golang.org/x/text/unicode/norm) is in the build","level":"module","engine":"govulncheck","mode":"source"}},
+  {"VulnerabilityID":"CVE-2026-1","Severity":"LOW","PkgName":"golang.org/x/text","InstalledVersion":"v0.3.7",
+   "PkgIdentifier":{"PURL":"pkg:golang/golang.org/x/text@v0.3.7"},
+   "bomlens:reachability":{"state":"not_affected","justification":"code_not_reachable","detail":"govulncheck (source, call graph): package golang.org/x/text/language is imported, but no call path reaches an affected symbol (Parse)"}},
+  {"VulnerabilityID":"CVE-2020-1111","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0","bomlens:reachability":"junk"}
+]}],"Reachability":{"Engine":"govulncheck","Mode":"source","Document":"rch_1.0_reachability.cdx.json","NotAffected":2,"Exploitable":1}}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json, pathlib
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+sm = server.security_summary("rch_1.0")
+assert sm["TOTAL"] == 2 and sm["HIGH"] == 1 and sm["LOW"] == 1 and sm["CRITICAL"] == 0, sm
+assert sm["notReachableCount"] == 2, sm
+assert [v["id"] for v in sm["vulnerabilities"]] == ["CVE-2022-32149", "CVE-2020-1111"], sm["vulnerabilities"]
+reached = sm["vulnerabilities"][0]["reachability"]
+assert reached["state"] == "exploitable" and "justification" not in reached and "ParseAcceptLanguage" in reached["detail"], reached
+assert "reachability" not in sm["vulnerabilities"][1], sm["vulnerabilities"][1]   # malformed -> none
+nr = {v["id"]: v["reachability"] for v in sm["notReachable"]}
+assert nr["CVE-2026-56852"]["justification"] == "code_not_present", nr
+assert nr["CVE-2026-1"]["justification"] == "code_not_reachable", nr
+assert all(r["state"] == "not_affected" for r in nr.values()), nr
+assert sm["reachability"] == {"engine": "govulncheck", "mode": "source",
+                              "document": "rch_1.0_reachability.cdx.json"}, sm["reachability"]
+# The component's risk follows the same rule: only the reached findings count.
+by_purl, _ = server._component_risk_index("rch_1.0")
+assert by_purl["pkg:golang/golang.org/x/text@v0.3.7"] == {"sev": "HIGH", "count": 1}, by_purl
+# Without --reachability nothing changes shape.
+out = pathlib.Path(os.environ["SBOM_OUTPUT_DIR"])
+(out / "rch0_1.0_security.json").write_text(json.dumps({"Results": [{"Vulnerabilities": [
+    {"VulnerabilityID": "CVE-X", "Severity": "LOW", "PkgName": "zlib", "InstalledVersion": "1.2"}]}]}))
+sm0 = server.security_summary("rch0_1.0")
+assert not ({"notReachableCount", "notReachable", "reachability"} & set(sm0)), sm0
+assert "reachability" not in sm0["vulnerabilities"][0], sm0
+assert "rch_1.0_reachability.cdx.json".endswith(server.ARTIFACT_SUFFIXES)
+assert "reachability" in server._DIAG_OPTION_KEYS
+PY
+then
+    pass "not-reachable findings: out of the figures and the component risk, listed with their judgement; _reachability.cdx.json listed"
+else
+    fail "reachability in the security summary is wrong (see assertion above)"
+fi
+echo "== version-unverified and other-language findings carry their marks =="
+# scan-security.sh keeps both kinds of finding and counts them; the summary
+# passes the two marks on to the table and changes no count.
+cat > "$OUT/cav_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2019-0210","Severity":"HIGH","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.9.3",
+   "PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.9.3"},"bomlens:cpeVersionUnverified":true,
+   "bomlens:otherLanguage":{"advisory":"GHSA-jq7p-26h5-w78r","ecosystems":["Go"],"source":"GitHub Advisory Database","checked":"2026-12-08"}},
+  {"VulnerabilityID":"CVE-2020-1","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2","bomlens:cpeVersionUnverified":"yes",
+   "bomlens:otherLanguage":{"advisory":"<script>","ecosystems":["Go"]}},
+  {"VulnerabilityID":"CVE-2020-2","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2"}
+]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+sm = server.security_summary("cav_1.0")
+assert sm["TOTAL"] == 3 and sm["HIGH"] == 1 and sm["LOW"] == 2, sm
+rows = {v["id"]: v for v in sm["vulnerabilities"]}
+marked = rows["CVE-2019-0210"]
+assert marked["cpeVersionUnverified"] is True, marked
+assert marked["otherLanguage"] == {"advisory": "GHSA-jq7p-26h5-w78r", "ecosystems": ["Go"],
+                                   "source": "GitHub Advisory Database", "checked": "2026-12-08"}, marked
+for rid in ("CVE-2020-1", "CVE-2020-2"):   # malformed or absent -> no mark
+    assert "cpeVersionUnverified" not in rows[rid] and "otherLanguage" not in rows[rid], rows[rid]
+PY
+then
+    pass "cpeVersionUnverified and otherLanguage passed to the table rows; counts unchanged; malformed marks dropped"
+else
+    fail "version-unverified / other-language marks in the security summary are wrong"
+fi
+rm -f "$OUT"/cav_1.0_*
+rm -f "$OUT"/rch_1.0_* "$OUT"/rch0_1.0_*
+echo "== advisories with no CVE and CVE aliases (security_summary) =="
+# scan-security.sh moves a finding filed under a distribution advisory number with no CVE
+# to the top-level Advisories list, and keeps an advisory number reported for a
+# CVE in that CVE's VendorIDs. The summary lists the first apart from the
+# counts and shows the second next to the CVE id.
+cat > "$OUT/adv_1.0_security.json" <<'JSON'
+{"Results":[{"Target":"Node.js","Vulnerabilities":[
+ {"VulnerabilityID":"CVE-2020-8203","VendorIDs":["NSWG-ECO-516","CVE-2020-8203","NSWG-ECO-516"],"PkgName":"lodash","InstalledVersion":"4.17.15","Severity":"HIGH"}]}],
+ "Advisories":[
+ {"VulnerabilityID":"DLA-4792-1","PkgName":"tzdata","PkgIdentifier":{"PURL":"pkg:deb/debian/tzdata@2025b-0%2Bdeb12u2?arch=all"},"InstalledVersion":"2025b-0+deb12u2","FixedVersion":"2026c-0+deb12u1","Title":"tzdata - new timezone database","Severity":"UNKNOWN","Target":"sample (debian 12.12)"},
+ {"VulnerabilityID":"ELSA-2024-12698","PkgName":"ovirt-engine","InstalledVersion":"4.5.5-1.20.el8","Description":"no title","Severity":"weird","Target":"sample (oracle 8.10)"},
+ {"VulnerabilityID":""}, "junk"]}
+JSON
+cat > "$OUT/advnone_1.0_security.json" <<'JSON'
+{"Results":[{"Target":"x","Vulnerabilities":[{"VulnerabilityID":"CVE-2021-1","PkgName":"a","Severity":"LOW"}]}]}
+JSON
+cat > "$OUT/advbad_1.0_security.json" <<'JSON'
+{"Results":[],"Advisories":{"oops":1}}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+# A long list is capped at MAX_ADVISORY_ROWS but the count is kept.
+n = server.MAX_ADVISORY_ROWS + 3
+big = {"Results": [], "Advisories": [
+    {"VulnerabilityID": "DLA-%d-1" % i, "PkgName": "p", "Severity": "LOW"} for i in range(n)]}
+with open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "advbig_1.0_security.json"), "w") as f:
+    json.dump(big, f)
+s = server.security_summary("adv_1.0")
+assert s["TOTAL"] == 1 and s["HIGH"] == 1 and s["UNKNOWN"] == 0, s
+assert s["advisoryCount"] == 2, s
+assert s["advisories"] == [
+    {"id": "DLA-4792-1", "pkg": "tzdata", "installed": "2025b-0+deb12u2", "severity": "UNKNOWN",
+     "title": "tzdata - new timezone database", "target": "sample (debian 12.12)",
+     "fixed": "2026c-0+deb12u1", "purl": "pkg:deb/debian/tzdata@2025b-0%2bdeb12u2"},
+    {"id": "ELSA-2024-12698", "pkg": "ovirt-engine", "installed": "4.5.5-1.20.el8", "severity": "UNKNOWN",
+     "title": "no title", "target": "sample (oracle 8.10)"},
+], s["advisories"]
+assert s["vulnerabilities"][0]["aliases"] == ["NSWG-ECO-516"], s["vulnerabilities"][0]
+for rid in ("advnone_1.0", "advbad_1.0"):
+    o = server.security_summary(rid)
+    assert "advisoryCount" not in o and "advisories" not in o, (rid, o)
+none = server.security_summary("advnone_1.0")
+assert "aliases" not in none["vulnerabilities"][0], none
+b = server.security_summary("advbig_1.0")
+assert b["advisoryCount"] == n and len(b["advisories"]) == server.MAX_ADVISORY_ROWS, b["advisoryCount"]
+assert b["TOTAL"] == 0, b
+PY
+then
+    pass "advisoryCount/advisories listed apart from the counts and capped; CVE aliases from VendorIDs"
+else
+    fail "advisories exposure is wrong"
+fi
+rm -f "$OUT"/adv*_1.0_*
+
+echo "== component-versions template CSV is a listed artifact =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert "fw_1.0_component-versions.template.csv".endswith(server.ARTIFACT_SUFFIXES)
+PY
+then
+    pass "_component-versions.template.csv is in ARTIFACT_SUFFIXES"
+else
+    fail "_component-versions.template.csv missing from ARTIFACT_SUFFIXES"
+fi
+
+echo "== purl attached to vulnerability rows (security_summary) =="
+# Two different components (different ecosystems) can share a name and
+# installed version by coincidence. Without the purl on each row, a consumer
+# joining/grouping by pkg+installed alone (groupByUpgrade on the frontend)
+# would merge findings that belong to two unrelated components.
+cat > "$OUT/purl_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-1","Severity":"HIGH","PkgName":"foo","InstalledVersion":"1.0",
+   "PkgIdentifier":{"PURL":"pkg:npm/foo@1.0"}},
+  {"VulnerabilityID":"CVE-2","Severity":"LOW","PkgName":"foo","InstalledVersion":"1.0",
+   "PkgIdentifier":{"PURL":"pkg:golang/foo@1.0"}},
+  {"VulnerabilityID":"CVE-3","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}
+]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+vulns = {x["id"]: x for x in server.security_summary("purl_1.0")["vulnerabilities"]}
+assert vulns["CVE-1"]["purl"] == "pkg:npm/foo@1.0", vulns["CVE-1"]
+assert vulns["CVE-2"]["purl"] == "pkg:golang/foo@1.0", vulns["CVE-2"]
+assert vulns["CVE-1"]["purl"] != vulns["CVE-2"]["purl"], "different components must not share a purl"
+assert "purl" not in vulns["CVE-3"], vulns["CVE-3"]  # no PkgIdentifier -> omitted, not guessed
+PY
+then
+    pass "purl attached to each vulnerability row when Trivy resolved one"
+else
+    fail "purl attachment is wrong"
+fi
+rm -f "$OUT"/purl_1.0_*
 
 echo "== untrusted SBOM shapes must not crash the summaries (ANALYZE mode) =="
 # ANALYZE copies an uploaded SBOM verbatim; CycloneDX does not force components[]
@@ -1492,14 +2850,13 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
-# (a) scalar components are skipped; the one real component is summarized, and
-# the reported `components` count still reflects the full array length.
+# (a) scalar components are skipped, and neither counted nor listed.
 s = server.sbom_summary("evil_scal_1.0")
 assert s is not None, "summary crashed on scalar components"
 rows = {r["name"]: r for r in s["componentList"]}
 assert list(rows) == ["real"], rows          # scalars dropped, real kept
 assert rows["real"]["purl"] == "pkg:pypi/real@1.0", rows["real"]
-assert s["components"] == 4, s                # full array length preserved
+assert s["components"] == 1, s                # what is counted is what is listed
 
 # (b) scalar properties/licenses/externalReferences and a scalar metadata all
 # degrade to empty: the malformed component still yields a row, the well-formed
@@ -1520,7 +2877,7 @@ assert server.scan_detail("evil_scal_1.0")["ok"] is True
 # break the whole Recent list: it returns for both malformed scans.
 ids = {x["id"]: x for x in server.list_scans()}
 assert "evil_scal_1.0" in ids and "evil_field_1.0" in ids, ids
-assert ids["evil_scal_1.0"]["components"] == 4, ids["evil_scal_1.0"]
+assert ids["evil_scal_1.0"]["components"] == 1, ids["evil_scal_1.0"]
 assert ids["evil_field_1.0"]["project"] == "evil_field_1.0", ids["evil_field_1.0"]
 PY
 then
@@ -1677,6 +3034,254 @@ else
     echo "  SKIP: jq not available for conformance generation"
 fi
 
+echo "== sbom_summary reports the firmware scope from the SBOM's own properties =="
+# scan-firmware.sh stamps bomlens:firmware:* on the root component and lists
+# unblob among the tools. The summary exposes them as firmwareScope only for a
+# document that scan produced: a merged SBOM keeps the root component of an
+# earlier firmware scan, and a submitted one is a supplier's data, and neither may
+# present those numbers as its own. Values are accepted only if plainly numbers or
+# names, and it is null when nothing went unopened.
+FWPROPS='[
+  {"name":"bomlens:firmware:input-bytes","value":"1000000"},
+  {"name":"bomlens:firmware:unknown-bytes","value":"250000"},
+  {"name":"bomlens:firmware:unknown-top-level-percent","value":"25"},
+  {"name":"bomlens:firmware:extraction-failed","value":"2"},
+  {"name":"bomlens:firmware:encrypted-regions","value":"1"},
+  {"name":"bomlens:firmware:extraction-failed-formats","value":"ubi,squashfs_v4_le"},
+  {"name":"bomlens:firmware:missing-extractors","value":"sasquatch<img src=x>"}]'
+mkfw() { # name, tools-json, properties-json
+    jq -n --argjson t "$2" --argjson p "$3" \
+        '{bomFormat:"CycloneDX",specVersion:"1.6",metadata:{tools:{components:$t},component:{type:"firmware",name:"fw.bin",properties:$p}},components:[{name:"a",version:"1",type:"library"}]}' \
+        > "$OUT/$1_1.0_bom.json"
+}
+mkfw fwscope '[{"type":"application","name":"unblob"}]' "$FWPROPS"
+mkfw fwmerged '[{"type":"application","name":"bomlens-merge"}]' "$FWPROPS"
+mkfw fwfull '[{"type":"application","name":"unblob"}]' '[
+  {"name":"bomlens:firmware:input-bytes","value":"1000"},
+  {"name":"bomlens:firmware:unknown-bytes","value":"0"},
+  {"name":"bomlens:firmware:extraction-failed","value":"0"},
+  {"name":"bomlens:firmware:encrypted-regions","value":"0"}]'
+mkfw fwbad '[{"type":"application","name":"unblob"}]' '[
+  {"name":"bomlens:firmware:input-bytes","value":"1000"},
+  {"name":"bomlens:firmware:unknown-bytes","value":"-250000"},
+  {"name":"bomlens:firmware:unknown-top-level-percent","value":"1e999"},
+  {"name":"bomlens:firmware:extraction-failed","value":"0"},
+  {"name":"bomlens:firmware:encrypted-regions","value":"0"}]'
+mkfw fwmany '[{"type":"application","name":"unblob"}]' '[
+  {"name":"bomlens:firmware:input-bytes","value":"1000"},
+  {"name":"bomlens:firmware:extraction-failed-formats","value":"a,b,c,d,e,f,g,h,i,j,k,l"},
+  {"name":"bomlens:firmware:missing-extractors","value":"x"}]'
+cat > "$OUT/fwnone_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"a","version":"1","type":"library"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+def scope(i): return server.sbom_summary(i + "_1.0")["firmwareScope"]
+f = scope("fwscope")
+assert f["unknownPercent"] == 25.0 and f["unknownBytes"] == 250000, f
+assert f["failedSteps"] == 2 and f["encryptedRegions"] == 1, f
+assert f["failedFormats"] == ["ubi", "squashfs_v4_le"], f
+assert f["missingExtractors"] == ["sasquatchimgsrcx"], ("markup not reduced", f["missingExtractors"])
+assert scope("fwmerged") is None, "a merged SBOM must not present an earlier scan's coverage as its own"
+assert scope("fwfull") is None, "an image opened in full must give no scope"
+assert scope("fwnone") is None, "a document with no properties must give no scope"
+b = scope("fwbad")
+assert b is None, ("a malformed number must be dropped, not repaired into a plausible one", b)
+m = scope("fwmany")
+assert len(m["failedFormats"]) == 10 and m["namesMore"] == 2, m
+PY
+then
+    pass "sbom_summary gives firmwareScope only for a scan that unpacked the image, and only from plain values"
+else
+    fail "sbom_summary firmwareScope contract"
+fi
+rm -f "$OUT"/fwscope_1.0_bom.json "$OUT"/fwmerged_1.0_bom.json "$OUT"/fwfull_1.0_bom.json \
+      "$OUT"/fwbad_1.0_bom.json "$OUT"/fwmany_1.0_bom.json "$OUT"/fwnone_1.0_bom.json
+
+echo "== conformance_summary passes through pipelineStepsFailed =="
+# validate-sbom.sh already dedupes/orders/caps this off the SBOM's own
+# bomlens:pipeline-step-failed properties; conformance_summary must pass it
+# through, and default to []/0 for a report generated before this field
+# existed (an old _conformance.json on disk, or one hand-crafted without it),
+# rather than surfacing a missing key as null and breaking the frontend type.
+if command -v jq >/dev/null 2>&1; then
+    jq '.metadata.properties = [
+      {"name":"bomlens:pipeline-step-failed","value":"normalize"},
+      {"name":"bomlens:pipeline-step-failed","value":"enrich-cpe"},
+      {"name":"bomlens:pipeline-step-failed","value":"normalize"}
+    ]' "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" > "$OUT/psfweb_1.0_bom.json"
+    PROJECT=psfweb GEN_AT=2026-01-01 bash "$ROOT_DIR/docker/lib/validate-sbom.sh" \
+        "$OUT/psfweb_1.0_bom.json" "$OUT/psfweb_1.0" >/dev/null 2>&1
+    if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+c = server.conformance_summary("psfweb_1.0")
+assert c is not None, "no conformance summary"
+assert c.get("pipelineStepsFailed") == ["normalize", "enrich-cpe"], (
+    "pipelineStepsFailed not passed through / not deduped", c.get("pipelineStepsFailed"))
+assert c.get("pipelineStepsFailedMore") == 0, c.get("pipelineStepsFailedMore")
+PY
+    then
+        pass "conformance_summary passes through pipelineStepsFailed, deduped"
+    else
+        fail "conformance_summary did not pass through pipelineStepsFailed"
+    fi
+    rm -f "$OUT"/psfweb_1.0_*
+
+    # An old report predates the field entirely -- absence, not null or a crash.
+    PROJECT=psfold GEN_AT=2026-01-01 bash "$ROOT_DIR/docker/lib/validate-sbom.sh" \
+        "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" "$OUT/psfold_1.0" >/dev/null 2>&1
+    jq 'del(.pipelineStepsFailed, .pipelineStepsFailedMore)' \
+        "$OUT/psfold_1.0_conformance.json" > "$OUT/psfold_1.0_conformance.json.tmp" \
+        && mv "$OUT/psfold_1.0_conformance.json.tmp" "$OUT/psfold_1.0_conformance.json"
+    if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+c = server.conformance_summary("psfold_1.0")
+assert c is not None, "no conformance summary"
+assert c.get("pipelineStepsFailed") == [], ("an old report must default to []", c.get("pipelineStepsFailed"))
+assert c.get("pipelineStepsFailedMore") == 0, ("an old report must default to 0", c.get("pipelineStepsFailedMore"))
+PY
+    then
+        pass "an old report with no pipelineStepsFailed key defaults to [] and 0"
+    else
+        fail "an old report without pipelineStepsFailed was not defaulted safely"
+    fi
+    rm -f "$OUT"/psfold_1.0_*
+else
+    echo "  SKIP: jq not available for conformance generation"
+fi
+
+echo "== conformance_summary passes through the result-quality signals =="
+# emptyResult / softwareComponentCount / licenseCoverage (validate-sbom.sh) drive
+# the panel's empty-result and zero-license warnings. They must pass through as
+# typed values, drop malformed ones, and stay absent for an older report.
+if command -v jq >/dev/null 2>&1; then
+    PROJECT=rqweb GEN_AT=2026-01-01 bash "$ROOT_DIR/docker/lib/validate-sbom.sh" \
+        "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" "$OUT/rqweb_1.0" >/dev/null 2>&1
+    if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT/rqweb_1.0_conformance.json" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+path = sys.argv[2]
+orig = json.load(open(path))
+c = server.conformance_summary("rqweb_1.0")
+assert c["emptyResult"] is False and c["softwareComponentCount"] > 0, c
+lc = c["licenseCoverage"]
+assert set(lc) == {"declared", "total", "pct"} and lc["total"] == c["softwareComponentCount"], lc
+
+def rewrite(mutate):
+    d = json.loads(json.dumps(orig)); mutate(d)
+    json.dump(d, open(path, "w"))
+    return server.conformance_summary("rqweb_1.0")
+
+def empty(d):
+    d["softwareComponentCount"] = 0; d["emptyResult"] = True
+    d["licenseCoverage"] = {"declared": 0, "total": 0, "pct": None}
+c = rewrite(empty)
+assert c["emptyResult"] is True and c["licenseCoverage"]["pct"] is None, c
+
+def bad(d):
+    d["emptyResult"] = "yes"; d["softwareComponentCount"] = -3
+    d["licenseCoverage"] = {"declared": "x", "total": 5, "pct": 7}
+c = rewrite(bad)
+for k in ("emptyResult", "softwareComponentCount", "licenseCoverage"):
+    assert k not in c, ("malformed value leaked", k, c.get(k))
+
+def pctbad(d):
+    d["licenseCoverage"] = {"declared": 1, "total": 2, "pct": 900}
+assert rewrite(pctbad)["licenseCoverage"] == {"declared": 1, "total": 2, "pct": None}
+def pctfloat(d):
+    d["licenseCoverage"] = {"declared": 1, "total": 2, "pct": 33.3}
+assert rewrite(pctfloat)["licenseCoverage"]["pct"] is None
+def pctbool(d):
+    d["licenseCoverage"] = {"declared": 1, "total": 2, "pct": True}
+assert rewrite(pctbool)["licenseCoverage"]["pct"] is None
+def over(d):
+    d["licenseCoverage"] = {"declared": 9, "total": 2, "pct": 50}
+assert "licenseCoverage" not in rewrite(over)
+def contradict(d):
+    d["emptyResult"] = True; d["softwareComponentCount"] = 157
+c = rewrite(contradict)
+assert "emptyResult" not in c or "softwareComponentCount" not in c, c
+
+def old(d):
+    for k in ("emptyResult", "softwareComponentCount", "licenseCoverage"):
+        d.pop(k, None)
+c = rewrite(old)
+for k in ("emptyResult", "softwareComponentCount", "licenseCoverage"):
+    assert k not in c, ("an old report must not gain", k)
+PY
+    then
+        pass "conformance_summary passes through, validates and defaults the result-quality signals"
+    else
+        fail "conformance_summary result-quality signals wrong"
+    fi
+    rm -f "$OUT"/rqweb_1.0_*
+else
+    echo "  SKIP: jq not available for conformance generation"
+fi
+
+echo "== conformance_summary passes through the supplier's version explanations =="
+# The versions-needed row of the skt-submission profile lists the components the
+# supplier explained instead of versioning. The row can pass with a non-empty
+# list, and the reviewer still needs to see it, so the list rides on the row.
+# Only the three known reasons survive, non-dict entries drop, the list is capped,
+# and the key is absent when nothing is explained.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT/explweb_1.0_conformance.json" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+path = sys.argv[2]
+explained = [
+    {"name": "libradius", "reason": "own-code"},
+    {"name": "vendor-blob", "reason": "not-open-source"},
+    {"name": "quagga", "reason": "version-unknown"},
+    {"name": "bogus", "reason": "made-up"},
+    "not-a-dict",
+    {"name": "noreason"},
+]
+json.dump({"result": "pass", "checks": [
+    {"id": "versions-needed", "required": True, "status": "pass",
+     "detail": "0 without a version, 3 explained by the supplier",
+     "detail_ko": "버전 없음 0개, 공급사 소명 3개", "missing": [],
+     "explained": explained},
+    {"id": "name-version", "required": True, "status": "pass", "detail": "", "missing": []},
+]}, open(path, "w"))
+c = server.conformance_summary("explweb_1.0")
+rows = {x["id"]: x for x in c["checks"]}
+assert rows["versions-needed"]["explained"] == [
+    {"name": "libradius", "reason": "own-code"},
+    {"name": "vendor-blob", "reason": "not-open-source"},
+    {"name": "quagga", "reason": "version-unknown"},
+], rows["versions-needed"].get("explained")
+assert "explained" not in rows["name-version"], "an empty list must be omitted"
+many = [{"name": f"c{i}", "reason": "own-code"} for i in range(server.MAX_CONFORMANCE_MISSING + 10)]
+json.dump({"result": "pass", "checks": [
+    {"id": "versions-needed", "status": "pass", "explained": many},
+    {"id": "other", "status": "pass", "explained": "not-a-list"},
+]}, open(path, "w"))
+c = server.conformance_summary("explweb_1.0")
+rows = {x["id"]: x for x in c["checks"]}
+assert len(rows["versions-needed"]["explained"]) == server.MAX_CONFORMANCE_MISSING
+assert "explained" not in rows["other"], "a non-list value must be dropped"
+assert "submissionJudgedAs" not in c, "absent when nothing was relaxed"
+for value, kept in (("FIRMWARE", True), ("ROOTFS", True), ("YOCTO", True), ("SOURCE", False), ("<b>", False)):
+    json.dump({"result": "pass", "checks": [], "submissionJudgedAs": value}, open(path, "w"))
+    c = server.conformance_summary("explweb_1.0")
+    assert (c.get("submissionJudgedAs") == value) == kept, (value, c.get("submissionJudgedAs"))
+PY
+then
+    pass "conformance_summary passes through explained, filtered and capped"
+else
+    fail "conformance_summary explained pass-through wrong"
+fi
+rm -f "$OUT"/explweb_1.0_*
+
 echo "== ai profile summary (ai_profile_summary) =="
 # generate-ai-profile.sh re-aggregates the conformance + SBOM artifacts into a
 # governance card. ai_profile_summary must return the light rollup for an AI SBOM
@@ -1693,7 +3298,9 @@ if command -v jq >/dev/null 2>&1; then
           {name:"bomlens:assessment:axes",value:"license"},
           {name:"bomlens:assessment:license",value:"conditional"},
           {name:"bomlens:assessment:license:keys",value:"llama-community"},
-          {name:"bomlens:assessment:reasons",value:"Llama community license"}])' \
+          {name:"bomlens:assessment:reasons",value:"Llama community license"}])
+        | .components += [{type:"library",name:"vendor-sdk",version:"1.0",
+            properties:[{name:"bomlens:licenseReview",value:"proprietary"}]}]' \
         "$ROOT_DIR/tests/fixtures/aibom-owasp-1_7.json" > "$OUT/aip_1.0_bom.json"
     bash "$ROOT_DIR/docker/lib/generate-ai-profile.sh" "$OUT/aip_1.0" "aip" >/dev/null 2>&1
     if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
@@ -1711,7 +3318,9 @@ assert {"cluster", "total", "present", "gap", "review"} <= set(g7["clusters"][0]
 # Light payload: the big arrays are dropped from the card summary.
 assert "reviewItems" not in g7, "reviewItems must be dropped from the card summary"
 lic = p["licenseReview"]
-assert lic["total"] >= 1 and lic["behavioral"] >= 1, lic
+assert lic["total"] >= 2 and lic["behavioral"] >= 1, lic
+assert lic["proprietary"] == 1, ("proprietary count not passed through", lic)
+assert lic["noDerivatives"] == 0, lic
 assert "items" not in lic, "licenseReview.items must be dropped from the card summary"
 xw = p["regulatoryCrosswalk"]
 assert xw["disclaimer"], "crosswalk disclaimer missing"
@@ -1747,9 +3356,12 @@ fi
 
 echo "== license review property (normalize -> sbom_summary) =="
 # Normalize the AI-license fixture (adds bomlens:licenseReview), then check
-# sbom_summary surfaces the behavioral-use / non-commercial class per component.
+# sbom_summary surfaces the behavioral-use / non-commercial / no-derivatives /
+# proprietary class per component.
 if command -v jq >/dev/null 2>&1; then
-    cp "$ROOT_DIR/tests/fixtures/notice-ai-licenses.json" "$OUT/lic_1.0_bom.json"
+    jq '.components += [{type:"library",name:"vendor-sdk",version:"1.0",
+          licenses:[{license:{name:"Proprietary"}}]}]' \
+        "$ROOT_DIR/tests/fixtures/notice-ai-licenses.json" > "$OUT/lic_1.0_bom.json"
     bash "$ROOT_DIR/docker/lib/normalize-sbom.sh" "$OUT/lic_1.0_bom.json" >/dev/null 2>&1
     if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
@@ -1758,10 +3370,12 @@ import server
 rows = {r["name"]: r for r in server.sbom_summary("lic_1.0")["componentList"]}
 assert rows["some-llama-model"]["licenseReview"] == "behavioral-use", rows["some-llama-model"]
 assert rows["some-nc-dataset"]["licenseReview"] == "non-commercial", rows["some-nc-dataset"]
+assert rows["some-nd-dataset"]["licenseReview"] == "no-derivatives", rows["some-nd-dataset"]
+assert rows["vendor-sdk"]["licenseReview"] == "proprietary", rows["vendor-sdk"]
 assert "licenseReview" not in rows["ordinary-lib"], rows["ordinary-lib"]
 PY
     then
-        pass "licenseReview surfaced (behavioral-use / non-commercial; MIT unflagged)"
+        pass "licenseReview surfaced (behavioral-use / non-commercial / no-derivatives / proprietary; MIT unflagged)"
     else
         fail "licenseReview not surfaced correctly"
     fi
@@ -1856,6 +3470,469 @@ else
 fi
 rm -f "$OUT"/deg_1.0_* "$OUT"/clean_1.0_*
 
+echo "== registry-refused property (sbom_summary) =="
+# A stage 1 SBOM written although the registry refused some downloads carries
+# bomlens:registry-refused; the summary passes on only the value the scanner
+# writes (drives the Overview notice), and None otherwise.
+cat > "$OUT/rref_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"rref","version":"1.0"},"properties":[{"name":"bomlens:registry-refused","value":"registry-auth"}]},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+cat > "$OUT/rrefodd_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"rrefodd","version":"1.0"},"properties":[{"name":"bomlens:registry-refused","value":"<script>"}]},"components":[]}
+JSON
+cat > "$OUT/rrefclean_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"rrefclean","version":"1.0"}},"components":[]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert server.sbom_summary("rref_1.0")["registryRefused"] == "registry-auth"
+assert server.sbom_summary("rrefodd_1.0")["registryRefused"] is None
+assert server.sbom_summary("rrefclean_1.0")["registryRefused"] is None
+PY
+then
+    pass "registryRefused surfaced from metadata (only registry-auth, None otherwise)"
+else
+    fail "registryRefused not surfaced correctly"
+fi
+rm -f "$OUT"/rref_1.0_* "$OUT"/rrefodd_1.0_* "$OUT"/rrefclean_1.0_*
+
+echo "== version source (sbom_summary) =="
+# Versions read from an installed Python environment or from the lock file npm
+# wrote at install at the scan root are "installed"; an offline npm install
+# from npm's cache is "npm-cache"; an installed lock in a subfolder only, or
+# nothing, is None.
+vs_bom() {  # <run> <metadata.properties JSON>
+    printf '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"%s","version":"1.0"},"properties":%s},"components":[]}\n' "$1" "$2" > "$OUT/$1_1.0_bom.json"
+}
+vs_bom vsvenv '[{"name":"bomlens:python-environment","value":".venv"}]'
+vs_bom vsnode '[{"name":"bomlens:node-lock-source","value":"node_modules/.package-lock.json"}]'
+vs_bom vssub '[{"name":"bomlens:node-lock-source","value":"web/node_modules/.package-lock.json"}]'
+vs_bom vscache '[{"name":"bomlens:prep-step-applied","value":"npm-offline-cache"}]'
+vs_bom vsnone '[]'
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert server.sbom_summary("vsvenv_1.0")["versionSource"] == "installed"
+assert server.sbom_summary("vsnode_1.0")["versionSource"] == "installed"
+assert server.sbom_summary("vssub_1.0")["versionSource"] is None
+assert server.sbom_summary("vscache_1.0")["versionSource"] == "npm-cache"
+assert server.sbom_summary("vsnone_1.0")["versionSource"] is None
+PY
+then
+    pass "versionSource: installed environment or root installed lock, npm cache, None otherwise"
+else
+    fail "versionSource not surfaced correctly"
+fi
+rm -f "$OUT"/vsvenv_1.0_* "$OUT"/vsnode_1.0_* "$OUT"/vssub_1.0_* "$OUT"/vscache_1.0_* "$OUT"/vsnone_1.0_*
+
+echo "== credential masking: a long input without a closing @ stays fast, the same strings are masked =="
+# The userinfo pattern backtracked over every colon of a long input (16,000 colons
+# took two seconds). It must stay linear, and it must still mask what it did before.
+if python3 - "$ROOT_DIR" <<'PY'
+import sys, os, time
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+for text, want in [
+    ("clone https://user:pw@host/x", "clone https://***@host/x"),
+    ("clone https://us:er:pw@host/x", "clone https://***@host/x"),
+    ("clone https://tok@host/x", "clone https://***@host/x"),
+    ("clone git@github.com:o/r.git", "clone git@github.com:o/r.git"),
+]:
+    got = server._mask_credentials(text)
+    assert got == want, (text, got, want)
+for hostile in ("://" + "a:" * 40000, "://" + "a:" * 20000 + "b", "://" + ":" * 40000):
+    t = time.time()
+    server._mask_credentials(hostile)
+    assert time.time() - t < 1.0, "masking a hostile line took %.2fs" % (time.time() - t)
+PY
+then
+    pass "userinfo masking keeps its results and is linear on a line full of colons"
+else
+    fail "credential masking changed or is slow on a hostile line"
+fi
+
+echo "== detection property (sbom_summary) =="
+# A scan that read a lock file records bomlens:detection=static; the summary shows
+# it with the lock file's name. The property can come from a supplier's SBOM, so
+# any other value is dropped and the source must look like a file name.
+cat > "$OUT/det_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"det","version":"1.0"},"properties":[{"name":"bomlens:detection","value":"static"},{"name":"bomlens:detection-source","value":"package-lock.json"}]},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+cat > "$OUT/detbad_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"detbad","version":"1.0"},"properties":[{"name":"bomlens:detection","value":"<b>x</b>"},{"name":"bomlens:detection-source","value":"<img src=x>"}]},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+cat > "$OUT/detsrc_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"detsrc","version":"1.0"},"properties":[{"name":"bomlens:detection","value":"static"},{"name":"bomlens:detection-source","value":"<img src=x>"}]},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("det_1.0")
+assert s["detection"] == "static" and s["detectionSource"] == "package-lock.json"
+b = server.sbom_summary("detbad_1.0")
+assert b["detection"] is None and b["detectionSource"] is None
+c = server.sbom_summary("detsrc_1.0")
+assert c["detection"] == "static" and c["detectionSource"] is None
+PY
+then
+    pass "detection surfaced from metadata, only the value this scan writes, source cut to a file-name shape"
+else
+    fail "detection not surfaced correctly"
+fi
+rm -f "$OUT"/det_1.0_* "$OUT"/detbad_1.0_* "$OUT"/detsrc_1.0_*
+
+echo "== build-tool-choice property (sbom_summary) =="
+mkdir -p "$OUT"
+echo '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"btc","version":"1.0"},"properties":[{"name":"bomlens:build-tool-choice","value":"gradle"},{"name":"bomlens:build-tool-choice-why","value":"pom.xml and build.gradle both found; Gradle is the default (--build-tool maven reads pom.xml instead)"}]},"components":[]}' > "$OUT/btc_1.0_bom.json"
+echo '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"btcbad","version":"1.0"},"properties":[{"name":"bomlens:build-tool-choice","value":"<b>x</b>"},{"name":"bomlens:build-tool-choice-why","value":"<img src=x>"}]},"components":[]}' > "$OUT/btcbad_1.0_bom.json"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("btc_1.0")
+assert s["buildToolChoice"] == "gradle" and s["buildToolChoiceWhy"].startswith("pom.xml and build.gradle"), s
+b = server.sbom_summary("btcbad_1.0")
+assert b["buildToolChoice"] is None and b["buildToolChoiceWhy"] is None, b
+PY
+then
+    pass "build tool choice surfaced from metadata, only maven or gradle, reason cut to plain characters"
+else
+    fail "build tool choice not surfaced correctly"
+fi
+rm -f "$OUT"/btc_1.0_* "$OUT"/btcbad_1.0_*
+
+echo "== pipeline-step-failed property (sbom_summary) =="
+# mark_pipeline_warning (docker/lib/pipeline-step.sh) appends one
+# bomlens:pipeline-step-failed property per failed best-effort step, so the
+# same name can repeat; sbom_summary must collect all of them, not just the
+# first. A document with none must surface an empty list, not a missing key.
+cat > "$OUT/pipefail_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"pipefail","version":"1.0"},"properties":[{"name":"bomlens:pipeline-step-failed","value":"enrich-cpe"},{"name":"bomlens:pipeline-step-failed","value":"generate-notice"}]},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+cat > "$OUT/pipeok_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"pipeok","version":"1.0"}},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert server.sbom_summary("pipefail_1.0")["pipelineStepsFailed"] == ["enrich-cpe", "generate-notice"]
+assert server.sbom_summary("pipeok_1.0")["pipelineStepsFailed"] == []
+PY
+then
+    pass "pipelineStepsFailed collects every occurrence (empty list when none)"
+else
+    fail "pipelineStepsFailed not surfaced correctly"
+fi
+rm -f "$OUT"/pipefail_1.0_* "$OUT"/pipeok_1.0_*
+
+echo "== pipeline-step-failed: dedup, per-id cap, and list cap (untrusted input) =="
+# On an --analyze run this property comes from a supplier's document, so it is
+# untrusted: mark_pipeline_warning can record the same step twice (a
+# re-analyzed document), a step id could be arbitrarily long, and there is no
+# limit on how many distinct ids a document could carry. sbom_summary must
+# dedupe (order preserved), cap one id's length, and cap the list length while
+# counting the rest.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+out_dir = os.environ["SBOM_OUTPUT_DIR"]
+long_value = "x" * 300
+props = (
+    [{"name": "bomlens:pipeline-step-failed", "value": "enrich-cpe"}] * 2
+    + [{"name": "bomlens:pipeline-step-failed", "value": long_value}]
+    + [{"name": "bomlens:pipeline-step-failed", "value": f"step-{i}"} for i in range(25)]
+)
+with open(os.path.join(out_dir, "pipebig_1.0_bom.json"), "w") as f:
+    json.dump(
+        {
+            "bomFormat": "CycloneDX",
+            "metadata": {"component": {"name": "pipebig", "version": "1.0"}, "properties": props},
+            "components": [{"name": "flask", "version": "2.0", "type": "library", "purl": "pkg:pypi/flask@2.0"}],
+        },
+        f,
+    )
+
+summary = server.sbom_summary("pipebig_1.0")
+steps = summary["pipelineStepsFailed"]
+# 27 distinct values in (enrich-cpe once deduped + the long one + 25 step-N),
+# capped to 20; the other 7 are counted, not shown.
+assert steps.count("enrich-cpe") == 1, steps
+assert len(steps) == 20, steps
+assert summary["pipelineStepsFailedMore"] == 7, summary["pipelineStepsFailedMore"]
+assert len(steps[1]) == 100, len(steps[1])
+PY
+then
+    pass "pipelineStepsFailed dedupes, caps id length at 100 and the list at 20"
+else
+    fail "pipelineStepsFailed untrusted-input handling is wrong (see assertion above)"
+fi
+rm -f "$OUT"/pipebig_1.0_*
+
+echo "== sbom-oversized property (sbom_summary) =="
+# When entrypoint.sh's size-cap check stamps bomlens:sbom-oversized, the
+# summary must surface it too; absent -> None.
+cat > "$OUT/big_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"big","version":"1.0"},"properties":[{"name":"bomlens:sbom-oversized","value":"104857601 bytes"}]},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+cat > "$OUT/small_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"small","version":"1.0"}},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert server.sbom_summary("big_1.0")["sbomOversizedBytes"] == "104857601 bytes"
+assert server.sbom_summary("small_1.0")["sbomOversizedBytes"] is None
+PY
+then
+    pass "sbomOversizedBytes surfaced from metadata (None when absent)"
+else
+    fail "sbomOversizedBytes not surfaced correctly"
+fi
+rm -f "$OUT"/big_1.0_* "$OUT"/small_1.0_*
+
+echo "== stale upload sweep: TTL-expired uploads are removed, active/young ones are not =="
+UPDIR="$OUT/.uploads"
+mkdir -p "$UPDIR"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, time
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+old_token = "a" * 32
+active_token = "b" * 32
+young_token = "c" * 32
+junk_name = "not-a-token-dir"
+
+for name in (old_token, active_token, young_token, junk_name):
+    d = os.path.join(server.UPLOAD_DIR, name)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "f"), "w") as f:
+        f.write("x")
+
+now = time.time()
+old_mtime = now - server.UPLOAD_TTL_SECONDS - 3600
+young_mtime = now - 60
+for name in (old_token, active_token, junk_name):
+    os.utime(os.path.join(server.UPLOAD_DIR, name), (old_mtime, old_mtime))
+os.utime(os.path.join(server.UPLOAD_DIR, young_token), (young_mtime, young_mtime))
+
+server._active_upload_tokens.add(active_token)
+server._sweep_stale_uploads(now=now)
+
+assert not os.path.isdir(os.path.join(server.UPLOAD_DIR, old_token)), \
+    "expired inactive upload was not swept"
+assert os.path.isdir(os.path.join(server.UPLOAD_DIR, active_token)), \
+    "active upload was wrongly swept despite being expired"
+assert os.path.isdir(os.path.join(server.UPLOAD_DIR, young_token)), \
+    "young upload was wrongly swept"
+assert os.path.isdir(os.path.join(server.UPLOAD_DIR, junk_name)), \
+    "an unrecognized directory name was wrongly swept"
+
+# Throttling: a sweep call inside the throttle window must be a no-op, even
+# with a fresh TTL-expired entry sitting there ready to be removed.
+new_stale = "d" * 32
+d = os.path.join(server.UPLOAD_DIR, new_stale)
+os.makedirs(d, exist_ok=True)
+stale_mtime = now - server.UPLOAD_TTL_SECONDS - 3600
+os.utime(d, (stale_mtime, stale_mtime))
+server._sweep_stale_uploads(now=now + 1)
+assert os.path.isdir(d), "sweep ran again inside its throttle window"
+server._sweep_stale_uploads(now=now + server._UPLOAD_SWEEP_INTERVAL_SECONDS + 1)
+assert not os.path.isdir(d), "sweep did not run again once the throttle window elapsed"
+
+# Boundary shapes for _UPLOAD_ENTRY_RE, past the throttle window above: a
+# git-clone scratch dir IS swept (same rules as an upload token); a too-short
+# hex string, an uppercase one, and a name carrying a trailing newline are all
+# left alone -- the last one is the regression check for match()+"$" silently
+# accepting "token\n" that fullmatch() closes.
+later = now + 3 * server._UPLOAD_SWEEP_INTERVAL_SECONDS
+git_token = "git-" + "e" * 16
+short_hex = "a" * 31
+upper_hex = "A" * 32
+newline_name = "a" * 32 + "\n"
+newline_created = False
+for name in (git_token, short_hex, upper_hex, newline_name):
+    try:
+        entry = os.path.join(server.UPLOAD_DIR, name)
+        os.makedirs(entry, exist_ok=True)
+        os.utime(entry, (stale_mtime, stale_mtime))
+        if name == newline_name:
+            newline_created = True
+    except OSError:
+        pass  # newline_name may not be creatable on every filesystem
+server._sweep_stale_uploads(now=later)
+assert not os.path.isdir(os.path.join(server.UPLOAD_DIR, git_token)), \
+    "an expired git-clone scratch dir was not swept"
+assert os.path.isdir(os.path.join(server.UPLOAD_DIR, short_hex)), \
+    "a too-short hex name was wrongly swept"
+assert os.path.isdir(os.path.join(server.UPLOAD_DIR, upper_hex)), \
+    "an uppercase-hex name was wrongly swept (regex is lowercase-only)"
+if newline_created:
+    assert os.path.isdir(os.path.join(server.UPLOAD_DIR, newline_name)), \
+        "a name with a trailing newline was wrongly swept (match()+'$' vs fullmatch() regression)"
+else:
+    raise AssertionError("test setup: could not create a directory with a trailing newline "
+                          "in its name on this filesystem -- the fullmatch() regression check "
+                          "above did not run; investigate rather than silently skip")
+PY
+then
+    pass "stale upload sweep: TTL-expired+inactive removed, active/young/unrecognized kept, throttled"
+else
+    fail "stale upload sweep behaved incorrectly"
+fi
+rm -rf "$UPDIR"
+
+echo "== /scans caching: unchanged BOM reuses the cached row, changed BOM recomputes =="
+cat > "$OUT/cache1_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"cache1","version":"1.0"}},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+bom_path = os.path.join(server.OUTPUT_DIR, "cache1_1.0_bom.json")
+
+scans1 = server.list_scans()
+row1 = next((s for s in scans1 if s["id"] == "cache1_1.0"), None)
+assert row1 is not None, "scan not listed on first call"
+assert row1["components"] == 1, "first parse: wrong component count (%r)" % (row1,)
+
+# Preserve mtime AND size, then corrupt the JSON (the cache key is (mtime_ns,
+# size), not mtime alone, so the replacement must match the original's byte
+# length or this would just be exercising cache invalidation, not a hit). A
+# correct cache must return the cached row without re-reading this file: if
+# it tried, the entry would silently vanish (add_scan swallows JSONDecodeError).
+st = os.stat(bom_path)
+mtime_ns = st.st_mtime_ns
+corrupt = ("not json " * 30)[: st.st_size].ljust(st.st_size, "x")
+with open(bom_path, "w") as f:
+    f.write(corrupt)
+assert os.path.getsize(bom_path) == st.st_size, "test setup: corrupted content changed size"
+# ns=, not the float-seconds form: st_mtime (float) loses the sub-second
+# precision st_mtime_ns has, so round-tripping through it would silently
+# produce a DIFFERENT nanosecond value than the original -- exactly the kind
+# of drift the server's cache key (st_mtime_ns, size) is deliberately precise
+# enough to no longer treat as "unchanged".
+os.utime(bom_path, ns=(mtime_ns, mtime_ns))
+
+scans2 = server.list_scans()
+row2 = next((s for s in scans2 if s["id"] == "cache1_1.0"), None)
+assert row2 is not None, "cached row vanished after the file was corrupted at the same (mtime, size)"
+assert row2 == row1, "cached row content changed even though (mtime, size) did not"
+
+# Now really change the file and bump its mtime: the cache must invalidate.
+with open(bom_path, "w") as f:
+    json.dump({
+        "bomFormat": "CycloneDX",
+        "metadata": {"component": {"name": "cache1", "version": "1.0"}},
+        "components": [
+            {"name": "flask", "version": "2.0", "type": "library", "purl": "pkg:pypi/flask@2.0"},
+            {"name": "lodash", "version": "4.0", "type": "library", "purl": "pkg:npm/lodash@4.0"},
+        ],
+    }, f)
+os.utime(bom_path, ns=(mtime_ns + 5_000_000_000, mtime_ns + 5_000_000_000))
+
+scans3 = server.list_scans()
+row3 = next((s for s in scans3 if s["id"] == "cache1_1.0"), None)
+assert row3 is not None, "scan missing after a real content change"
+assert row3["components"] == 2, "cache did not invalidate after the mtime changed (%r)" % (row3,)
+PY
+then
+    pass "/scans row cache: reused when unchanged, invalidated on a real mtime-bearing change"
+else
+    fail "/scans row caching behaved incorrectly"
+fi
+rm -f "$OUT/cache1_1.0_bom.json"
+
+echo "== /scans caching: a Trivy report written after the BOM is still picked up =="
+# A scan in progress is listed here too (list_scans walks the whole OUTPUT_DIR,
+# not just finished runs), and Trivy finishes after the BOM's own enrichment
+# steps are done writing to it. A request landing in that exact gap must not
+# freeze maxSeverity at null forever once security_summary has something to say.
+mkdir -p "$OUT/secrace_1.0"
+cat > "$OUT/secrace_1.0/secrace_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"secrace","version":"1.0"}},"components":[{"name":"flask","version":"2.0","type":"library","purl":"pkg:pypi/flask@2.0"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+scans1 = server.list_scans()
+row1 = next((s for s in scans1 if s["id"] == "secrace_1.0"), None)
+assert row1 is not None, "scan not listed before its security report exists"
+assert row1["maxSeverity"] is None, "maxSeverity should be null with no security report yet (%r)" % (row1,)
+
+# Write the security report. This does not touch the BOM at all (no reason
+# to: writing a sibling file has no bearing on the BOM's own mtime) -- which
+# is exactly the real ordering this test exists to cover: Trivy runs and
+# writes _security.json after the BOM's enrichment steps already finished.
+# If sec_sig were missing from the cache key, only bom_sig would still be
+# unchanged here, so this file's absence from the key is what this test
+# actually exercises -- do not re-touch bom_path's mtime as a "safety" step,
+# that would silently change bom_sig instead and make the test pass for the
+# wrong reason.
+sec = {"Results": [{"Vulnerabilities": [{"Severity": "CRITICAL", "VulnerabilityID": "CVE-2024-0001"}]}]}
+with open(os.path.join(server.OUTPUT_DIR, "secrace_1.0", "secrace_1.0_security.json"), "w") as f:
+    json.dump(sec, f)
+
+scans2 = server.list_scans()
+row2 = next((s for s in scans2 if s["id"] == "secrace_1.0"), None)
+assert row2 is not None, "scan missing after its security report was written"
+assert row2["maxSeverity"] == "CRITICAL", \
+    "cache did not pick up the security report written after the BOM (%r)" % (row2,)
+PY
+then
+    pass "/scans row cache: a security report written after the BOM is picked up, not stuck at the pre-Trivy row"
+else
+    fail "/scans row cache missed a security report written after the BOM"
+fi
+rm -rf "$OUT/secrace_1.0"
+
+echo "== /scans caching: legacy flat and run-subfolder layouts sharing an id do not clobber each other =="
+# list_scans() lists a legacy flat OUTPUT_DIR/foo_1.0_bom.json AND a run
+# subfolder OUTPUT_DIR/foo_1.0/foo_1.0_bom.json under the SAME id "foo_1.0" if
+# both exist (a pre-upgrade scan plus a fresh re-scan of the same
+# project/version). A cache keyed by run_id alone would let one call's
+# add_scan() overwrite the other's cache slot, so the wrong row is served.
+cat > "$OUT/dup_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"dup-flat","version":"1.0"}},"components":[{"name":"a","version":"1","type":"library","purl":"pkg:pypi/a@1"}]}
+JSON
+mkdir -p "$OUT/dup_1.0"
+cat > "$OUT/dup_1.0/dup_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"dup-folder","version":"1.0"}},"components":[{"name":"a","version":"1","type":"library","purl":"pkg:pypi/a@1"},{"name":"b","version":"1","type":"library","purl":"pkg:pypi/b@1"}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+for _ in range(2):  # twice: once cold, once with both cache slots populated
+    rows = [s for s in server.list_scans() if s["id"] == "dup_1.0"]
+    assert len(rows) == 2, "expected both the flat and the subfolder row, got %r" % (rows,)
+    projects = sorted(r["project"] for r in rows)
+    assert projects == ["dup-flat", "dup-folder"], \
+        "one layout's row was replaced by the other's (%r)" % (rows,)
+    counts = sorted(r["components"] for r in rows)
+    assert counts == [1, 2], "component counts got mixed up between the two rows (%r)" % (rows,)
+PY
+then
+    pass "/scans: flat-layout and subfolder-layout rows for the same id stay distinct across repeated calls"
+else
+    fail "flat and subfolder layouts sharing an id clobbered each other's cached row"
+fi
+rm -f "$OUT/dup_1.0_bom.json"
+rm -rf "$OUT/dup_1.0"
+
 echo "== direct/transitive scope with an empty root dependsOn (cdxgen quirk) =="
 # Regression: cdxgen sometimes emits the root component with an EMPTY dependsOn
 # and floats the real direct deps as nodes nothing depends on. sbom_summary must
@@ -1889,6 +3966,110 @@ else
 fi
 rm -f "$OUT"/dep_1.0_*
 
+echo "== IMAGE scan with the product root over the scanned image (bomlens:scan-target) =="
+# stamp-metadata.sh --keep-target: metadata.component is the product root from
+# --project/--version, the scanned image moves to components[0] marked
+# bomlens:scan-target=true, root -> image -> what the image holds. The image is
+# not one of its own packages, and its children are the direct dependencies.
+mkdir -p "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0" "$OUT/imgmerge_1.0"
+# A merge of an image and a binary scan carries both targets, and a library
+# marked as a target is not one (artifact types only, as validate-sbom.sh).
+cat > "$OUT/imgmerge_1.0/imgmerge_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"imgmerge","version":"1.0","type":"application","bom-ref":"srv"}},
+ "components":[
+   {"name":"nginx","version":"1.27","type":"container","bom-ref":"img","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"app","version":"2","type":"file","bom-ref":"bin","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"zlib","version":"1.3","type":"library","purl":"pkg:deb/debian/zlib@1.3","bom-ref":"z","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"libc6","version":"2.36","type":"library","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"c"}],
+ "dependencies":[{"ref":"srv","dependsOn":["img","bin"]},{"ref":"img","dependsOn":["z","c"]}]}
+JSON
+cat > "$OUT/img_1.0/img_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"img","version":"1.0","type":"container","bom-ref":"bomlens-root:img@1.0"}},
+ "components":[
+   {"name":"nginx","version":"1.27","type":"container","bom-ref":"pkg:oci/nginx@sha256%3Aabc",
+    "purl":"pkg:oci/nginx@sha256%3Aabc","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"openssl","version":"3.0","type":"library","purl":"pkg:deb/debian/openssl@3.0","bom-ref":"pkg:deb/debian/openssl@3.0"},
+   {"name":"libc6","version":"2.36","type":"library","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"pkg:deb/debian/libc6@2.36"}],
+ "dependencies":[
+   {"ref":"bomlens-root:img@1.0","dependsOn":["pkg:oci/nginx@sha256%3Aabc"]},
+   {"ref":"pkg:oci/nginx@sha256%3Aabc","dependsOn":["pkg:deb/debian/openssl@3.0"]},
+   {"ref":"pkg:deb/debian/openssl@3.0","dependsOn":["pkg:deb/debian/libc6@2.36"]}]}
+JSON
+# Flat image SBOM: the scanner wrote no graph, so the stamp made the image
+# depend on every component; that is no graph to classify, as before the move.
+cat > "$OUT/imgflat_1.0/imgflat_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"imgflat","version":"1.0","type":"container","bom-ref":"bomlens-root:imgflat@1.0"}},
+ "components":[
+   {"name":"alpine","version":"3.20","type":"container","bom-ref":"alpine:3.20",
+    "properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"musl","version":"1.2","type":"library","purl":"pkg:apk/alpine/musl@1.2","bom-ref":"pkg:apk/alpine/musl@1.2"},
+   {"name":"zlib","version":"1.3","type":"library","purl":"pkg:apk/alpine/zlib@1.3","bom-ref":"pkg:apk/alpine/zlib@1.3"}],
+ "dependencies":[
+   {"ref":"bomlens-root:imgflat@1.0","dependsOn":["alpine:3.20"]},
+   {"ref":"alpine:3.20","dependsOn":["pkg:apk/alpine/musl@1.2","pkg:apk/alpine/zlib@1.3"]}]}
+JSON
+# The same image scanned before the move (no marker): the root is the image.
+cat > "$OUT/imgold_1.0/imgold_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"imgold","version":"1.0","type":"container","bom-ref":"pkg:oci/nginx@sha256%3Aabc"}},
+ "components":[
+   {"name":"openssl","version":"3.0","type":"library","purl":"pkg:deb/debian/openssl@3.0","bom-ref":"pkg:deb/debian/openssl@3.0"},
+   {"name":"libc6","version":"2.36","type":"library","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"pkg:deb/debian/libc6@2.36"}],
+ "dependencies":[
+   {"ref":"pkg:oci/nginx@sha256%3Aabc","dependsOn":["pkg:deb/debian/openssl@3.0"]},
+   {"ref":"pkg:deb/debian/openssl@3.0","dependsOn":["pkg:deb/debian/libc6@2.36"]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("img_1.0")
+assert s["components"] == 2, s["components"]
+names = sorted(r["name"] for r in s["componentList"])
+assert names == ["libc6", "openssl"], names
+assert s["directCount"] == 1 and s["transitiveCount"] == 1, s
+rows = {r["name"]: r for r in s["componentList"]}
+assert rows["openssl"]["scope"] == "direct", rows["openssl"]
+assert rows["libc6"]["scope"] == "transitive", rows["libc6"]
+assert s["componentType"] == "container", s["componentType"]
+assert s["scanTarget"] == {"name": "nginx", "version": "1.27", "type": "container",
+                           "purl": "pkg:oci/nginx@sha256%3Aabc"}, s["scanTarget"]
+scans = {r["id"]: r for r in server.list_scans()}
+row = scans["img_1.0"]
+assert row["project"] == "img" and row["version"] == "1.0", row
+assert row["components"] == 2 and row["componentType"] == "container", row
+assert server._diag_sbom_facts("img_1.0")[0] == 2
+
+f = server.sbom_summary("imgflat_1.0")
+assert f["components"] == 2, f
+assert f["directCount"] == 0 and f["transitiveCount"] == 0, f
+assert not any("scope" in r for r in f["componentList"]), f["componentList"]
+assert f["scanTarget"] == {"name": "alpine", "version": "3.20", "type": "container"}, f["scanTarget"]
+assert scans["imgflat_1.0"]["components"] == 2, scans["imgflat_1.0"]
+
+m = server.sbom_summary("imgmerge_1.0")
+assert m["components"] == 2, m["components"]
+assert sorted(r["name"] for r in m["componentList"]) == ["libc6", "zlib"], m["componentList"]
+assert m["scanTarget"] is None, m["scanTarget"]
+assert scans["imgmerge_1.0"]["components"] == 2, scans["imgmerge_1.0"]
+assert server._diag_sbom_facts("imgmerge_1.0")[0] == 2
+
+# Without the marker (older scans, ANALYZE, MERGE) the document reads as before.
+o = server.sbom_summary("imgold_1.0")
+assert o["components"] == 2 and o["scanTarget"] is None, o
+assert o["directCount"] == 1 and o["transitiveCount"] == 1, o
+assert scans["imgold_1.0"]["components"] == 2, scans["imgold_1.0"]
+PY
+then
+    pass "scan target kept out of counts and rows, its children direct, flat image SBOM unscoped, scanTarget reported"
+else
+    fail "IMAGE SBOM with a scan-target component summarized wrongly (see assertion above)"
+fi
+rm -rf "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0" "$OUT/imgmerge_1.0"
+
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
 # sidecar in its run folder, surfaced as `scanConfig` on the done event and on a
@@ -1916,7 +4097,7 @@ cfg = {
     "target": "https://example.com/acme/widget.git",
     # What the Overview prints as the scan's provenance when `target` cannot say
     # it (an uploaded filename, a scanned folder). Part of the sidecar contract:
-    # scan-sbom.sh writes the same key for CLI runs.
+    # bomlens.sh writes the same key for CLI runs.
     "sourceLabel": "",
     "project": "cfg",
     "version": "2.0",
@@ -1925,7 +4106,6 @@ cfg = {
     "spdx": True,
     "deepLicense": False,
     "identifyVendored": True,
-    "includeOsv": False,
     "byteStable": True,
 }
 server.write_scanmeta(run_out, cfg)
@@ -1941,7 +4121,7 @@ got = server.scanmeta("cfg_2.0")
 assert got == cfg, got
 expected_keys = {"source", "target", "sourceLabel", "project", "version",
                  "notice", "security", "spdx", "deepLicense", "identifyVendored",
-                 "includeOsv", "byteStable"}
+                 "byteStable"}
 assert set(got) == expected_keys, set(got)
 # No secret material is ever stored.
 assert not any(k in got for k in ("token", "cred", "scanoss_cred", "gitToken",
@@ -2144,6 +4324,28 @@ if [ ! -f "$OUT/demo_1.0_bom.json" ] && [ ! -f "$OUT/demo_1.0_security_epss.json
 else
     fail "demo_1.0 artifacts still present after delete" "$(ls "$OUT"/demo_1.0_* 2>/dev/null)"
 fi
+
+echo "== Host/Origin: a DNS-rebound or cross-site browser request is rejected =="
+# Loopback binding alone does not stop DNS rebinding — a page at a domain that
+# resolves to 127.0.0.1 still reaches this port, with the browser sending that
+# domain as Host. Host is checked on every request; Origin additionally covers
+# a classic cross-site POST, where Host is correctly this server but Origin
+# names the page that issued the request.
+h_code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: evil.example" "$BASE/capabilities")
+[ "$h_code" = "403" ] && pass "a forged Host header is rejected (403)" || fail "forged Host returned $h_code (expected 403)"
+
+cat > "$OUT/hostcheck_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}
+JSON
+o_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://evil.example" "$BASE/scan-delete?id=hostcheck_1.0")
+[ "$o_code" = "403" ] && pass "a cross-site Origin on /scan-delete is rejected (403)" || fail "cross-site Origin returned $o_code (expected 403)"
+[ -f "$OUT/hostcheck_1.0_bom.json" ] && pass "the rejected /scan-delete did not actually delete anything" || fail "scan-delete ran despite the rejected Origin"
+
+del_ok=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/scan-delete?id=hostcheck_1.0")
+[ "$del_ok" = "200" ] && pass "the same request with no Origin (an ordinary browser/curl call) still succeeds" || fail "legitimate scan-delete (no Origin) returned $del_ok (expected 200)"
+
+es_code=$(curl -s -o /dev/null -w '%{http_code}' -N -H "Origin: http://evil.example" "$BASE/scan-stream?project=hostcheck2&version=1.0&source=current-dir")
+[ "$es_code" = "403" ] && pass "a cross-site Origin on /scan-stream is rejected (403) before any scan starts" || fail "cross-site Origin on /scan-stream returned $es_code (expected 403)"
 del_gone=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/scan?id=demo_1.0")
 [ "$del_gone" = "404" ] && pass "deleted scan is gone (404)" || fail "deleted scan returned $del_gone (expected 404)"
 rm -f "$OUT"/demo_1.0_*
@@ -2174,6 +4376,13 @@ cat > "$OUT/demo_1.0/demo_1.0_security.json" <<'JSON'
 JSON
 cat > "$OUT/demo_1.0/demo_1.0_security_epss.json" <<'JSON'
 {"CVE-1":{"epss":0.91,"kev":true}}
+JSON
+# Regression: _yocto_vex.json was missing from ARTIFACT_SUFFIXES, so a real
+# deliverable (entrypoint.sh's own ARTIFACTS array already treats it as one)
+# was invisible in /scan, undeletable via /scan-delete, and absent from
+# /download-all's bundle.
+cat > "$OUT/demo_1.0/demo_1.0_yocto_vex.json" <<'JSON'
+{"judgements":{"fixed":3,"notAffected":1,"affected":0},"unresolved":2}
 JSON
 # A timestamped run: the folder name (demo_1.0_20260101-120000) differs from the
 # file prefix (demo_1.0), proving the helpers resolve artifacts by suffix glob,
@@ -2260,6 +4469,8 @@ assert d['ok'] is True and d['id'] == 'demo_1.0', d
 assert d['sbom']['components'] == 2 and d['security']['TOTAL'] == 1, d
 names = [r['name'] for r in d['results']]
 assert 'demo_1.0_security_epss.json' in names, names
+assert 'demo_1.0_yocto_vex.json' in names, names
+assert d['yoctoVex'] == {'fixed': 3, 'notAffected': 1, 'affected': 0, 'unresolved': 2}, d['yoctoVex']
 "; then
     pass "/scan?id=<run_id> re-opens a subfolder scan with its artifacts"
 else
@@ -2283,7 +4494,7 @@ curl -fsS "$BASE/download-all?id=demo_1.0" -o "$WORK/dl.zip" 2>/dev/null
 if python3 -c "
 import zipfile
 names = set(zipfile.ZipFile('$WORK/dl.zip').namelist())
-assert {'demo_1.0_bom.json','demo_1.0_security.json','demo_1.0_security_epss.json'} <= names, names
+assert {'demo_1.0_bom.json','demo_1.0_security.json','demo_1.0_security_epss.json','demo_1.0_yocto_vex.json'} <= names, names
 "; then
     pass "/download-all?id=<run_id> zips the run folder's artifacts"
 else
@@ -2305,6 +4516,13 @@ cat > "$OUT/legacy_1.0_bom.json" <<'JSON'
 JSON
 cat > "$OUT/legacy_1.0_security.json" <<'JSON'
 {"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-L","Severity":"MEDIUM","PkgName":"openssl","InstalledVersion":"3.0"}]}]}
+JSON
+# Same _yocto_vex.json regression as the subfolder fixture above, but here the
+# flat-layout delete path matters: it iterates ARTIFACT_SUFFIXES to remove each
+# {prefix}_* file individually (no whole-folder rmtree), so a missing suffix
+# leaves this exact kind of file orphaned on disk.
+cat > "$OUT/legacy_1.0_yocto_vex.json" <<'JSON'
+{"judgements":{"fixed":1,"notAffected":0,"affected":0},"unresolved":0}
 JSON
 if curl -fsS "$BASE/scans" 2>/dev/null | python3 -c "
 import sys, json
@@ -2332,7 +4550,7 @@ curl -fsS "$BASE/download-all?id=legacy_1.0" -o "$WORK/dl-legacy.zip" 2>/dev/nul
 if python3 -c "
 import zipfile
 names = set(zipfile.ZipFile('$WORK/dl-legacy.zip').namelist())
-assert 'legacy_1.0_bom.json' in names and 'legacy_1.0_security.json' in names, names
+assert {'legacy_1.0_bom.json','legacy_1.0_security.json','legacy_1.0_yocto_vex.json'} <= names, names
 "; then
     pass "/download-all?id= bundles a legacy flat scan"
 else
@@ -2364,7 +4582,11 @@ assert d['deleted'] == 'legacy_1.0' and d['removed'] >= 1, d
 else
     fail "/scan-delete did not delete the legacy flat scan" "$del_legacy"
 fi
-[ ! -f "$OUT/legacy_1.0_bom.json" ] && pass "/scan-delete left no legacy flat artifact behind" || fail "legacy flat artifacts still present after delete"
+if [ ! -f "$OUT/legacy_1.0_bom.json" ] && [ ! -f "$OUT/legacy_1.0_yocto_vex.json" ]; then
+    pass "/scan-delete left no legacy flat artifact behind (incl. yocto_vex)"
+else
+    fail "legacy flat artifacts still present after delete" "$(ls "$OUT"/legacy_1.0_* 2>/dev/null)"
+fi
 
 echo "== /scan-stream SSE contract (stub scanner via SBOM_RUN_SCAN) =="
 # The SSE scan stream was previously exercised only by the container-based
@@ -2395,14 +4617,33 @@ echo "[stub] scanning ${PROJECT_NAME} ${PROJECT_VERSION} (mode=$mode)"
   echo "API_KEY=${API_KEY:-}"
   echo "TRUSCA_PROJECT_ID=${TRUSCA_PROJECT_ID:-}"
   echo "AI_USAGE_CONTEXT=${AI_USAGE_CONTEXT:-}"
+  echo "CONFORMANCE_PROFILE=${CONFORMANCE_PROFILE:-}"
   echo "PROJECT_LICENSE=${PROJECT_LICENSE:-}"
+  echo "SBOM_AUTHOR=${SBOM_AUTHOR:-}"
+  echo "PRODUCT_SUPPLIER=${PRODUCT_SUPPLIER:-}"
+  echo "CYCLONEDX_SPEC_VERSION=${CYCLONEDX_SPEC_VERSION:-}"
+  echo "REPORT_LANG=${REPORT_LANG:-}"
+  echo "DETECTION=${DETECTION:-}"
+  echo "BOMLENS_BUILD_TOOL=${BOMLENS_BUILD_TOOL:-}"
   echo "MODE=${MODE:-}"
   echo "TARGET_FILE=${TARGET_FILE:-}"
   echo "TARGET_DIR=${TARGET_DIR:-}"
   echo "ANALYZE_SBOM=${ANALYZE_SBOM:-}"
   echo "YOCTO_BUILD_DIR=${YOCTO_BUILD_DIR:-}"
+  echo "YOCTO_FROM_BUILD=${YOCTO_FROM_BUILD:-}"
+  echo "DATASET_REF=${DATASET_REF:-}"
+  echo "AI_DECLARATION_FILE=${AI_DECLARATION_FILE:-}"
+  echo "REACHABILITY=${REACHABILITY:-}"
+  echo "GENERATE_SECURITY=${GENERATE_SECURITY:-}"
+  echo "DECLARED_COMPONENTS_SKIP=${DECLARED_COMPONENTS_SKIP:-}"
+  echo "DECLARED_COMPONENTS_FILES=${DECLARED_COMPONENTS_FILES:-}"
+  echo "DECLARED_COMPONENTS_LABELS=${DECLARED_COMPONENTS_LABELS:-}"
+  # Read while the scan runs: the server removes its copy once the scan ends.
+  echo "DECLARED_FILE_CONTENT=$([ -n "${DECLARED_COMPONENTS_FILES:-}" ] && cat "$DECLARED_COMPONENTS_FILES" 2>/dev/null)"
+  echo "DECLARED_FILE_MODE=$([ -n "${DECLARED_COMPONENTS_FILES:-}" ] && python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$DECLARED_COMPONENTS_FILES" 2>/dev/null)"
   # Counted here, while the scan is running: an extracted upload tree is removed
   # once the scan finishes, so a later check would always find it empty.
+  echo "MODEL_RESOLVE=${MODEL_RESOLVE:-}"
   echo "TARGET_DIR_FILES=$([ -n "${TARGET_DIR:-}" ] && find "$TARGET_DIR" -type f 2>/dev/null | wc -l | tr -d ' ' || echo 0)"; } > "${STUB_ENV_FILE:-/dev/null}"
 write_bom() {
     printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"a","version":"1"},{"type":"library","name":"b","version":"2"}]}' \
@@ -2411,13 +4652,115 @@ write_bom() {
 case "$mode" in
     ok) write_bom; echo "[stub] done" ;;
     progress) echo "[firmware-cvedb-progress] 42%"; write_bom ;;
+    waitturn|waithang)
+        # The scanner waiting for another scan of the same folder
+        # (docker/entrypoint.sh), then starting once that one has ended.
+        echo "[INFO] Another scan of this folder is running (a command-line scan, process 4242 on this computer); this scan waits for it to finish, so that neither one sees the other's build files. Cancel this scan to stop waiting."
+        if [ "$mode" = waithang ]; then
+            i=0
+            while [ "$i" -lt 100 ]; do
+                date +%s >> "$STUB_HEARTBEAT"
+                sleep 0.2
+                i=$((i + 1))
+            done
+        fi
+        sleep 0.5
+        echo "[INFO] The earlier scan of this folder has finished; this scan starts now."
+        write_bom
+        ;;
     deepcve-progress) echo "[deep-cve-progress] 55%"; write_bom ;;
     fail) echo "[stub] scanner exploded" >&2; exit 1 ;;
+    # entrypoint.sh's declared-components refusal: the step's reasons, its
+    # [ERROR] lines, and the SBOM written so far kept as _bom.refused.json.
+    declared-refused)
+        write_bom
+        mv "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json" "${PROJECT_NAME}_${PROJECT_VERSION}_bom.refused.json"
+        echo "[declared-components] ERROR: sbom-declared.cdx.json (at the scan target root): component 'fw-app' 1.0: bomlens:artifact out/fw-app.bin does not exist"
+        echo "[declared-components] ERROR: sbom-declared.cdx.json (at the scan target root): component 'hal': bomlens:origin is missing"
+        echo "[declared-components] ERROR: sbom-declared.cdx.json (at the scan target root): component 'fw': the SHA-256 hash it gives does not match out/fw.bin (the file has aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+        echo "[ERROR] the declared components were refused (reasons above), so the SBOM is not complete. Fix the declaration file and scan again."
+        echo "[ERROR] The SBOM without them is kept as ${PROJECT_NAME}_${PROJECT_VERSION}_bom.refused.json, not as ${PROJECT_NAME}_${PROJECT_VERSION}_bom.json."
+        exit 1
+        ;;
+    # The declaration step failed for a reason other than a refusal (exit
+    # other than 3): the SBOM is renamed all the same, with no reason lines.
+    declared-error)
+        write_bom
+        mv "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json" "${PROJECT_NAME}_${PROJECT_VERSION}_bom.refused.json"
+        echo "[ERROR] the declared components could not be added to the SBOM (see above)."
+        exit 1
+        ;;
+    # An SBOM holding one component a declaration file added, one the scan found.
+    declared-ok)
+        printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"application","name":"fw-app","version":"1.0","properties":[{"name":"bomlens:declared","value":"true"},{"name":"bomlens:origin","value":"first-party"}]},{"type":"library","name":"hal","version":"2.1","properties":[{"name":"bomlens:declared","value":"true"},{"name":"bomlens:origin","value":"third-party"}]},{"type":"library","name":"zlib","version":"1.3","properties":[{"name":"bomlens:origin","value":"first-party"}]}]}' \
+            > "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json"
+        ;;
+    # Mirrors #109's Node fallback quality gate: an [ERROR] block explaining
+    # what happened, then a separate one-line [ERROR] right before exit. Both
+    # must reach the failed-scan card, not just the last ("see above") line.
+    error-block)
+        echo "[ERROR] The dependency resolver failed and the fallback scan found none of the project's declared dependencies."
+        echo "        Commit a lockfile that matches package.json, or run 'npm install' once so a resolvable lockfile is present, then re-scan."
+        echo "[ERROR] fallback SBOM discarded (see above)."
+        exit 1
+        ;;
+    # The real merged text of #109's apply_node_fallback_quality_gate
+    # (docker/lib/source-detect.sh), verbatim -- this is what actually reaches
+    # a web UI scan's log today, not a stand-in.
+    error-block-real)
+        echo "[ERROR] The dependency resolver failed and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading), so the result would misrepresent the scan as covering the dependency tree when it covers none of it."
+        echo "        Commit a lockfile (package-lock.json, npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml) that matches package.json if one is missing, or run 'npm install'/'pnpm install' once so a resolvable lockfile is present, then re-scan."
+        echo "        Or scan from an environment where cdxgen itself can run (Docker access for the web UI's source scan; a working docker.sock for the CLI's transitive resolution) instead of relying on this direct-deps-only fallback."
+        exit 1
+        ;;
+    # A raw upstream HTTP response body (as the TRUSCA/Dependency-Track upload
+    # failure paths print) must never reach the card, indented or not.
+    error-response-leak)
+        echo "[ERROR] TRUSCA ingest failed (HTTP 500)"
+        echo "Response: {\"secret\": \"do-not-leak-me\"}"
+        exit 1
+        ;;
+    # An image the registry would not hand over: the scanner's first line, then
+    # the provider listing the reader prints indented underneath.
+    error-image-denied)
+        echo "[ERROR] syft could not read the image acme/app:1.0: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD."
+        echo "  unable to load image: unable to use OciRegistry source: ***"
+        echo "    - docker: could not get image: Error response from daemon: pull access denied for acme/app"
+        echo "    - podman: unavailable"
+        exit 1
+        ;;
+    # Warnings and an error that carry exactly what a diagnostics summary must
+    # not repeat: a home-directory user name, a Bearer token, a URL with
+    # credentials, an Authorization header.
+    diag-leak)
+        echo "[WARN] cannot read /Users/alice/secretproj/pom.xml"
+        echo "[WARN] retry with Authorization: Bearer abcdef1234567890abcdef1234567890"
+        echo "[WARN] fetched https://deploy:pa55w0rd@example.com/x?token=s3cr3ttoken1234"
+        echo "[WARN] cannot open C:\\Users\\bob\\proj\\build.gradle"
+        # A value no other mask would catch, on a line that is not the last one.
+        echo "[WARN] Authorization: custom-scheme opaquevalue-onlyhere"
+        echo "[WARN] pushed with ghp_AbCdEfGhIjKlMnOpQrStUvWxYz012345 and password=hunter2"
+        # Not credentials: an image digest must survive.
+        echo "[WARN] base image ghcr.io/example/app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef is old"
+        echo "[ERROR] boom at /home/carol/work with Bearer zzzzzzzzzzzzzzzzzzzzzzzzzz"
+        exit 1
+        ;;
     hang)
         i=0
         while [ "$i" -lt 100 ]; do
             date +%s >> "$STUB_HEARTBEAT"
             echo "[stub] tick $i"
+            sleep 0.2
+            i=$((i + 1))
+        done
+        ;;
+    silent)
+        # A build that prints nothing: only the heartbeat file shows it runs.
+        # A partial artifact is already in the run folder (the cwd).
+        echo '{"bomFormat":"CycloneDX","components":[]}' > "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json"
+        i=0
+        while [ "$i" -lt 100 ]; do
+            date +%s >> "$STUB_HEARTBEAT"
             sleep 0.2
             i=$((i + 1))
         done
@@ -2429,7 +4772,7 @@ chmod +x "$WORK/bin/run-scan"
 # A Yocto build directory, offered to the stub server as a picked scan target.
 # Pointing the directory input at one must analyze the image SBOM the build
 # published instead of scanning the build tree — the same decision the CLI makes
-# (scripts/scan-sbom.sh), which is why the detection lives in both.
+# (scripts/bomlens.sh), which is why the detection lives in both.
 YOCTOROOT="$WORK/poky-build"
 mkdir -p "$YOCTOROOT/conf" "$YOCTOROOT/tmp/deploy/images/qemux86-64"
 echo 'BBLAYERS = "x"' > "$YOCTOROOT/conf/bblayers.conf"
@@ -2446,9 +4789,10 @@ SBOM_OUTPUT_DIR="$OUT2" UI_PORT="$PORT2" SBOM_UI_HOST_DIR="$WORK" \
     SBOM_UI_SCAN_ROOTS="$YOCTOROOT|/host/poky-build
 $PLAINROOT|/host/plainroot" \
     SBOM_RUN_SCAN="$WORK/bin/run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" \
-    SBOM_LIB_DIR="$WORK/no-such-lib" \
+    SBOM_LIB_DIR="$WORK/no-such-lib" BOMLENS_REATTACH_GRACE=2 \
     STUB_MODE_FILE="$STUB_MODE_FILE" STUB_HEARTBEAT="$STUB_HEARTBEAT" \
     STUB_ENV_FILE="$WORK/stub-env" \
+    DECLARED_COMPONENTS_FILES="$WORK/not-from-the-request.json" DECLARED_COMPONENTS_SKIP=1 \
     python3 "$SERVER" > "$WORK/server2.log" 2>&1 &
 SRV2_PID=$!
 disown "$SRV2_PID" 2>/dev/null || true
@@ -2504,6 +4848,8 @@ assert d['mode'] == 'SOURCE', d['mode']
 assert any(r['name'] == 'demo_1.0_bom.json' for r in d['results']), d['results']
 assert d['sbom'] and d['sbom'].get('components') == 2, d.get('sbom')
 assert d['scanConfig']['source'] == 'current-dir', d['scanConfig']
+# Not an AI scan: the key is there (the frontend reads it) and empty.
+assert 'spdx3' in d and d['spdx3'] is None, d.get('spdx3')
 assert evs[-1]['event'] == 'done', 'done is not the terminal event'
 "; then
     pass "happy path: log events then a single terminal done (ok, id, results, sbom, scanConfig)"
@@ -2513,20 +4859,44 @@ fi
 [ -f "$OUT2/demo_1.0/.scanmeta.json" ] && pass "scan writes the .scanmeta.json sidecar into the run folder" || fail "missing .scanmeta.json sidecar"
 
 echo progress > "$STUB_MODE_FILE"
-events=$(sse_events "project=prog&version=1.0&source=current-dir")
+# An older frontend may still send includeOsv=true: accepted and ignored. The
+# retired firmware CVE-DB marker is no longer turned into a progress event.
+events=$(sse_events "project=prog&version=1.0&source=current-dir&includeOsv=true")
 if echo "$events" | python3 -c "
 import sys, json
 evs = json.load(sys.stdin)
-progs = [e for e in evs if e['event'] == 'progress']
-assert len(progs) == 1, 'expected one progress event, got %d' % len(progs)
-assert progs[0]['data'] == {'phase': 'cvedb', 'percent': 42}, progs[0]['data']
-assert not any('firmware-cvedb-progress' in str(e['data']) for e in evs if e['event'] == 'log'), \
-    'progress marker leaked into log events'
+assert not [e for e in evs if e['event'] == 'progress'], 'unexpected progress event'
+assert any('firmware-cvedb-progress' in str(e['data']) for e in evs if e['event'] == 'log'), \
+    'the old marker should pass through as a plain log line'
+done = [e for e in evs if e['event'] == 'done']
+assert len(done) == 1 and done[0]['data']['ok'] is True, done
+assert 'includeOsv' not in (done[0]['data'].get('scanConfig') or {}), done[0]['data'].get('scanConfig')
 "; then
-    pass "cvedb progress marker becomes a progress event (not duplicated as log)"
+    pass "includeOsv is accepted and ignored; the old cvedb marker is a plain log line"
 else
-    fail "progress event contract violated" "$events"
+    fail "retired includeOsv / cvedb marker handling is wrong" "$events"
 fi
+
+# Go reachability: the scan form's opt-in toggle becomes REACHABILITY=true,
+# turns the security report on (as --reachability does) and is recorded for a
+# re-scan. Without it, REACHABILITY is an explicit false.
+rm -f "$WORK/stub-env"
+events=$(sse_events "project=rch&version=1.0&source=current-dir&security=false&reachability=true")
+if grep -qx 'REACHABILITY=true' "$WORK/stub-env" && grep -qx 'GENERATE_SECURITY=true' "$WORK/stub-env" \
+   && echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['scanConfig']['reachability'] is True, d['scanConfig']
+"; then
+    pass "reachability=true reaches the scanner as REACHABILITY=true with the security report on, and is recorded"
+else
+    fail "reachability toggle not forwarded" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=rch0&version=1.0&source=current-dir&security=false" >/dev/null
+grep -qx 'REACHABILITY=false' "$WORK/stub-env" && grep -qx 'GENERATE_SECURITY=false' "$WORK/stub-env" \
+    && pass "without the toggle REACHABILITY=false and the security choice is kept" \
+    || fail "reachability default" "$(cat "$WORK/stub-env" 2>/dev/null)"
 
 echo deepcve-progress > "$STUB_MODE_FILE"
 events=$(sse_events "project=deepprog&version=1.0&source=current-dir")
@@ -2551,10 +4921,505 @@ import sys, json
 evs = json.load(sys.stdin)
 dones = [e for e in evs if e['event'] == 'done']
 assert len(dones) == 1 and dones[0]['data']['ok'] is False, evs
+# No [ERROR]-marked line at all: nothing to show beyond the generic fallback
+# the frontend already falls back to (run.failedBody) when this is null.
+assert dones[0]['data'].get('errorMessage') is None, evs
 "; then
     pass "scanner exit 1 ends the stream with done ok:false"
 else
     fail "failed scan did not report done ok:false" "$events"
+fi
+
+# Mirrors #109's Node fallback quality gate: an explanation block, then a
+# separate one-line block right before exit. Both must reach errorMessage in
+# order, not just the last ("see above") line.
+echo error-block > "$STUB_MODE_FILE"
+events=$(sse_events "project=errblock&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+dones = [e for e in evs if e['event'] == 'done']
+assert len(dones) == 1 and dones[0]['data']['ok'] is False, evs
+msg = dones[0]['data'].get('errorMessage')
+assert msg is not None, evs
+assert 'dependency resolver failed' in msg, msg
+assert 'Commit a lockfile' in msg, msg
+assert msg.endswith('fallback SBOM discarded (see above).'), msg
+# No sse('error') was sent for this run (a plain exit 1, no rc==-1/exception
+# path), so errorMessage is the only place this reached the client.
+assert not [e for e in evs if e['event'] == 'error'], evs
+"; then
+    pass "a multi-block scanner failure reaches errorMessage in order, not just the last block"
+else
+    fail "multi-block [ERROR] capture did not reach errorMessage as expected" "$events"
+fi
+
+# The real merged wording (#109, docker/lib/source-detect.sh's
+# apply_node_fallback_quality_gate), not a stand-in: guards against the stub
+# above drifting stale if that file's message ever changes without this test
+# changing too.
+if grep -qF "The dependency resolver failed and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading)" \
+    "$ROOT_DIR/docker/lib/source-detect.sh" \
+    && grep -qF "Commit a lockfile (package-lock.json, npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml)" \
+        "$ROOT_DIR/docker/lib/source-detect.sh"; then
+    pass "the stub's real-wording case still matches docker/lib/source-detect.sh verbatim"
+else
+    fail "docker/lib/source-detect.sh's Node fallback quality gate wording changed; update the error-block-real stub and this test to match"
+fi
+echo error-block-real > "$STUB_MODE_FILE"
+events=$(sse_events "project=errblockreal&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+dones = [e for e in evs if e['event'] == 'done']
+assert len(dones) == 1 and dones[0]['data']['ok'] is False, evs
+msg = dones[0]['data'].get('errorMessage')
+assert msg is not None, evs
+assert len(msg) == 500, len(msg)
+assert msg.startswith('...'), msg
+# The real block is 687 chars raw, so the cap cuts into the first (diagnostic)
+# sentence -- both actionable guidance sentences, at the tail, must survive
+# in full: that's what a reader actually needs to act on.
+assert msg.endswith(
+    \"or run 'npm install'/'pnpm install' once so a resolvable lockfile is present, then re-scan.\n\"
+    \"Or scan from an environment where cdxgen itself can run (Docker access for the web UI's source scan; \"
+    \"a working docker.sock for the CLI's transitive resolution) instead of relying on this direct-deps-only fallback.\"
+), msg
+"; then
+    pass "the real #109 Node-fallback message is captured and the 500-char cap keeps both guidance sentences intact"
+else
+    fail "the real #109 Node-fallback message was not captured as expected" "$events"
+fi
+
+# A raw upstream HTTP response body (as printed on the TRUSCA/Dependency-Track
+# upload failure paths) must never reach the client, regardless of indentation.
+echo error-response-leak > "$STUB_MODE_FILE"
+events=$(sse_events "project=respleak&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+dones = [e for e in evs if e['event'] == 'done']
+assert len(dones) == 1 and dones[0]['data']['ok'] is False, evs
+msg = dones[0]['data'].get('errorMessage')
+# The raw line still streams to the live log as always (unchanged, pre-existing
+# behavior); only errorMessage -- the new field a card would show prominently
+# -- must never carry the response body.
+assert msg == '[ERROR] TRUSCA ingest failed (HTTP 500)', msg
+assert 'do-not-leak-me' not in msg, msg
+assert any(str(e['data']).startswith('Response:') for e in evs if e['event'] == 'log'), \
+    'expected the Response: line itself to still stream to the live log'
+"; then
+    pass "a raw Response: body line never reaches errorMessage, only the [ERROR] line above it"
+else
+    fail "a Response: line leaked into errorMessage" "$events"
+fi
+
+# An image failure reaches errorMessage as one plain sentence, not the raw
+# provider listing; the listing stays in the log events.
+echo error-image-denied > "$STUB_MODE_FILE"
+events=$(sse_events "project=imgdeny&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+dones = [e for e in evs if e['event'] == 'done']
+msg = dones[0]['data'].get('errorMessage')
+assert msg.startswith('Could not read the image acme/app:1.0: access was denied.'), msg
+assert 'does not exist' in msg and 'needs a login' in msg, msg
+assert '***' not in msg and 'podman' not in msg and '\n' not in msg, msg
+assert any('podman: unavailable' in str(e['data']) for e in evs if e['event'] == 'log'), 'raw listing missing from the log'
+"; then
+    pass "an image failure becomes one plain sentence naming both causes, with the raw text only in the log"
+else
+    fail "image failure errorMessage not summarised" "$events"
+fi
+
+echo "== /diagnostics: the Report-a-problem summary carries an allowlist only =="
+# The summary is what a user pastes into a public issue. Whatever the scan
+# logged (paths with a user name, tokens, credentials in a URL, the scanned
+# path itself) must not be in it, on a failed scan and on a successful one.
+echo diag-leak > "$STUB_MODE_FILE"
+events=$(sse_events "project=diagproj&version=9.9&source=rootfs-dir&target=$PLAINROOT&token=")
+diag_id=$(echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['ok'] is False, d
+print(d['id'])")
+diag_fail=$(curl -fsS "$BASE2/diagnostics?id=$diag_id" 2>/dev/null)
+if echo "$diag_fail" | PLAINROOT="$PLAINROOT" python3 -c "
+import sys, json, os
+t = json.load(sys.stdin)['text']
+assert t.startswith('BomLens diagnostics'), t
+for want in ('app version:', 'scanner image:', 'container engine:', 'mode: ROOTFS',
+             'options:', 'outcome: failed', 'stages:', 'warnings: 7', 'error:'):
+    assert want in t, (want, t)
+for banned in ('alice', 'bob', 'carol', 'abcdef1234567890', 'pa55w0rd', 's3cr3ttoken',
+               'zzzzzzzz', 'diagproj', os.environ['PLAINROOT'], 'Bearer a',
+               'opaquevalue', 'ghp_AbCd', 'hunter2', '/host/plainroot'):
+    assert banned not in t, (banned, t)
+assert '/Users/***/secretproj/pom.xml' in t and '/home/***/work' in t, t
+assert 'Users' + chr(92) + '***' in t, t
+assert 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' in t, t
+"; then
+    pass "/diagnostics on a failed scan lists the allowlisted fields and none of the leaked user names, tokens, credentials, scanned path or project name"
+else
+    fail "/diagnostics leaked or omitted fields on a failed scan" "$diag_fail"
+fi
+
+# The live log (and so the copy-log button) is masked the same way, but keeps
+# digests: same stub run, log events.
+if echo "$events" | python3 -c "
+import sys, json
+logs = [str(e['data']) for e in json.load(sys.stdin) if e['event'] == 'log']
+joined = '\n'.join(logs)
+for banned in ('ghp_AbCd', 'hunter2', 'pa55w0rd', 's3cr3ttoken', 'opaquevalue', 'abcdef1234567890abcdef1234567890'):
+    assert banned not in joined, (banned, joined)
+assert 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' in joined, joined
+"; then
+    pass "streamed log lines are credential-masked and keep image digests"
+else
+    fail "streamed log lines leaked a credential or lost a digest" "$events"
+fi
+
+# A failure the server classifies itself (fail(): here an unknown input type)
+# must still land in the summary, with the reason and a bounded, allowlisted
+# input kind, not the request's raw value.
+events=$(sse_events "project=diagfail&version=1.0&source=bogus-kind-that-is-far-too-long-to-echo-back-in-a-summary-line")
+fail_id=$(echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['ok'] is False, d
+print(d['id'])")
+if curl -fsS "$BASE2/diagnostics?id=$fail_id" | python3 -c "
+import sys, json
+t = json.load(sys.stdin)['text']
+assert 'outcome: failed' in t and 'input: other' in t, t
+assert 'error:' in t and 'unknown input type: bogus-kind' in t, t
+assert 'far-too-long-to-echo-back-in-a-summary-line' not in t, t
+"; then
+    pass "a server-classified failure (unknown input type) is in the summary with its reason, and the request's source value is not echoed back"
+else
+    fail "/diagnostics for a fail() path lacks the reason or echoes the source value"
+fi
+
+echo ok > "$STUB_MODE_FILE"
+events=$(sse_events "project=diagok&version=1.0&source=rootfs-dir&target=$PLAINROOT")
+ok_id=$(echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+# scanConfig in the done payload carries settings only, not the recorded outcome.
+assert not ({'mode', 'ok', 'errorMessage'} & set(d['scanConfig'])), d['scanConfig']
+print(d['id'])")
+if curl -fsS "$BASE2/scan?id=$ok_id" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanConfig']
+assert not ({'mode', 'ok', 'errorMessage'} & set(c)), c
+"; then
+    pass "scanConfig (done event and re-opened scan) holds the settings only, not the recorded outcome"
+else
+    fail "scanConfig carries outcome fields"
+fi
+if curl -fsS "$BASE2/diagnostics?id=$ok_id" | PLAINROOT="$PLAINROOT" python3 -c "
+import sys, json, os
+t = json.load(sys.stdin)['text']
+assert 'outcome: succeeded' in t and 'sbom generated: 2 components' in t, t
+assert 'pipeline steps failed: none' in t and 'artifacts: bom.json' in t, t
+assert 'diagok' not in t and os.environ['PLAINROOT'] not in t, t
+"; then
+    pass "/diagnostics on a successful scan reports the outcome, component count and artifact kinds without the project name or scanned path"
+else
+    fail "/diagnostics on a successful scan is wrong"
+fi
+
+# No id, but the failure text the browser already shows: it is added, masked.
+if curl -fsS -G "$BASE2/diagnostics" --data-urlencode "error=Failed to launch scan: /Users/dave/x Bearer topsecretvalue1" | python3 -c "
+import sys, json
+t = json.load(sys.stdin)['text']
+assert 'error:' in t and 'Failed to launch scan' in t, t
+assert 'dave' not in t and 'topsecretvalue1' not in t, t
+"; then
+    pass "/diagnostics without an id adds the on-screen error, masked"
+else
+    fail "/diagnostics did not add or did not mask the on-screen error"
+fi
+
+# No id (a scan that failed before it had a run folder): environment only. A
+# malformed id is refused, like every other id-taking endpoint.
+if curl -fsS "$BASE2/diagnostics" | python3 -c "
+import sys, json
+t = json.load(sys.stdin)['text']
+assert 'app version:' in t and 'outcome' not in t, t
+" && [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE2/diagnostics?id=../etc")" = "400" ]; then
+    pass "/diagnostics without an id returns the environment section only, and a traversal id is refused (400)"
+else
+    fail "/diagnostics without an id or with a bad id misbehaved"
+fi
+
+echo "== credential masks: one check per pattern, digests preserved =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+mask = server._mask_credentials
+red = server._redact_diagnostic_text
+DIGEST = "sha256:" + "0123456789abcdef" * 4
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+# Authorization on a NON-last line, with a value no other mask catches.
+out = red("[WARN] Authorization: custom-scheme opaquevalue\n[WARN] second")
+assert "opaquevalue" not in out and out.endswith("[WARN] second"), out
+# Authorization must not swallow the next line when the value is empty.
+assert red("Authorization:\nnext line").endswith("next line")
+
+secrets = {
+    "github classic": "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "github oauth": "gho_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "github user": "ghu_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "github server": "ghs_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "github refresh": "ghr_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "github fine-grained": "github_pat_11ABCDEFG0abcdefghijklmnop_qrstuvwxyz0123456789",
+    "gitlab": "glpat-abcdefghij1234",
+    "huggingface": "hf_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+    "slack": "xoxb-1234567890-abcdefghij",
+    "aws": "AKIA" + "ABCDEFGHIJKLMNOP",
+    "api key": "sk-abcdefghijklmnopqrstuvwxyz0123",
+    "npm": "npm_abcdefghijklmnopqrstuvwxyz0123456789",
+    "jwt": "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.abcdefghijklmnop",
+}
+for name, tok in secrets.items():
+    for form in (tok, "token_" + tok, "using " + tok + " now", "Basic " + tok):
+        got = mask("[WARN] " + form)
+        assert tok not in got, (name, form, got)
+
+for text, hidden in (
+    ("password=hunter2 more", "hunter2"),
+    ("db_password: hunter2", "hunter2"),
+    ('{"api_key": "hunter2"}', "hunter2"),
+    ("secret = hunter2;", "hunter2"),
+    ("access-key=hunter2", "hunter2"),
+    ("https://hunter2token@example.com/x", "hunter2token"),
+    ("https://user:hunter2@example.com/x", "hunter2"),
+    ("curl -H 'Authorization: Bearer hunter2'", "hunter2"),
+    ("fetch ?token=hunter2&x=1", "hunter2"),
+):
+    got = mask(text)
+    assert hidden not in got and "***" in got, (text, got)
+
+# Not credentials: kept.
+assert mask("ssh://git@github.com/o/r.git") == "ssh://git@github.com/o/r.git"
+assert DIGEST in mask("pull ghcr.io/o/app@" + DIGEST)
+assert DIGEST in server._scrub_error_text("pull ghcr.io/o/app@" + DIGEST)
+assert COMMIT in mask("at commit " + COMMIT)
+assert "sk-learn" in mask("install sk-learn")
+assert "a token was refused" == mask("a token was refused")
+
+# The stricter variant still masks bare hex runs (error cards), except digests.
+assert COMMIT not in server._scrub_error_text("hash " + COMMIT)
+
+# Home-directory user names.
+assert red("/Users/alice/p") == "/Users/***/p"
+assert red("/home/bob/p") == "/home/***/p"
+assert red("C:\\Users\\carol\\p") == "C:\\Users\\***\\p"
+print("ok")
+PY
+then
+    pass "each credential pattern is masked; digests, commit ids, ssh git@ and ordinary words are kept"
+else
+    fail "credential mask unit checks failed (see assertion above)"
+fi
+
+echo "== opt-in image defaults follow SBOM_SCANNER_IMAGE (docker run -e MODE=UI) =="
+# A UI started directly with only SBOM_SCANNER_IMAGE resolves the same sibling
+# images as bomlens.sh --ui (optin_image_ref there); each SBOM_*_IMAGE wins.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import os, subprocess, sys
+web = os.path.join(sys.argv[1], "docker", "web")
+sys.path.insert(0, web)
+for k in ("SBOM_SCANNER_IMAGE", "SBOM_FIRMWARE_IMAGE", "SBOM_AIBOM_IMAGE", "SBOM_DEEP_CVE_IMAGE"):
+    os.environ.pop(k, None)
+import server
+r = server.optin_image_ref
+D = "sha256:" + "ab" * 32
+cases = [
+    ("", "firmware", "ghcr.io/sktelecom/bomlens-firmware:latest"),
+    ("", "deep-license", "ghcr.io/sktelecom/bomlens-deep-license:latest"),
+    ("ghcr.io/sktelecom/bomlens:1.13.2", "firmware", "ghcr.io/sktelecom/bomlens-firmware:1.13.2"),
+    ("ghcr.io/sktelecom/bomlens:1.13.2", "deep-license", "ghcr.io/sktelecom/bomlens-deep-license:1.13.2"),
+    ("mirror.example:5000/team/bomlens:1.13.2", "aibom", "mirror.example:5000/team/bomlens-aibom:1.13.2"),
+    ("mirror.example:5000/team/bomlens", "deep-cve", "mirror.example:5000/team/bomlens-deep-cve:latest"),
+    ("ghcr.io/sktelecom/sbom-generator:1.0", "firmware", "ghcr.io/sktelecom/bomlens-firmware:1.0"),
+    ("ghcr.io/sktelecom/sbom-scanner:1.0", "aibom", "ghcr.io/sktelecom/bomlens-aibom:1.0"),
+    ("ghcr.io/sktelecom/bomlens-deep-license:1.13.2", "deep-cve", "ghcr.io/sktelecom/bomlens-deep-cve:1.13.2"),
+    # A name with no / is resolved on Docker Hub (a local build): earlier defaults.
+    ("bomlens:dev", "firmware", "ghcr.io/sktelecom/bomlens-firmware:latest"),
+    ("sbom-scanner:local", "aibom", "ghcr.io/sktelecom/bomlens-aibom:latest"),
+    ("sbom-scanner:local", "deep-license", "sbom-scanner:local"),
+    # A version before 1.13.2 keeps the earlier defaults too.
+    ("ghcr.io/sktelecom/bomlens:1.13.1", "firmware", "ghcr.io/sktelecom/bomlens-firmware:latest"),
+    ("ghcr.io/sktelecom/bomlens:1.13.1", "deep-license", "ghcr.io/sktelecom/bomlens:1.13.1"),
+    ("ghcr.io/sktelecom/bomlens:1.13.2-rc1", "deep-license", "ghcr.io/sktelecom/bomlens:1.13.2-rc1"),
+    ("ghcr.io/sktelecom/sbom-scanner:1.9.0", "deep-cve", "ghcr.io/sktelecom/bomlens-deep-cve:latest"),
+    ("ghcr.io/sktelecom/bomlens:v1.13.2", "aibom", "ghcr.io/sktelecom/bomlens-aibom:v1.13.2"),
+    ("ghcr.io/sktelecom/bomlens:1.13.10", "deep-license", "ghcr.io/sktelecom/bomlens-deep-license:1.13.10"),
+    ("ghcr.io/sktelecom/bomlens:main", "deep-cve", "ghcr.io/sktelecom/bomlens-deep-cve:main"),
+    ("ghcr.io/sktelecom/bomlens:1.13.2@" + D, "firmware", "ghcr.io/sktelecom/bomlens-firmware:1.13.2"),
+    ("ghcr.io/sktelecom/bomlens@" + D, "firmware", "ghcr.io/sktelecom/bomlens-firmware:latest"),
+    ("registry.local/my-scanner:2", "firmware", "ghcr.io/sktelecom/bomlens-firmware:latest"),
+    ("registry.local/my-scanner:2", "deep-cve", "ghcr.io/sktelecom/bomlens-deep-cve:latest"),
+    ("registry.local/my-scanner:2", "deep-license", "registry.local/my-scanner:2"),
+]
+for scanner, suffix, want in cases:
+    got = r(suffix, scanner)
+    assert got == want, (scanner, suffix, got, want)
+for t in ("1.13.1", "1.9.0", "1.13.2-rc1", "v1.13.1", "0.1.0", "1.12.99"):
+    assert server._version_tag_before_1132(t), t
+for t in ("1.13.2", "v1.13.2", "1.13.10", "2.0.0", "latest", "main", "sha-abc123", "1.13", "1.13.2-", "1.2.3.4"):
+    assert not server._version_tag_before_1132(t), t
+
+# Module-level defaults, as a fresh server process reads them from its env.
+def images(env):
+    e = {k: v for k, v in os.environ.items() if not k.endswith("_IMAGE")}
+    e.update(env)
+    out = subprocess.run([sys.executable, "-c",
+        "import server; print(server.FIRMWARE_IMAGE); print(server.AIBOM_IMAGE); print(server.DEEP_CVE_IMAGE)"],
+        cwd=web, env=e, capture_output=True, text=True, check=True).stdout.split()
+    return out
+assert images({}) == ["ghcr.io/sktelecom/bomlens-firmware:latest",
+                      "ghcr.io/sktelecom/bomlens-aibom:latest",
+                      "ghcr.io/sktelecom/bomlens-deep-cve:latest"], images({})
+got = images({"SBOM_SCANNER_IMAGE": "mirror.example/bl/bomlens:1.13.2"})
+assert got == ["mirror.example/bl/bomlens-firmware:1.13.2",
+               "mirror.example/bl/bomlens-aibom:1.13.2",
+               "mirror.example/bl/bomlens-deep-cve:1.13.2"], got
+got = images({"SBOM_SCANNER_IMAGE": "mirror.example/bl/bomlens:1.13.2",
+              "SBOM_FIRMWARE_IMAGE": "other.example/fw:9", "SBOM_AIBOM_IMAGE": ""})
+assert got == ["other.example/fw:9",
+               "mirror.example/bl/bomlens-aibom:1.13.2",
+               "mirror.example/bl/bomlens-deep-cve:1.13.2"], got
+print("ok")
+PY
+then
+    pass "opt-in images take the scanner image's path and tag, keep the earlier defaults for short names, other names and versions before 1.13.2, and each SBOM_*_IMAGE wins"
+else
+    fail "opt-in image defaults do not follow SBOM_SCANNER_IMAGE (see assertion above)"
+fi
+
+echo "== diagnostics: custom registry hidden, sources allowlisted, lines capped =="
+if SBOM_OUTPUT_DIR="$OUT" SBOM_SCANNER_IMAGE="registry.corp.internal:5000/team/bomlens:1.2.3@sha256:$(printf 'ab%.0s' $(seq 32))" \
+    python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+t = server.build_diagnostics(None)
+assert "corp.internal" not in t and "team/bomlens" not in t, t
+assert "scanner image: <custom image>:1.2.3@sha256:" in t, t
+# 1.2.3 is before 1.13.2, so the firmware image keeps the published default.
+assert "firmware image: ghcr.io/sktelecom/bomlens-firmware:latest" in t, t
+assert server._diag_image("ghcr.io/sktelecom/bomlens:latest", "ghcr.io/sktelecom/bomlens:latest") == "ghcr.io/sktelecom/bomlens:latest"
+assert server._diag_image("host:5000/x/y", "z") == "<custom image>"
+
+# A run whose recorded settings hold hostile values.
+run = "diaghostile_1"
+d = os.path.join(server.OUTPUT_DIR, run); os.makedirs(d, exist_ok=True)
+server.write_scanmeta(d, {"source": "x" * 500, "mode": "not a mode!", "conformanceProfile": "p" * 500,
+                          "ok": False, "errorMessage": "e" * 5000,
+                          "warnings": ["[WARN] " + "w" * 5000]})
+t = server.build_diagnostics(run)
+assert "input: other" in t and "mode: unknown" in t and "conformance profile" not in t, t
+assert max(len(l) for l in t.splitlines()) < 320, max(len(l) for l in t.splitlines())
+print("ok")
+PY
+then
+    pass "a custom registry host is hidden, hostile recorded values are not echoed, and long lines are capped"
+else
+    fail "diagnostics hardening checks failed (see assertion above)"
+fi
+
+echo "== diagnostics: engine probe parses tab-separated output and does not cache a failure =="
+ENGDIR="$WORK/enginebin"; mkdir -p "$ENGDIR"
+cat > "$ENGDIR/docker" <<'STUBDOCKER'
+#!/bin/bash
+if [ -f "$ENGINE_FAIL_FLAG" ]; then exit 1; fi
+printf '27.0.3\tDebian GNU/Linux 12 | (bookworm)\tlinux\taarch64\n'
+STUBDOCKER
+chmod +x "$ENGDIR/docker"; : > "$WORK/engine.sock"; : > "$WORK/engine-fail"
+if PATH="$ENGDIR:$PATH" SBOM_DOCKER_SOCK="$WORK/engine.sock" ENGINE_FAIL_FLAG="$WORK/engine-fail" \
+    SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK/engine-fail" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert server._diag_engine() == "engine did not answer", server._diag_engine()
+os.remove(sys.argv[2])           # the engine recovers: the failure was not cached
+got = server._diag_engine()
+assert got == "server 27.0.3, Debian GNU/Linux 12 | (bookworm) (linux/aarch64)", got
+print("ok")
+PY
+then
+    pass "the engine probe survives a | in the OS name and a transient failure is not cached"
+else
+    fail "engine probe parsing or caching is wrong (see assertion above)"
+fi
+
+echo "== _scrub_error_text: credential/token-shaped text is masked before display =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+scrub = server._scrub_error_text
+assert "hunter2" not in scrub("Upload to https://user:hunter2@example.com/api failed")
+assert "***@example.com" in scrub("Upload to https://user:hunter2@example.com/api failed")
+assert "abcdef1234567890abcdef1234567890" not in scrub(
+    "Authorization: Bearer abcdef1234567890abcdef1234567890")
+assert "dXNlcjpwYXNz" not in scrub("curl: Authorization: Basic dXNlcjpwYXNz")
+assert "deadbeefdeadbeefdeadbeef" not in scrub("curl failed: token=deadbeefdeadbeefdeadbeef1234")
+assert "0123456789abcdef0123456789abcdef01234567" not in scrub(
+    "hash mismatch: 0123456789abcdef0123456789abcdef01234567")
+assert "QWxhZGRpbjpvcGVuIHNlc2FtZQ==QWxhZGRpbjpvcGVuIHNlc2FtZQ==" not in scrub(
+    "blob: QWxhZGRpbjpvcGVuIHNlc2FtZQ==QWxhZGRpbjpvcGVuIHNlc2FtZQ==")
+# Ordinary text with no credential-shaped substring survives untouched.
+assert scrub("[ERROR] TARGET_FILE not found: /src/demo.zip") == "[ERROR] TARGET_FILE not found: /src/demo.zip"
+print("ok")
+PY
+then
+    pass "URL userinfo, Authorization/Bearer, token=, hex and base64 blobs are all masked"
+else
+    fail "_scrub_error_text let a credential/token-shaped substring through"
+fi
+
+echo "== _ScanErrorTracker: block grouping, dedup and the 500-char cap =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+# A repeated identical block (e.g. a retried step logging the same [ERROR]
+# twice) is kept only once, not duplicated.
+t = server._ScanErrorTracker()
+t.feed("[ERROR] source dir not found: /src")
+t.feed("[ERROR] source dir not found: /src")
+assert t.result() == "[ERROR] source dir not found: /src", t.result()
+
+# An [ERROR] block still open at end-of-stream (no trailing blank/marker line)
+# is still captured.
+t2 = server._ScanErrorTracker()
+t2.feed("[ERROR] top")
+t2.feed("        continues here")
+assert t2.result() == "[ERROR] top\ncontinues here", t2.result()
+
+# Over the 500-char cap: the front is cut, not the end, with a leading "...".
+t3 = server._ScanErrorTracker()
+t3.feed("[ERROR] " + ("lorem ipsum dolor sit amet " * 30))
+res = t3.result()
+assert len(res) == 500, len(res)
+assert res.startswith("..."), res
+assert res.endswith("lorem ipsum dolor sit amet"), res
+print("ok")
+PY
+then
+    pass "the tracker dedupes identical blocks, flushes an unterminated block, and caps at 500 chars from the front"
+else
+    fail "_ScanErrorTracker grouping/dedup/cap behavior regressed"
 fi
 
 echo ok > "$STUB_MODE_FILE"
@@ -2571,7 +5436,7 @@ import sys, json
 evs = json.load(sys.stdin)
 errs = [e for e in evs if e['event'] == 'error']
 dones = [e for e in evs if e['event'] == 'done']
-assert errs and 'Docker socket' in errs[0]['data'], evs
+assert errs and 'Docker socket' in errs[0]['data']['detail'], evs
 assert len(dones) == 1, evs
 d = dones[0]['data']
 assert d['ok'] is False and d['sbom'] is None and isinstance(d['results'], list), d
@@ -2585,7 +5450,7 @@ events=$(sse_events "project=weird&version=1.0&source=carrier-pigeon")
 if echo "$events" | python3 -c "
 import sys, json
 evs = json.load(sys.stdin)
-assert any(e['event'] == 'error' and 'unknown input type' in e['data'] for e in evs), evs
+assert any(e['event'] == 'error' and 'unknown input type' in e['data']['detail'] for e in evs), evs
 assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
 "; then
     pass "unknown source is rejected in-stream"
@@ -2597,7 +5462,7 @@ events=$(sse_events "project=gitfail&version=1.0&source=git-url&target=file:///n
 if echo "$events" | python3 -c "
 import sys, json
 evs = json.load(sys.stdin)
-assert any(e['event'] == 'error' and 'git clone failed' in str(e['data']) for e in evs), evs
+assert any(e['event'] == 'error' and 'git clone failed' in e['data']['detail'] for e in evs), evs
 assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
 "; then
     pass "failed git clone reports error + done ok:false"
@@ -2605,10 +5470,157 @@ else
     fail "git clone failure contract violated" "$events"
 fi
 
+# A git URL scan can name a branch, tag or commit (git_ref). The ref reaches
+# git as the argument of --branch, so a value that could pass as an option or a
+# path escape is refused, and a ref the repository does not have fails the clone.
+GITREPO="$WORK/gitref-repo"
+git init -q "$GITREPO" && git -C "$GITREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one \
+    && git -C "$GITREPO" tag v1 && git -C "$GITREPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m two
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE2/scan-stream?project=gr&version=1.0&source=git-url&target=file://$GITREPO&git_ref=--upload-pack%3Dx")
+[ "$code" = "400" ] && pass "a git_ref that starts with a dash is refused before the stream starts" \
+    || fail "git_ref starting with a dash was not refused" "HTTP $code"
+events=$(sse_events "project=gr&version=1.0&source=git-url&target=file://$GITREPO&git_ref=no-such-ref")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert any(e['event'] == 'error' and 'git clone failed' in e['data']['detail'] for e in evs), evs
+"; then
+    pass "a git_ref the repository does not have fails the clone"
+else
+    fail "unknown git_ref did not fail the clone" "$events"
+fi
+events=$(sse_events "project=gr&version=1.0&source=git-url&target=file://$GITREPO&git_ref=v1")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+logs = [e['data'] for e in evs if e['event'] == 'log']
+assert any('(ref: v1)' in str(l) for l in logs), logs
+assert not any(e['event'] == 'error' and 'git clone failed' in str(e['data']) for e in evs), evs
+"; then
+    pass "a tag as git_ref clones and is named in the log"
+else
+    fail "tag git_ref contract violated" "$events"
+fi
+
+events=$(sse_events "project=gr&version=1.0&source=git-url&target=file://$GITREPO&git_ref=$(git -C "$GITREPO" rev-parse v1)")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+logs = [str(e['data']) for e in evs if e['event'] == 'log']
+assert any('retrying as a full clone' in l for l in logs), logs
+assert not any(e['event'] == 'error' and 'git clone failed' in str(e['data']) for e in evs), evs
+"; then
+    pass "a commit id as git_ref falls back to a full clone and checks it out"
+else
+    fail "commit git_ref contract violated" "$events"
+fi
+
+# A source scan can leave paths out (exclude, one per line). A path that could
+# leave the scanned folder is refused before the stream starts; a path that
+# exists is deleted from the clone and counted, one that does not is reported.
+EXREPO="$WORK/exclude-repo"
+git init -q "$EXREPO" && mkdir -p "$EXREPO/vendor/legacy" "$EXREPO/src" && echo x > "$EXREPO/vendor/legacy/f" && echo y > "$EXREPO/src/m" \
+    && git -C "$EXREPO" add -A && git -C "$EXREPO" -c user.email=t@t -c user.name=t commit -q -m one
+for bad in "..%2Fetc" "%2Fetc%2Fpasswd" "a%2F..%2Fb" "vendor%2F*"; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE2/scan-stream?project=ex&version=1.0&source=git-url&target=file://$EXREPO&exclude=$bad")
+    [ "$code" = "400" ] && pass "exclude $bad is refused before the stream starts" \
+        || fail "exclude $bad was not refused" "HTTP $code"
+done
+events=$(sse_events "project=ex&version=1.0&source=git-url&target=file://$EXREPO&exclude=vendor%2Flegacy%0Anope")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+logs = [str(e['data']) for e in evs if e['event'] == 'log']
+assert any('Excluded 1 path(s)' in l for l in logs), logs
+assert any('not found, ignored: nope' in l for l in logs), logs
+"; then
+    pass "an exclude path is deleted from the clone; a missing one is reported"
+else
+    fail "exclude contract violated" "$events"
+fi
+
+echo "== zip-upload: hostile archives are rejected before extraction (zip-slip / tar traversal / tar symlink) =="
+# safe_extract_zip() and the zip-upload tar branch (server.py) are the only
+# things standing between an uploaded archive and the filesystem outside the
+# scan's own extraction directory. Exercise all three guards end to end
+# through the real upload + scan-stream endpoints, not just the function in
+# isolation, so a regression in the wiring (not just the check itself) fails
+# a test.
+python3 - "$WORK/slip.zip" <<'ZIPSLIP'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("../../../../tmp/evil-zip-slip.txt", "pwned")
+ZIPSLIP
+ztoken=$(curl -fsS -F "kind=zip" -F "file=@$WORK/slip.zip" "$BASE2/upload?kind=zip" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+events=$(sse_events "project=zipslip&version=1.0&source=zip-upload&token=$ztoken")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e for e in evs if e['event'] == 'error']
+assert errs and 'unsafe path in archive' in errs[0]['data']['detail'], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
+"; then
+    pass "zip-slip member (../../../../tmp/...) is rejected, not extracted"
+else
+    fail "zip-slip contract violated" "$events"
+fi
+[ -e /tmp/evil-zip-slip.txt ] && fail "zip-slip actually wrote outside the extraction dir" || pass "zip-slip left no file outside the extraction dir"
+rm -f /tmp/evil-zip-slip.txt
+
+python3 - "$WORK/slip.tar" <<'TARSLIP'
+import sys, tarfile, io
+with tarfile.open(sys.argv[1], "w") as t:
+    data = b"pwned"
+    info = tarfile.TarInfo(name="../evil-tar-slip.txt")
+    info.size = len(data)
+    t.addfile(info, io.BytesIO(data))
+TARSLIP
+ttoken=$(curl -fsS -F "kind=zip" -F "file=@$WORK/slip.tar" "$BASE2/upload?kind=zip" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+events=$(sse_events "project=tarslip&version=1.0&source=zip-upload&token=$ttoken")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e for e in evs if e['event'] == 'error']
+assert errs and 'unsafe path in archive' in errs[0]['data']['detail'], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
+"; then
+    pass "tar member (../evil-tar-slip.txt) is rejected, not extracted"
+else
+    fail "tar path-traversal contract violated" "$events"
+fi
+
+python3 - "$WORK/symlink.tar" <<'TARSYM'
+import sys, tarfile
+with tarfile.open(sys.argv[1], "w") as t:
+    link = tarfile.TarInfo(name="escape")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "/etc"
+    t.addfile(link)
+TARSYM
+stoken=$(curl -fsS -F "kind=zip" -F "file=@$WORK/symlink.tar" "$BASE2/upload?kind=zip" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+events=$(sse_events "project=tarsym&version=1.0&source=zip-upload&token=$stoken")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e for e in evs if e['event'] == 'error']
+assert errs and 'unsafe link in archive' in errs[0]['data']['detail'], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
+"; then
+    pass "tar symlink member pointing outside the archive is rejected"
+else
+    fail "tar symlink contract violated" "$events"
+fi
+
+# The server runs with BOMLENS_REATTACH_GRACE=2: a scan no tab follows is
+# stopped about two seconds after the last one closed, so the waits below
+# include that grace.
 echo hang > "$STUB_MODE_FILE"
 rm -f "$STUB_HEARTBEAT"
 curl -sN --max-time 2 "$BASE2/scan-stream?project=cancel&version=1.0&source=current-dir" >/dev/null 2>&1 || true
-sleep 3
+sleep 5
 hb1=$(wc -c < "$STUB_HEARTBEAT" 2>/dev/null || echo 0)
 sleep 1.5
 hb2=$(wc -c < "$STUB_HEARTBEAT" 2>/dev/null || echo 0)
@@ -2616,6 +5628,586 @@ if [ "$hb1" -gt 0 ] && [ "$hb1" = "$hb2" ]; then
     pass "client disconnect terminates the running scan (heartbeat stopped)"
 else
     fail "scan kept running after client disconnect" "heartbeat $hb1 -> $hb2"
+fi
+
+# A running scan is listed for another tab, read-only, and gone once it ends.
+echo hang > "$STUB_MODE_FILE"
+curl -sN --max-time 2.5 "$BASE2/scan-stream?project=runlist&version=2.0&source=current-dir" >/dev/null 2>&1 &
+RUNLIST_PID=$!
+sleep 1
+running=$(curl -fsS "$BASE2/running-scans" 2>/dev/null)
+wait "$RUNLIST_PID" 2>/dev/null || true
+sleep 5
+after=$(curl -fsS "$BASE2/running-scans" 2>/dev/null)
+if echo "$running" | python3 -c "
+import sys, json
+rows = json.load(sys.stdin)
+r = [x for x in rows if x['project'] == 'runlist']
+assert r and r[0]['version'] == '2.0' and r[0]['id'] and r[0]['startedAt'] > 0, rows
+" && echo "$after" | python3 -c "
+import sys, json
+assert not [x for x in json.load(sys.stdin) if x['project'] == 'runlist']
+"; then
+    pass "/running-scans lists a scan while it runs and drops it when it ends"
+else
+    fail "/running-scans contract violated" "during: $running after: $after"
+fi
+
+echo "== /scan-attach and /scan-cancel: follow a running scan from another tab =="
+# A saved SSE body, normalized to the same JSON array sse_events prints.
+sse_file_events() { # $1=file
+    python3 - "$1" <<'PARSE'
+import sys, json
+events, ev, data = [], None, []
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    line = line.rstrip("\n")
+    if line.startswith("event: "):
+        ev = line[len("event: "):]
+    elif line.startswith("data: "):
+        data.append(line[len("data: "):])
+    elif line == "" and ev is not None:
+        try:
+            parsed = json.loads("\n".join(data)) if data else None
+        except ValueError:
+            parsed = "\n".join(data)
+        events.append({"event": ev, "data": parsed})
+        ev, data = None, []
+print(json.dumps(events))
+PARSE
+}
+hb_count() { wc -l < "$STUB_HEARTBEAT" 2>/dev/null | tr -d ' ' || echo 0; }
+
+# The starting tab learns the run id first, from a `started` event.
+echo hang > "$STUB_MODE_FILE"
+rm -f "$STUB_HEARTBEAT"
+curl -sN --max-time 8 "$BASE2/scan-stream?project=follow&version=1.0&source=current-dir" > "$WORK/owner.sse" 2>/dev/null &
+OWNER_PID=$!
+sleep 1.5
+# Two tabs join while it runs: each gets the log so far, then the live lines.
+curl -sN --max-time 2.5 "$BASE2/scan-attach?id=follow_1.0" > "$WORK/tab1.sse" 2>/dev/null &
+TAB1_PID=$!
+curl -sN --max-time 2.5 "$BASE2/scan-attach?id=follow_1.0" > "$WORK/tab2.sse" 2>/dev/null &
+TAB2_PID=$!
+wait "$TAB1_PID" "$TAB2_PID" 2>/dev/null || true
+if sse_file_events "$WORK/owner.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert evs[0]['event'] == 'started', evs[:2]
+d = evs[0]['data']
+assert d['id'] == 'follow_1.0' and d['attached'] is False and d['project'] == 'follow', d
+"; then
+    pass "scan-stream opens with a started event that names the run id"
+else
+    fail "scan-stream started event missing" "$(head -c 400 "$WORK/owner.sse")"
+fi
+for tab in tab1 tab2; do
+    if sse_file_events "$WORK/$tab.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert evs[0]['event'] == 'started', evs[:2]
+d = evs[0]['data']
+assert d['id'] == 'follow_1.0' and d['attached'] is True and d['version'] == '1.0' and d['droppedLines'] == 0, d
+logs = [e['data'] for e in evs if e['event'] == 'log']
+# Replayed: printed before the tab joined.
+assert any('[stub] scanning follow 1.0' in l for l in logs), logs[:5]
+ticks = [int(l.split()[-1]) for l in logs if l.startswith('[stub] tick')]
+# Live: printed after it joined (1.5 s in, a tick every 0.2 s), with none lost.
+assert ticks and ticks[0] == 0 and max(ticks) >= 12, ticks
+assert ticks == list(range(len(ticks))), ticks
+"; then
+        pass "/scan-attach ($tab) replays the log so far and follows the new lines"
+    else
+        fail "/scan-attach ($tab) replay or follow" "$(head -c 600 "$WORK/$tab.sse")"
+    fi
+done
+
+# Cancel from one tab, once: the scan stops, a following tab gets a done event
+# that says it was cancelled, and the run is no longer listed.
+curl -sN --max-time 8 "$BASE2/scan-attach?id=follow_1.0" > "$WORK/tab3.sse" 2>/dev/null &
+TAB3_PID=$!
+sleep 0.5
+c1=$(curl -s -X POST "$BASE2/scan-cancel?id=follow_1.0")
+c2=$(curl -s -X POST "$BASE2/scan-cancel?id=follow_1.0")
+wait "$TAB3_PID" 2>/dev/null || true
+wait "$OWNER_PID" 2>/dev/null || true
+sleep 1.5
+hb1=$(hb_count); sleep 1; hb2=$(hb_count)
+after=$(curl -fsS "$BASE2/running-scans" 2>/dev/null)
+if [ "$c1" = '{"cancelling": true}' ] && echo "$c2" | grep -q '"cancelling": false' \
+    && [ "$hb1" = "$hb2" ] && [ ! -e "$OUT2/follow_1.0" ] \
+    && echo "$after" | python3 -c "import sys,json; assert not [x for x in json.load(sys.stdin) if x['id'] == 'follow_1.0']" \
+    && sse_file_events "$WORK/tab3.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+done = [e for e in evs if e['event'] == 'done']
+assert len(done) == 1 and done[0]['data']['ok'] is False and done[0]['data']['cancelled'] is True, done
+"; then
+    pass "/scan-cancel stops the scan once; a following tab gets done with cancelled:true"
+else
+    fail "/scan-cancel contract" "c1=$c1 c2=$c2 hb $hb1->$hb2 after=$after $(tail -c 300 "$WORK/tab3.sse")"
+fi
+if sse_file_events "$WORK/owner.sse" | python3 -c "
+import sys, json
+done = [e for e in json.load(sys.stdin) if e['event'] == 'done']
+assert len(done) == 1 and done[0]['data']['cancelled'] is True, done
+"; then
+    pass "the starting tab gets the same cancelled done event"
+else
+    fail "starting tab did not see the cancel" "$(tail -c 300 "$WORK/owner.sse")"
+fi
+
+# Once a cancelled scan has sent its done event it is no longer listed, even
+# while the server is still cleaning up after it (a cancelled run waits a
+# second between its two container sweeps before it releases its folder).
+echo hang > "$STUB_MODE_FILE"
+curl -sN --max-time 8 "$BASE2/scan-stream?project=stopq&version=1.0&source=current-dir" >/dev/null 2>&1 &
+STOPQ_OWNER=$!
+sleep 1
+curl -sN --max-time 8 "$BASE2/scan-attach?id=stopq_1.0" > "$WORK/stopq.sse" 2>/dev/null &
+STOPQ_TAB=$!
+sleep 0.5
+during=$(curl -fsS "$BASE2/running-scans" 2>/dev/null)
+curl -s -X POST "$BASE2/scan-cancel?id=stopq_1.0" >/dev/null
+for _ in $(seq 1 80); do
+    grep -q '^event: done' "$WORK/stopq.sse" 2>/dev/null && break
+    sleep 0.1
+done
+right_after=$(curl -fsS "$BASE2/running-scans" 2>/dev/null)
+wait "$STOPQ_TAB" "$STOPQ_OWNER" 2>/dev/null || true
+if grep -q '^event: done' "$WORK/stopq.sse" \
+    && echo "$during" | python3 -c "import sys,json; assert [x for x in json.load(sys.stdin) if x['id'] == 'stopq_1.0']" \
+    && echo "$right_after" | python3 -c "import sys,json; assert not [x for x in json.load(sys.stdin) if x['id'] == 'stopq_1.0']"; then
+    pass "/running-scans drops a cancelled scan as soon as it has stopped"
+else
+    fail "/running-scans still lists a stopped scan" "during: $during right after done: $right_after"
+fi
+
+# The starting tab closes; a tab that joined keeps the scan running past the
+# grace, and once that tab closes too the scan stops after the grace.
+rm -f "$STUB_HEARTBEAT"
+curl -sN --max-time 1.5 "$BASE2/scan-stream?project=keep&version=1.0&source=current-dir" >/dev/null 2>&1 &
+OWNER_PID=$!
+sleep 0.8
+curl -sN --max-time 6 "$BASE2/scan-attach?id=keep_1.0" > "$WORK/keep.sse" 2>/dev/null &
+KEEP_PID=$!
+wait "$OWNER_PID" 2>/dev/null || true
+sleep 4.5
+hb1=$(hb_count); sleep 0.8; hb2=$(hb_count)
+wait "$KEEP_PID" 2>/dev/null || true
+sleep 4.5
+hb3=$(hb_count); sleep 1; hb4=$(hb_count)
+if [ "$hb2" -gt "$hb1" ] && [ "$hb3" = "$hb4" ] && [ ! -e "$OUT2/keep_1.0" ]; then
+    pass "a joined tab keeps a scan running after the starting tab closed; with no tab left it stops after the grace"
+else
+    fail "reattach grace" "hb $hb1->$hb2 (should grow), $hb3->$hb4 (should stay)"
+fi
+
+# A reload: the starting tab closes and a new one joins within the grace.
+rm -f "$STUB_HEARTBEAT"
+curl -sN --max-time 1 "$BASE2/scan-stream?project=reload&version=1.0&source=current-dir" >/dev/null 2>&1 || true
+sleep 1
+curl -sN --max-time 2 "$BASE2/scan-attach?id=reload_1.0" > "$WORK/reload.sse" 2>/dev/null || true
+if sse_file_events "$WORK/reload.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert evs[0]['event'] == 'started' and evs[0]['data']['attached'] is True, evs[:1]
+assert any(e['event'] == 'log' and e['data'].startswith('[stub] tick') for e in evs), evs[:3]
+"; then
+    pass "a reloaded tab joins the scan it started within the grace"
+else
+    fail "reload reattach" "$(head -c 400 "$WORK/reload.sse")"
+fi
+curl -s -X POST "$BASE2/scan-cancel?id=reload_1.0" >/dev/null
+sleep 2
+
+# A scan that just ended still replays to its done event.
+echo ok > "$STUB_MODE_FILE"
+sse_events "project=ended&version=1.0&source=current-dir" >/dev/null
+curl -sN --max-time 3 "$BASE2/scan-attach?id=ended_1.0" > "$WORK/ended.sse" 2>/dev/null || true
+if sse_file_events "$WORK/ended.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert evs[0]['event'] == 'started', evs[:1]
+assert evs[-1]['event'] == 'done' and evs[-1]['data']['ok'] is True and evs[-1]['data']['id'] == 'ended_1.0', evs[-1:]
+assert any(e['event'] == 'log' and '[stub] done' in e['data'] for e in evs), evs
+"; then
+    pass "/scan-attach on a scan that just ended replays its log and done event"
+else
+    fail "ended-scan replay" "$(head -c 400 "$WORK/ended.sse")"
+fi
+# ...but cancelling it does nothing.
+cend=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE2/scan-cancel?id=ended_1.0")
+[ "$cend" = "404" ] && pass "/scan-cancel on an ended scan answers 404" || fail "/scan-cancel ended" "$cend"
+
+# A scan waiting for another scan of the same folder: the scanner's wait line
+# becomes a `waiting` event the running view shows, and its "starts now" line
+# ends the wait. The [INFO] lines stay in the log and are not warnings.
+echo waitturn > "$STUB_MODE_FILE"
+events=$(sse_events "project=waitturn&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+kinds = [(e['event'], e['data']) for e in evs]
+wi = [i for i, (k, d) in enumerate(kinds) if k == 'waiting']
+assert len(wi) == 2, kinds
+first, last = kinds[wi[0]][1], kinds[wi[1]][1]
+assert first['waiting'] is True and first['code'] == 'SAME_FOLDER_SCAN_RUNNING', first
+assert first['detail'].startswith('[INFO] Another scan of this folder is running (a command-line scan'), first
+assert last == {'waiting': False, 'code': 'SAME_FOLDER_SCAN_RUNNING'}, last
+logs = [(i, d) for i, (k, d) in enumerate(kinds) if k == 'log']
+wait_log = [i for i, d in logs if 'Another scan of this folder is running' in d]
+end_log = [i for i, d in logs if 'this scan starts now' in d]
+# Each event follows its own log line.
+assert wait_log and wait_log[0] < wi[0] < end_log[0] < wi[1], (wait_log, wi, end_log)
+done = [d for k, d in kinds if k == 'done'][0]
+assert done['ok'] is True, done
+assert not any('this folder' in w for w in (done.get('warnings') or [])), done.get('warnings')
+"; then
+    pass "the same-folder wait line gives a waiting event, the starts-now line clears it, neither is a warning"
+else
+    fail "same-folder waiting events" "$events"
+fi
+
+# A tab that joins while the scan waits is sent the wait after the log so far.
+echo waithang > "$STUB_MODE_FILE"
+rm -f "$STUB_HEARTBEAT"
+curl -sN --max-time 6 "$BASE2/scan-stream?project=waitjoin&version=1.0&source=current-dir" > /dev/null 2>&1 &
+WOWNER_PID=$!
+sleep 1.5
+curl -sN --max-time 1.5 "$BASE2/scan-attach?id=waitjoin_1.0" > "$WORK/waitjoin.sse" 2>/dev/null || true
+curl -s -X POST "$BASE2/scan-cancel?id=waitjoin_1.0" >/dev/null
+wait "$WOWNER_PID" 2>/dev/null || true
+if sse_file_events "$WORK/waitjoin.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert evs[0]['event'] == 'started' and evs[0]['data']['attached'] is True, evs[:1]
+kinds = [e['event'] for e in evs]
+assert kinds.count('waiting') == 1, kinds
+w = evs[kinds.index('waiting')]['data']
+assert w['waiting'] is True and w['code'] == 'SAME_FOLDER_SCAN_RUNNING', w
+wait_log = [i for i, e in enumerate(evs) if e['event'] == 'log' and 'Another scan of this folder' in e['data']]
+assert wait_log and wait_log[0] < kinds.index('waiting'), kinds
+"; then
+    pass "/scan-attach replays a same-folder wait still under way after the log so far"
+else
+    fail "/scan-attach waiting replay" "$(head -c 600 "$WORK/waitjoin.sse")"
+fi
+sleep 1.5
+echo ok > "$STUB_MODE_FILE"
+
+# The replay keeps only a wait still under way: one that has ended, or a scan
+# that has ended, sends none. Lines that are not the scanner's wait give none.
+if python3 - "$ROOT_DIR" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+wait = "[INFO] Another scan of this folder is running (a web UI scan); this scan waits for it to finish, so that neither one sees the other's build files. Cancel this scan to stop waiting."
+end = "[INFO] The earlier scan of this folder has finished; this scan starts now."
+on = server.same_folder_wait_event(wait)
+assert on["waiting"] is True and on["code"] == "SAME_FOLDER_SCAN_RUNNING" and on["detail"] == wait, on
+assert server.same_folder_wait_event(end) == {"waiting": False, "code": "SAME_FOLDER_SCAN_RUNNING"}
+for other in ("[INFO] scanning", "[WARN] a previous scan of this folder (x) appears to still be running", None, 3,
+              "[stub] [INFO] Another scan of this folder is running"):
+    assert server.same_folder_wait_event(other) is None, other
+b = server._ScanBroadcast("w_1", {})
+b.publish("log", json.dumps(wait))
+b.publish("waiting", json.dumps(on))
+b.publish("progress", json.dumps({"phase": "pull", "complete": 1, "total": 2}))
+_, replay, _ = b.attach()
+assert ("waiting", json.dumps(on)) in replay, replay
+assert [e for e, _ in replay].index("waiting") > [e for e, _ in replay].index("log"), replay
+b.publish("waiting", json.dumps(server.same_folder_wait_event(end)))
+_, replay, _ = b.attach()
+assert not [e for e, _ in replay if e == "waiting"], replay
+b.publish("waiting", json.dumps(on))
+b.publish("done", json.dumps({"ok": False}))
+_, replay, _ = b.attach()
+assert not [e for e, _ in replay if e == "waiting"] and replay[-1][0] == "done", replay
+PY
+then
+    pass "the replay keeps a same-folder wait only while it is under way"
+else
+    fail "same-folder wait replay rules"
+fi
+
+# The source folder's lock, shared with the command line (take_source_lock in
+# scripts/bomlens.sh): the server takes it on the user's own folder before it
+# copies the folder, holds it until the scan ends, and tells the scanner so.
+echo "== source folder lock: taken before the copy, shared with the command line =="
+LK="$WORK/lk"; mkdir -p "$LK/state" "$LK/out" "$LK/added/rust" "$LK/log"
+printf '[package]\nname = "rust"\nversion = "0.5.0"\n' > "$LK/added/rust/Cargo.toml"
+LK_SELF=0123456789ab
+cat > "$WORK/bin/lk-run-scan" <<'LKSTUB'
+#!/bin/bash
+# Records what the scan saw: the lock key it was handed, whether the scanned
+# copy holds a Cargo.lock, and who held the folder's lock meanwhile.
+d="$LK_DIR/log/${PROJECT_VERSION}"
+{ echo "HELD=${BOMLENS_SOURCE_LOCK_HELD:-}"
+  echo "SOURCE_ROOT=${SOURCE_ROOT:-}"
+  echo "CARGO_LOCK=$([ -e "${SOURCE_ROOT:-/nonexistent}/Cargo.lock" ] && echo yes || echo no)"
+  echo "LOCK_PID=$(cat "$LK_DIR/state/${BOMLENS_SOURCE_LOCK_HELD:-none}.lock/pid" 2>/dev/null)"
+} > "$d.env"
+python3 -c 'import time; print(time.time())' > "$d.start"
+sleep "$(cat "$LK_DIR/secs" 2>/dev/null || echo 0)"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}' > "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json"
+python3 -c 'import time; print(time.time())' > "$d.end"
+LKSTUB
+chmod +x "$WORK/bin/lk-run-scan"
+LK_PORT=$((PORT + 6)); LK_BASE="http://127.0.0.1:${LK_PORT}"
+SBOM_OUTPUT_DIR="$LK/out" UI_PORT="$LK_PORT" SBOM_UI_HOST_DIR="$LK/launch" \
+    SBOM_UI_SCAN_ROOTS="$LK/added|C:\\Users\\Dev\\added" BOMLENS_STATE_DIR="$LK/state" HOSTNAME="$LK_SELF" \
+    SBOM_RUN_SCAN="$WORK/bin/lk-run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" BOMLENS_REATTACH_GRACE=2 \
+    LK_DIR="$LK" python3 "$SERVER" > "$WORK/server-lk.log" 2>&1 &
+LK_PID=$!
+disown "$LK_PID" 2>/dev/null || true
+trap 'kill "$LK_PID" 2>/dev/null; cleanup2; cleanup' EXIT
+for _ in $(seq 1 30); do curl -fsS "$LK_BASE/capabilities" >/dev/null 2>&1 && break; sleep 0.3; done
+# source_lock_key from one of the shell scripts.
+lk_shell_key() { # <script> <path>
+    ( eval "$(awk '$0 ~ "^guard_hash\\(\\) \\{" { i = 1 } i { print } i && $0 == "}" { exit }' "$1")"
+      eval "$(awk '$0 ~ "^source_lock_key\\(\\) \\{" { i = 1 } i { print } i && $0 == "}" { exit }' "$1")"
+      source_lock_key "$2" )
+}
+# The key the command line computes for this folder as Git Bash names it.
+LK_KEY="$(lk_shell_key "$ROOT_DIR/scripts/bomlens.sh" 'C:/Users/Dev/added/rust')"
+LK_LOCK="$LK/state/$LK_KEY.lock"
+lk_scan() { # <version> -> SSE body in $LK/<version>.sse
+    curl -sN "$LK_BASE/scan-stream?project=rust&version=$1&source=scan-target-src&target=$LK/added/rust" > "$LK/$1.sse" 2>/dev/null
+}
+lk_copies() { find "$LK/out/.srccopy" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '; }
+
+# The keys agree: the server's source_lock_key and the two shell ones, for the
+# Windows forms (Git Bash C:/..., the desktop app C:\...) and POSIX paths; and
+# a picked folder maps to the host path the command line would name.
+LK_ROWS=""
+for p in 'C:/Users/Dev/rt' 'C:\Users\Dev\rt' 'c:/users/dev/rt/' 'C:\Users\Dev\rt\' 'C:' 'C:/' '/home/u/rt' '/home/u/rt/' '/Users/Ünï/rt'; do
+    LK_ROWS="$LK_ROWS$p|$(lk_shell_key "$ROOT_DIR/scripts/bomlens.sh" "$p")|$(lk_shell_key "$ROOT_DIR/docker/entrypoint.sh" "$p")"$'\n'
+done
+if python3 - "$ROOT_DIR" "$LK_ROWS" "$LK" <<'PY'
+import os, sys
+os.environ["SBOM_UI_HOST_DIR"] = "C:\\Users\\Dev\\proj"
+os.environ["SBOM_UI_SCAN_ROOTS"] = sys.argv[3] + "/added|C:\\Users\\Dev\\added"
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+rows = [line.split("|") for line in sys.argv[2].splitlines() if line]
+assert len(rows) == 9, rows
+for path, cli, entry in rows:
+    assert server.source_lock_key(path) == cli == entry, (path, server.source_lock_key(path), cli, entry)
+keys = [server.source_lock_key(r[0]) for r in rows]
+assert len(set(keys[0:4])) == 1 and len(set(keys[4:6])) == 1 and len(set(keys[6:8])) == 1, keys
+assert server.source_folder_host_path(sys.argv[3] + "/added/rust") == "C:/Users/Dev/added/rust"
+assert server.source_folder_host_path(sys.argv[3] + "/added") == "C:/Users/Dev/added"
+assert server.source_folder_host_path(os.path.join(server.SRC_DIR, "rust")) == "C:/Users/Dev/proj/rust"
+assert server.source_folder_host_path(server.SRC_DIR) == "C:/Users/Dev/proj"
+assert server.source_folder_host_path("/elsewhere") == ""
+PY
+then
+    pass "the server, the command line and the scanner key one folder's lock the same way (Windows and POSIX forms), from the user's folder"
+else
+    fail "source folder lock keys differ"
+fi
+
+# A command-line scan holds the folder (and has a Cargo.lock of its build in
+# it for now): the web scan waits, says so, copies nothing until the lock is
+# freed, then scans a copy without that file.
+mkdir -p "$LK_LOCK"; echo 4242 > "$LK_LOCK/pid"; echo cli > "$LK_LOCK/origin"
+echo '# from the command-line build' > "$LK/added/rust/Cargo.lock"
+echo 0 > "$LK/secs"
+lk_scan c1 & LKC1=$!
+sleep 2.5
+LK_EARLY_COPIES="$(lk_copies)"; LK_EARLY_STARTED="$([ -e "$LK/log/c1.start" ] && echo yes || echo no)"
+cp "$LK/c1.sse" "$LK/c1-early.sse"
+rm -f "$LK/added/rust/Cargo.lock"; rm -rf "$LK_LOCK"
+wait "$LKC1"
+if [ "$LK_EARLY_COPIES" = 0 ] && [ "$LK_EARLY_STARTED" = no ] \
+   && sse_file_events "$LK/c1-early.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+kinds = [e['event'] for e in evs]
+assert 'waiting' in kinds and 'done' not in kinds, kinds
+w = evs[kinds.index('waiting')]['data']
+assert w['waiting'] is True and w['code'] == 'SAME_FOLDER_SCAN_RUNNING', w
+assert 'a command-line scan, process 4242 on this computer' in w['detail'], w
+logs = [e['data'] for e in evs if e['event'] == 'log']
+assert any('the next command-line scan of the folder clears it' in l for l in logs), logs
+assert not any('writable copy' in l for l in logs), logs
+" && sse_file_events "$LK/c1.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+kinds = [e['event'] for e in evs]
+assert kinds.count('waiting') == 2 and evs[-1]['event'] == 'done' and evs[-1]['data']['ok'] is True, kinds
+assert evs[[i for i, k in enumerate(kinds) if k == 'waiting'][1]]['data']['waiting'] is False
+logs = [e['data'] for e in evs if e['event'] == 'log']
+starts = [i for i, l in enumerate(logs) if 'this scan starts now' in l]
+copies = [i for i, l in enumerate(logs) if 'writable copy' in l]
+assert starts and copies and starts[0] < copies[0], logs
+" && grep -qx "HELD=$LK_KEY" "$LK/log/c1.env" && grep -qx 'CARGO_LOCK=no' "$LK/log/c1.env" \
+   && grep -qx "LOCK_PID=$LK_PID" "$LK/log/c1.env" && [ ! -e "$LK_LOCK" ] && [ "$(lk_copies)" = 0 ]; then
+    pass "a command-line scan's lock makes a web scan of the folder wait before it copies it, then scan a clean copy and free the lock"
+else
+    fail "web scan behind a command-line lock" "early=$LK_EARLY_COPIES/$LK_EARLY_STARTED $(tr '\n' ' ' < "$LK/log/c1.env" 2>/dev/null) $(head -c 600 "$LK/c1.sse")"
+fi
+
+# Cancelled while it waits: no copy, no scan, and the command line's lock stays.
+mkdir -p "$LK_LOCK"; echo 4242 > "$LK_LOCK/pid"; echo cli > "$LK_LOCK/origin"
+lk_scan c2 & LKC2=$!
+sleep 1.5
+curl -s -X POST "$LK_BASE/scan-cancel?id=rust_c2" >/dev/null
+wait "$LKC2"
+if sse_file_events "$LK/c2.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert evs[-1]['event'] == 'done' and evs[-1]['data']['ok'] is False and evs[-1]['data']['cancelled'] is True, evs[-1:]
+" && [ ! -e "$LK/log/c2.start" ] && [ "$(lk_copies)" = 0 ] && [ "$(cat "$LK_LOCK/origin" 2>/dev/null)" = cli ]; then
+    pass "a web scan cancelled while it waits makes no copy, runs nothing and leaves the other scan's lock"
+else
+    fail "cancel while waiting" "$(head -c 600 "$LK/c2.sse")"
+fi
+rm -rf "$LK_LOCK"
+
+# A web scan that holds the folder makes a second web scan of it (another
+# version) wait until the first has ended.
+echo 3 > "$LK/secs"
+lk_scan w1 & LKW1=$!
+for _ in $(seq 1 50); do [ -e "$LK/log/w1.start" ] && break; sleep 0.1; done
+lk_scan w2 & LKW2=$!
+sleep 1.5
+LK_W2_EARLY="$([ -e "$LK/log/w2.start" ] && echo yes || echo no)"
+cp "$LK/w2.sse" "$LK/w2-early.sse"
+echo 0 > "$LK/secs"
+wait "$LKW1"; wait "$LKW2"
+if [ "$LK_W2_EARLY" = no ] && sse_file_events "$LK/w2-early.sse" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+w = [e['data'] for e in evs if e['event'] == 'waiting']
+assert w and w[0]['waiting'] is True and '(a web UI scan)' in w[0]['detail'], w
+" && python3 -c "
+import sys
+assert float(open(sys.argv[2]).read()) >= float(open(sys.argv[1]).read())
+" "$LK/log/w1.end" "$LK/log/w2.start" && grep -qx "HELD=$LK_KEY" "$LK/log/w2.env" && [ ! -e "$LK_LOCK" ] \
+   && ! grep -q 'Another scan of this folder' "$LK/w1.sse" && grep -q 'starts now' "$LK/w2.sse"; then
+    pass "a web scan holding the folder makes a second web scan of it wait until it has ended"
+else
+    fail "two web scans of one folder" "early=$LK_W2_EARLY $(head -c 600 "$LK/w2.sse")"
+fi
+
+# Stale locks from scans in this container are taken over without a wait: one
+# naming this server with no scan of it holding it (the server restarted in the
+# same container), and one naming a scanner process that has ended.
+( exit 0 ) & LK_DEAD=$!; wait "$LK_DEAD"
+for holder in "$LK_PID" "$LK_DEAD"; do
+    mkdir -p "$LK_LOCK"; echo "$holder" > "$LK_LOCK/pid"; echo "container $LK_SELF" > "$LK_LOCK/origin"
+    lk_scan "s$holder"
+done
+if ! grep -q 'Another scan of this folder' "$LK/s$LK_PID.sse" "$LK/s$LK_DEAD.sse" \
+   && [ -e "$LK/log/s$LK_PID.start" ] && [ -e "$LK/log/s$LK_DEAD.start" ] && [ ! -e "$LK_LOCK" ]; then
+    pass "a stale lock from a scan in this container (this server's own, or an ended process) is taken over"
+else
+    fail "stale in-container lock" "$(grep -h 'Another scan' "$LK/s$LK_PID.sse" "$LK/s$LK_DEAD.sse" | head -2)"
+fi
+kill "$LK_PID" 2>/dev/null
+trap 'cleanup2; cleanup' EXIT
+
+# Ids are checked strictly; an unknown one is 404, and nothing reads a path.
+bad_ok=1
+for q in "id=..%2F..%2Fetc" "id=..%2Fout" "id=" "id=a%2Fb" "id=%00x"; do
+    a=$(curl -s -o /dev/null -w '%{http_code}' "$BASE2/scan-attach?$q")
+    c=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE2/scan-cancel?$q")
+    [ "$a" = "400" ] && [ "$c" = "400" ] || { bad_ok=0; echo "    $q -> attach $a cancel $c"; }
+done
+[ "$bad_ok" = 1 ] && pass "/scan-attach and /scan-cancel refuse a malformed or traversal id with 400" \
+    || fail "bad id not refused"
+a=$(curl -s -o /dev/null -w '%{http_code}' "$BASE2/scan-attach?id=nosuch_1.0")
+c=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE2/scan-cancel?id=nosuch_1.0")
+[ "$a" = "404" ] && [ "$c" = "404" ] && pass "an id with no running scan answers 404" \
+    || fail "unknown id" "attach $a cancel $c"
+a=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://evil.example" "$BASE2/scan-attach?id=ended_1.0")
+c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://evil.example" "$BASE2/scan-cancel?id=ended_1.0")
+[ "$a" = "403" ] && [ "$c" = "403" ] && pass "a cross-site Origin cannot follow or cancel a scan" \
+    || fail "cross-site attach/cancel" "attach $a cancel $c"
+
+# The buffer is bounded: oldest lines go first and are counted, error events
+# are still replayed, and a follower that falls too far behind is dropped
+# instead of holding the scan up.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.SCAN_REPLAY_MAX_EVENTS = 10
+server.SCAN_REPLAY_MAX_BYTES = 10_000
+server.SCAN_ATTACH_QUEUE_MAX = 5
+b = server._ScanBroadcast("x_1", {"project": "x", "version": "1", "startedAt": 1})
+b.publish("error", json.dumps({"detail": "early", "key": None}))
+f, _, _ = b.attach()
+for i in range(30):
+    b.publish("log", json.dumps("line %d" % i))
+b.publish("progress", json.dumps({"percent": 10}))
+b.publish("progress", json.dumps({"percent": 20}))
+g, replay, dropped = b.attach()
+assert dropped == 20, dropped
+assert replay[0] == ("error", json.dumps({"detail": "early", "key": None})), replay[0]
+assert [json.loads(p) for e, p in replay if e == "log"] == ["line %d" % i for i in range(20, 30)]
+assert replay[-1] == ("progress", json.dumps({"percent": 20})), replay[-1]
+# The first follower never drained its queue of 5: it is dropped, not waited on.
+assert f.dropped and f not in b._followers
+# Bytes cap as well as count.
+server.SCAN_REPLAY_MAX_EVENTS = 1000
+server.SCAN_REPLAY_MAX_BYTES = 200
+for i in range(50):
+    b.publish("log", json.dumps("y" * 30))
+assert sum(len(p) for e, p in b._events) <= 200
+b.detach(g)
+# Owner gone and no follower: the grace starts; a cancel is granted once.
+assert not b.should_stop(grace=0)
+b.owner_gone()
+assert b.should_stop(grace=0) and not b.should_stop(grace=60)
+assert b.request_cancel() is True and b.request_cancel() is False and b.should_stop(grace=60)
+# After done, a join gets the replay and no follower; cancel is refused.
+b.publish("done", json.dumps({"ok": True}))
+f2, replay2, _ = b.attach()
+assert f2 is None and replay2[-1][0] == "done"
+c = server._ScanBroadcast("y_1", {})
+c.publish("done", json.dumps({"ok": True}))
+assert c.request_cancel() is False
+# A stream left without a done event gets one, so no follower waits forever.
+e = server._ScanBroadcast("e_1", {})
+fe, _, _ = e.attach()
+e.finish("e_1")
+assert json.loads(fe.events.get_nowait()[1])["ok"] is False
+# Follower limit.
+server.SCAN_ATTACH_MAX_CLIENTS = 2
+d = server._ScanBroadcast("z_1", {})
+assert d.attach() and d.attach() and d.attach() is None
+# The grace setting is bounded and falls back on junk.
+os.environ["X_GRACE"] = "99999"; assert server._bounded_int_env("X_GRACE", 30, 0, 600) == 600
+os.environ["X_GRACE"] = "-5"; assert server._bounded_int_env("X_GRACE", 30, 0, 600) == 30
+os.environ["X_GRACE"] = "7"; assert server._bounded_int_env("X_GRACE", 30, 0, 600) == 7
+PY
+then
+    pass "scan replay buffer is bounded by count and bytes, keeps errors, drops a stalled follower"
+else
+    fail "scan replay buffer bounds"
+fi
+
+# A scan that prints nothing: the closed tab is still noticed within seconds
+# (the watcher polls the connection), the scan stops, and the run folder with
+# its partial artifact is removed.
+echo silent > "$STUB_MODE_FILE"
+rm -f "$STUB_HEARTBEAT"
+curl -sN --max-time 2 "$BASE2/scan-stream?project=cancelsilent&version=1.0&source=current-dir" >/dev/null 2>&1 || true
+sleep 6
+hb1=$(wc -c < "$STUB_HEARTBEAT" 2>/dev/null || echo 0)
+sleep 1.5
+hb2=$(wc -c < "$STUB_HEARTBEAT" 2>/dev/null || echo 0)
+if [ "$hb1" -gt 0 ] && [ "$hb1" = "$hb2" ]; then
+    pass "client disconnect stops a scan that prints nothing"
+else
+    fail "a silent scan kept running after client disconnect" "heartbeat $hb1 -> $hb2"
+fi
+if [ ! -e "$OUT2/cancelsilent_1.0" ]; then
+    pass "a cancelled scan leaves no result folder"
+else
+    fail "cancelled scan left its run folder" "$(ls -A "$OUT2/cancelsilent_1.0")"
 fi
 
 echo ok > "$STUB_MODE_FILE"
@@ -2637,6 +6229,75 @@ else
     fail "done id is not the timestamped run id" "$events"
 fi
 
+echo "== a model described from its declaration alone (source=ai-declare) =="
+# The declaration is uploaded (kind=declaration), checked against the SBOM it
+# would produce before the scan starts, and handed to the scanner as
+# AI_DECLARATION_FILE with MODE=AIDECLARE. No Docker: this server has none.
+echo ok > "$STUB_MODE_FILE"
+FIX3D="$ROOT_DIR/tests/fixtures/spdx3"
+echo "not a declaration" > "$WORK/decl.txt"
+c=$(curl -s -o /dev/null -w '%{http_code}' -F "kind=declaration" -F "file=@$WORK/decl.txt" "$BASE2/upload?kind=declaration")
+[ "$c" = "415" ] && pass "a declaration upload takes .json only (415)" || fail "declaration upload accepted a non-JSON file ($c)"
+# This server runs without the library: the input is unavailable, not refused.
+dtoken=$(curl -fsS -F "kind=declaration" -F "file=@$FIX3D/declaration-complete.json" "$BASE2/upload?kind=declaration" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+rm -f "$WORK/stub-env"
+sse_events "project=decl&version=1.0&source=ai-declare&token=$dtoken" | grep -q "not available in this image" \
+    && [ ! -f "$WORK/stub-env" ] && pass "without the scripts the declaration input says it is unavailable" \
+    || fail "ai-declare without the library was not reported as unavailable"
+curl -fsS "$BASE2/capabilities" | python3 -c "import json,sys; assert json.load(sys.stdin)['aiDeclare'] is False" 2>/dev/null \
+    && pass "/capabilities reports aiDeclare false without the scripts" || fail "aiDeclare capability"
+# A third server with the library, same stub scanner.
+PORT3=$((PORT + 2)); BASE3="http://127.0.0.1:${PORT3}"; OUT3="$WORK/out3"; mkdir -p "$OUT3"
+SBOM_OUTPUT_DIR="$OUT3" UI_PORT="$PORT3" SBOM_RUN_SCAN="$WORK/bin/run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" \
+    STUB_MODE_FILE="$STUB_MODE_FILE" STUB_HEARTBEAT="$STUB_HEARTBEAT" STUB_ENV_FILE="$WORK/stub-env" \
+    python3 "$SERVER" > "$WORK/server3.log" 2>&1 &
+SRV3_PID=$!
+trap 'kill "$SRV3_PID" 2>/dev/null; cleanup2; cleanup' EXIT
+for _ in $(seq 1 30); do curl -fsS "$BASE3/capabilities" >/dev/null 2>&1 && break; sleep 0.3; done
+sse3() { curl -sN "$BASE3/scan-stream?$1"; }
+up3() { curl -fsS -F "kind=declaration" -F "file=@$1" "$BASE3/upload?kind=declaration" 2>/dev/null \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null; }
+rm -f "$WORK/stub-env"
+sse3 "project=decl&version=1.0&source=ai-declare&token=$(up3 "$FIX3D/declaration-complete.json")" >/dev/null
+if [ "$(sed -n 's/^MODE=//p' "$WORK/stub-env")" = "AIDECLARE" ] \
+   && grep -q '^AI_DECLARATION_FILE=.*declaration-complete\.json$' "$WORK/stub-env"; then
+    pass "source=ai-declare -> MODE=AIDECLARE with the uploaded declaration"
+else
+    fail "ai-declare did not route to AIDECLARE" "$(cat "$WORK/stub-env" 2>/dev/null; tail -3 "$WORK/server3.log")"
+fi
+echo '{"schema":"bomlens-ai-declaration/1","model":{"license":"my own terms"}}' > "$WORK/bad-decl.json"
+rm -f "$WORK/stub-env"
+events=$(sse3 "project=decl&version=1.0&source=ai-declare&token=$(up3 "$WORK/bad-decl.json")")
+if echo "$events" | grep -q "The AI declaration was refused" && echo "$events" | grep -q "license" \
+   && [ ! -f "$WORK/stub-env" ]; then
+    pass "a refused declaration is answered with its reasons before any scan"
+else
+    fail "a refused declaration reached the scanner" "$events"
+fi
+curl -fsS "$BASE3/capabilities" | python3 -c "import json,sys; assert json.load(sys.stdin)['aiDeclare'] is True" 2>/dev/null \
+    && pass "/capabilities reports aiDeclare with the scripts" || fail "aiDeclare capability true"
+# The same check, asked while the questions are still open.
+chk() { curl -s -o "$WORK/chk.out" -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+        --data-binary "@$1" "$BASE3/ai-declaration-check?$2"; }
+[ "$(chk "$FIX3D/declaration-complete.json" "project=decl&version=1.0")" = "200" ] \
+    && pass "/ai-declaration-check accepts a declaration that fits" || fail "/ai-declaration-check valid" "$(cat "$WORK/chk.out")"
+[ "$(chk "$WORK/bad-decl.json" "project=decl&version=1.0")" = "422" ] \
+    && python3 -c "import json,sys; r=json.load(open(sys.argv[1]))['reasons']; assert any('license' in x for x in r), r" "$WORK/chk.out" 2>/dev/null \
+    && pass "/ai-declaration-check answers 422 with the reasons" || fail "/ai-declaration-check refused" "$(cat "$WORK/chk.out")"
+echo '{"model":{"baseModels":5}}' > "$WORK/odd-decl.json"
+[ "$(chk "$WORK/odd-decl.json" "project=decl&version=1.0")" = "422" ] \
+    && grep -q "expected a list" "$WORK/chk.out" && ! grep -q "Traceback\|TypeError" "$WORK/chk.out" \
+    && pass "a malformed declaration is refused with a reason, never a traceback" || fail "odd declaration" "$(cat "$WORK/chk.out")"
+[ "$(chk "$FIX3D/declaration-complete.json" "project=&version=1.0")" = "400" ] \
+    && pass "/ai-declaration-check needs a project and version" || fail "/ai-declaration-check without project"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://evil.example" -H "Content-Type: application/json" -d '{}' "$BASE3/ai-declaration-check?project=a&version=1")" = "403" ] \
+    && pass "/ai-declaration-check checks the Origin (403)" || fail "/ai-declaration-check cross-site"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$FIX3D/declaration-complete.json" "$BASE2/ai-declaration-check?project=a&version=1")
+[ "$code" = "503" ] && pass "/ai-declaration-check without the scripts is 503" || fail "/ai-declaration-check no lib returned $code"
+kill "$SRV3_PID" 2>/dev/null
+trap 'cleanup2; cleanup' EXIT
+
 echo "== model upload: the file is read where it lies, as MODELFILE =="
 # The one AI input that needs no image and no network: the scan runs in this
 # container, so the mode has to arrive with the uploaded file's own path.
@@ -2653,6 +6314,16 @@ if [ "$(sed -n 's/^MODE=//p' "$WORK/stub-env")" = "MODELFILE" ] \
 else
     fail "model upload did not route to MODELFILE" "$(cat "$WORK/stub-env")"
 fi
+# A REAL scan launch (not a test manually poking _active_upload_tokens) must
+# both claim the token while it runs and release + clean it up once the SSE
+# stream reaches its "done" event -- the finally block's own contract, now
+# reordered (rmtree before the active-tracking discard) and exercised here
+# through the actual HTTP path, not just called as a bare function.
+if [ ! -d "$OUT2/.uploads/$mtoken" ]; then
+    pass "a real scan-stream consumes and cleans up its upload token's directory"
+else
+    fail "upload token directory survived a completed real scan" "$OUT2/.uploads/$mtoken"
+fi
 # The usage scenario tailors the risk verdict for a model file exactly as it
 # does for a model named on HuggingFace. Uploaded again: a scan consumes the
 # upload, so replaying the first token would fail before reaching the env.
@@ -2665,6 +6336,45 @@ if [ "$(sed -n 's/^AI_USAGE_CONTEXT=//p' "$WORK/stub-env")" = "product" ]; then
 else
     fail "usage not forwarded for model-upload" "$(cat "$WORK/stub-env")"
 fi
+
+echo "== an upload actively feeding a RUNNING scan survives even a far-expired TTL =="
+# The earlier "cleaned up after a completed scan" check above cannot tell
+# active-tracking apart from the pre-existing finally-block rmtree -- both
+# leave an empty directory once the scan is done either way. This proves the
+# actual claim: while the scan is still running (hang mode, real heartbeat),
+# age the upload dir on disk past even this server's 24h default TTL, then
+# hit /scans (the real sweep, in the real server process) and check the
+# directory is still there specifically because _active_upload_tokens says so
+# -- not because the TTL happened not to have elapsed yet.
+echo hang > "$STUB_MODE_FILE"
+rm -f "$STUB_HEARTBEAT"
+htoken=$(curl -fsS -F "kind=model" -F "file=@$WORK/w.gguf" "$BASE2/upload?kind=model" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+curl -sN --max-time 10 "$BASE2/scan-stream?project=hangup&version=1.0&source=model-upload&token=$htoken" \
+    >/dev/null 2>&1 &
+hang_curl_pid=$!
+hb_seen=0
+for _ in $(seq 1 30); do
+    [ -s "$STUB_HEARTBEAT" ] && { hb_seen=1; break; }
+    sleep 0.1
+done
+if [ "$hb_seen" = 1 ]; then
+    python3 - "$OUT2/.uploads/$htoken" <<'PY'
+import os, sys, time
+os.utime(sys.argv[1], (time.time() - 30 * 3600, time.time() - 30 * 3600))
+PY
+    curl -fsS "$BASE2/scans" >/dev/null 2>&1
+    if [ -d "$OUT2/.uploads/$htoken" ]; then
+        pass "an upload token claimed by a running scan is not swept, even 30h past the TTL"
+    else
+        fail "a running scan's own upload directory was swept out from under it"
+    fi
+else
+    fail "hang-mode scan never started (no heartbeat) -- could not exercise this check"
+fi
+kill "$hang_curl_pid" 2>/dev/null
+wait "$hang_curl_pid" 2>/dev/null
+echo ok > "$STUB_MODE_FILE"
 
 echo "== package upload: extension decides the scan mode =="
 # jar and OS packages are read as a file (BINARY); a wheel carries no manifest
@@ -2705,6 +6415,46 @@ else
     fail "wheel was not extracted" "$(cat "$WORK/stub-env")"
 fi
 
+echo "== detection: the form's choice reaches the scan env as one of two literals =="
+echo ok > "$STUB_MODE_FILE"
+rm -f "$WORK/stub-env"
+sse_events "project=det1&version=1.0&source=current-dir&detection=build" >/dev/null
+d1="$(sed -n 's/^DETECTION=//p' "$WORK/stub-env")"
+rm -f "$WORK/stub-env"
+sse_events "project=det2&version=1.0&source=current-dir" >/dev/null
+d2="$(sed -n 's/^DETECTION=//p' "$WORK/stub-env")"
+rm -f "$WORK/stub-env"
+sse_events "project=det3&version=1.0&source=current-dir&detection=static;rm" >/dev/null
+d3="$(sed -n 's/^DETECTION=//p' "$WORK/stub-env")"
+if [ "$d1" = build ] && [ "$d2" = auto ] && [ "$d3" = auto ]; then
+    pass "detection=build -> DETECTION=build; omitted or anything else -> auto"
+else
+    fail "detection did not map to the scan env" "build=$d1 omitted=$d2 other=$d3"
+fi
+echo "== build tool: the form's choice reaches the scan env as one of three literals =="
+bt_env() {
+    rm -f "$WORK/stub-env"
+    sse_events "project=bt$1&version=1.0&source=current-dir$2" >/dev/null
+    sed -n 's/^BOMLENS_BUILD_TOOL=//p' "$WORK/stub-env"
+}
+b1="$(bt_env 1 '&build_tool=maven')"; b2="$(bt_env 2 '&build_tool=gradle')"
+b3="$(bt_env 3 '&build_tool=auto')"; b4="$(bt_env 4 '')"
+if [ "$b1" = maven ] && [ "$b2" = gradle ] && [ "$b3" = auto ] && [ "$b4" = auto ]; then
+    pass "build_tool=maven|gradle|auto (or omitted) -> BOMLENS_BUILD_TOOL"
+else
+    fail "build_tool did not map to the scan env" "maven=$b1 gradle=$b2 auto=$b3 omitted=$b4"
+fi
+bt_code=$(curl -s -o "$WORK/bt-400" -w '%{http_code}' --get --data-urlencode "project=btbad" --data-urlencode "version=1.0" --data-urlencode "source=current-dir" --data-urlencode "build_tool=ant;rm" "$BASE2/scan-stream")
+if [ "$bt_code" = 400 ] && grep -q "invalid build_tool" "$WORK/bt-400"; then
+    pass "an unknown build_tool is rejected with HTTP 400 and a clear message"
+else
+    fail "unknown build_tool answered $bt_code" "$(cat "$WORK/bt-400")"
+fi
+det_cfg="$(python3 -c "import json,glob;print(json.load(open(glob.glob('$OUT2/det1_1.0/.scanmeta.json')[0])).get('detection',''))" 2>/dev/null)"
+[ "$det_cfg" = build ] \
+    && pass "the scan's recorded settings keep detection=build, so a re-scan refills the toggle" \
+    || fail "scanmeta detection: '$det_cfg'"
+
 echo "== license: the outbound license reaches the scan env, and only when given =="
 echo ok > "$STUB_MODE_FILE"
 rm -f "$WORK/stub-env"
@@ -2722,6 +6472,430 @@ if [ -z "$(sed -n 's/^PROJECT_LICENSE=//p' "$WORK/stub-env")" ]; then
     pass "no license param -> PROJECT_LICENSE stays empty (conflict check off)"
 else
     fail "PROJECT_LICENSE was set without a license param" "$(cat "$WORK/stub-env")"
+fi
+
+echo "== sbom_author: the SBOM author reaches the scan env verbatim, and only when given =="
+# URL-encode via Python (comma/space/parens/ampersand/Korean all need it; the
+# ampersand especially, or it would be read as a second query parameter).
+urlenc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+rm -f "$WORK/stub-env"
+sse_events "project=auth1&version=1.0&source=current-dir&sbom_author=$(urlenc "ACME Corp")" >/dev/null
+if [ "$(sed -n 's/^SBOM_AUTHOR=//p' "$WORK/stub-env")" = "ACME Corp" ]; then
+    pass "sbom_author=ACME Corp -> SBOM_AUTHOR in the run-scan env"
+else
+    fail "SBOM author did not reach the scan env" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=auth2&version=1.0&source=current-dir" >/dev/null
+if [ -z "$(sed -n 's/^SBOM_AUTHOR=//p' "$WORK/stub-env")" ]; then
+    pass "no sbom_author param -> SBOM_AUTHOR stays empty (left out of the SBOM)"
+else
+    fail "SBOM_AUTHOR was set without a sbom_author param" "$(cat "$WORK/stub-env")"
+fi
+# This path (the in-process scan) is a subprocess env var, not a docker-run
+# argv or a shell command line, so a legal entity name reaches it byte for
+# byte -- no comma/parens/ampersand stripping, matching --sbom-author on the
+# CLI (see stamp-document-metadata.sh's jq --arg, and bomlens.sh's own
+# printf %q path, both verified end to end for the same two values below).
+rm -f "$WORK/stub-env"
+sse_events "project=auth3&version=1.0&source=current-dir&sbom_author=$(urlenc 'SK Telecom Co., Ltd.')" >/dev/null
+if [ "$(sed -n 's/^SBOM_AUTHOR=//p' "$WORK/stub-env")" = "SK Telecom Co., Ltd." ]; then
+    pass "a legal-entity name with a comma reaches SBOM_AUTHOR unchanged"
+else
+    fail "SK Telecom Co., Ltd. was mangled" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=auth4&version=1.0&source=current-dir&sbom_author=$(urlenc '(주)에스케이 & 파트너스')" >/dev/null
+if [ "$(sed -n 's/^SBOM_AUTHOR=//p' "$WORK/stub-env")" = "(주)에스케이 & 파트너스" ]; then
+    pass "a Korean legal-entity name with parens/ampersand reaches SBOM_AUTHOR unchanged"
+else
+    fail "(주)에스케이 & 파트너스 was mangled" "$(cat "$WORK/stub-env")"
+fi
+
+echo "== supplier: the product supplier reaches the scan env as one line, and only when given =="
+rm -f "$WORK/stub-env"
+sse_events "project=sup1&version=1.0&source=current-dir&supplier=$(urlenc 'SK Telecom Co., Ltd. <https://www.sktelecom.com>')" >/dev/null
+if [ "$(sed -n 's/^PRODUCT_SUPPLIER=//p' "$WORK/stub-env")" = "SK Telecom Co., Ltd. <https://www.sktelecom.com>" ]; then
+    pass "supplier=Name <url> -> PRODUCT_SUPPLIER in the run-scan env unchanged"
+else
+    fail "the product supplier did not reach the scan env" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=sup2&version=1.0&source=current-dir" >/dev/null
+if grep -q '^PRODUCT_SUPPLIER=$' "$WORK/stub-env" 2>/dev/null; then
+    pass "no supplier param -> PRODUCT_SUPPLIER stays empty (no supplier written)"
+else
+    fail "PRODUCT_SUPPLIER was set without a supplier param" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=sup3&version=1.0&source=current-dir&supplier=$(urlenc '   ')" >/dev/null
+if grep -q '^PRODUCT_SUPPLIER=$' "$WORK/stub-env" 2>/dev/null; then
+    pass "a whitespace-only supplier -> PRODUCT_SUPPLIER stays empty"
+else
+    fail "a whitespace-only supplier was forwarded" "$(cat "$WORK/stub-env")"
+fi
+# A newline would otherwise split the stub's KEY=value line (and put a second
+# line into the SBOM's supplier name); control characters become spaces, for
+# the SBOM author too.
+rm -f "$WORK/stub-env"
+sse_events "project=sup4&version=1.0&source=current-dir&supplier=$(urlenc $'ACME\nCorp\t<sbom@acme.example>\r')&sbom_author=$(urlenc $'Jane\nDoe')" >/dev/null
+if [ "$(sed -n 's/^PRODUCT_SUPPLIER=//p' "$WORK/stub-env")" = "ACME Corp <sbom@acme.example>" ] \
+   && [ "$(sed -n 's/^SBOM_AUTHOR=//p' "$WORK/stub-env")" = "Jane Doe" ] \
+   && [ "$(grep -c '^Corp' "$WORK/stub-env")" = "0" ] && [ "$(grep -c '^Doe' "$WORK/stub-env")" = "0" ]; then
+    pass "control characters in supplier and sbom_author become spaces (one line each)"
+else
+    fail "a control character reached PRODUCT_SUPPLIER or SBOM_AUTHOR" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=sup5&version=1.0&source=current-dir&supplier=$(python3 -c 'print("x"*400)')" >/dev/null
+if [ "$(sed -n 's/^PRODUCT_SUPPLIER=//p' "$WORK/stub-env" | tr -d '\n' | wc -c | tr -d ' ')" = "256" ]; then
+    pass "a 400-character supplier is cut to 256 characters"
+else
+    fail "the supplier length cap did not hold" "$(cat "$WORK/stub-env")"
+fi
+
+echo "== no_components: a source scan leaves sbom-declared.cdx.json unread, and only when asked =="
+echo ok > "$STUB_MODE_FILE"
+rm -f "$WORK/stub-env"
+events=$(sse_events "project=nc1&version=1.0&source=current-dir&no_components=true")
+if grep -qx 'DECLARED_COMPONENTS_SKIP=1' "$WORK/stub-env" && echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['ok'] is True and d['scanConfig']['noComponents'] is True, d['scanConfig']
+"; then
+    pass "no_components=true -> DECLARED_COMPONENTS_SKIP=1, recorded for a re-scan"
+else
+    fail "no_components did not reach the scan env" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=nc2&version=1.0&source=current-dir" >/dev/null
+if grep -qx 'DECLARED_COMPONENTS_SKIP=' "$WORK/stub-env" \
+   && [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("noComponents"))' "$OUT2/nc2_1.0/.scanmeta.json")" = "False" ]; then
+    pass "without no_components the declaration file is read (DECLARED_COMPONENTS_SKIP empty)"
+else
+    fail "DECLARED_COMPONENTS_SKIP set without no_components" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+
+echo "== Yocto build directory: sbom-declared.cdx.json at its root is handed to the scan =="
+DECL_JSON='{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"application","name":"busybox","properties":[{"name":"bomlens:origin","value":"third-party"},{"name":"bomlens:yocto-recipe","value":"busybox"}]}]}'
+printf '%s' "$DECL_JSON" > "$YOCTOROOT/sbom-declared.cdx.json"
+rm -f "$WORK/stub-env"
+# The stub writes an SBOM holding declared components, as the scanner would.
+echo declared-ok > "$STUB_MODE_FILE"
+yev=$(sse_events "project=ydecl&version=1.0&source=rootfs-dir&target=$YOCTOROOT")
+if grep -q '^DECLARED_COMPONENTS_FILES=/.*/out2/ydecl_1\.0/\.declared-components\.cdx\.json$' "$WORK/stub-env" \
+   && grep -qx 'DECLARED_COMPONENTS_LABELS=sbom-declared.cdx.json (at the root of the scanned folder)' "$WORK/stub-env" \
+   && grep -qxF "DECLARED_FILE_CONTENT=$DECL_JSON" "$WORK/stub-env" \
+   && grep -qx 'DECLARED_FILE_MODE=0o600' "$WORK/stub-env" \
+   && grep -qx 'MODE=ANALYZE' "$WORK/stub-env" \
+   && echo "$yev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert any('Declared components' in str(e['data']) for e in evs if e['event'] == 'log'), evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is True, evs
+"; then
+    pass "the build directory's declaration file reaches the scan as a copy in the run folder, with its label"
+else
+    fail "the Yocto declaration file was not handed to the scan" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+if [ ! -e "$OUT2/ydecl_1.0/.declared-components.cdx.json" ] && echo "$yev" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert not [r for r in d['results'] if r['name'].startswith('.')], d['results']
+"; then
+    pass "the copy is removed once the scan ends and is never listed"
+else
+    fail "the declaration copy was left behind or listed" "$(ls -A "$OUT2/ydecl_1.0")"
+fi
+# A scanner that ignored the file (an older image) leaves no declared component:
+# the scan fails instead of passing as one that applied the declaration.
+echo ok > "$STUB_MODE_FILE"
+yev=$(sse_events "project=ydecl7&version=1.0&source=rootfs-dir&target=$YOCTOROOT")
+if echo "$yev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e['data']['detail'] for e in evs if e['event'] == 'error']
+assert errs and 'was not applied' in errs[0], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False, evs
+"; then
+    pass "a declaration the scan did not apply fails the scan"
+else
+    fail "an unapplied declaration passed as ok" "$yev"
+fi
+rm -f "$WORK/stub-env"
+yev=$(sse_events "project=ydecl2&version=1.0&source=rootfs-dir&target=$YOCTOROOT&no_components=true")
+if grep -qx 'DECLARED_COMPONENTS_FILES=' "$WORK/stub-env" && grep -qx 'DECLARED_COMPONENTS_SKIP=' "$WORK/stub-env" \
+   && echo "$yev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert any('is not read' in str(e['data']) for e in evs if e['event'] == 'log'), evs
+"; then
+    pass "no_components=true leaves the build directory's declaration file unread, and says so"
+else
+    fail "no_components on a Yocto build directory" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+rm -f "$YOCTOROOT/sbom-declared.cdx.json"
+echo '{}' > "$WORK/elsewhere.json"
+ln -s "$WORK/elsewhere.json" "$YOCTOROOT/sbom-declared.cdx.json"
+rm -f "$WORK/stub-env"
+yev=$(sse_events "project=ydecl3&version=1.0&source=rootfs-dir&target=$YOCTOROOT")
+if [ ! -f "$WORK/stub-env" ] && echo "$yev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e['data']['detail'] for e in evs if e['event'] == 'error']
+assert errs and 'symbolic link' in errs[0], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False, evs
+"; then
+    pass "a symbolic link in place of the declaration file is not followed; the scan stops and says why"
+else
+    fail "a symlinked declaration file was followed or not reported" "$yev"
+fi
+rm -f "$YOCTOROOT/sbom-declared.cdx.json"
+mkdir "$YOCTOROOT/sbom-declared.cdx.json"
+yev=$(sse_events "project=ydecl6&version=1.0&source=rootfs-dir&target=$YOCTOROOT")
+if echo "$yev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e['data']['detail'] for e in evs if e['event'] == 'error']
+assert errs and 'not a regular file' in errs[0], evs
+"; then
+    pass "a folder named sbom-declared.cdx.json is not read; the scan stops and says why"
+else
+    fail "a folder in place of the declaration file" "$yev"
+fi
+rmdir "$YOCTOROOT/sbom-declared.cdx.json"
+printf '%s' "$DECL_JSON" > "$WORK/declared-elsewhere.json"
+ln "$WORK/declared-elsewhere.json" "$YOCTOROOT/sbom-declared.cdx.json"
+yev=$(sse_events "project=ydecl8&version=1.0&source=rootfs-dir&target=$YOCTOROOT")
+if echo "$yev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e['data']['detail'] for e in evs if e['event'] == 'error']
+assert errs and 'hard link' in errs[0], evs
+"; then
+    pass "a hard link in place of the declaration file is not read; the scan stops and says why"
+else
+    fail "a hard-linked declaration file was read" "$yev"
+fi
+rm -f "$YOCTOROOT/sbom-declared.cdx.json"
+rm -f "$WORK/stub-env"
+sse_events "project=ydecl4&version=1.0&source=rootfs-dir&target=$YOCTOROOT" >/dev/null
+if grep -qx 'DECLARED_COMPONENTS_FILES=' "$WORK/stub-env"; then
+    pass "a build directory without the file scans without a declaration"
+else
+    fail "a declaration was handed over with no file present" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=ydecl5&version=1.0&source=current-dir" >/dev/null
+if grep -qx 'DECLARED_COMPONENTS_FILES=' "$WORK/stub-env"; then
+    pass "the server's own DECLARED_COMPONENTS_* environment never reaches a scan"
+else
+    fail "DECLARED_COMPONENTS_FILES leaked from the server environment" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+
+echo "== a refused declaration file: done names the refused SBOM and the reasons =="
+echo declared-refused > "$STUB_MODE_FILE"
+events=$(sse_events "project=refd&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['ok'] is False, d
+r = d['declarationRefused']
+assert r['file'] == 'refd_1.0_bom.refused.json', r
+assert len(r['reasons']) == 3, r
+# The hash the build output really has is shown, not masked.
+assert r['reasons'][2].endswith('(the file has aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)'), r
+assert r['reasons'][0].startswith('sbom-declared.cdx.json (at the scan target root): component'), r
+assert 'bomlens:origin is missing' in r['reasons'][1], r
+assert any(f['name'] == 'refd_1.0_bom.refused.json' for f in d['results']), d['results']
+assert 'refused' in (d['errorMessage'] or ''), d['errorMessage']
+"; then
+    pass "declarationRefused carries the refused SBOM's name and each reason; the file is listed"
+else
+    fail "refused declaration not reported" "$events"
+fi
+if [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE2/file?id=refd_1.0&name=refd_1.0_bom.refused.json")" = "200" ]; then
+    pass "the refused SBOM is served by /file"
+else
+    fail "/file does not serve the refused SBOM"
+fi
+if curl -s "$BASE2/scan?id=refd_1.0" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+assert d['ok'] is False and d['sbom'] is None, d
+assert d['declarationRefused']['file'] == 'refd_1.0_bom.refused.json', d
+assert len(d['declarationRefused']['reasons']) == 3, d
+assert 'declarationRefused' not in d['scanConfig'], d['scanConfig']
+# No SBOM to name it: the header reads the project and version from here.
+assert d['scanConfig']['project'] == 'refd' and d['scanConfig']['version'] == '1.0', d['scanConfig']
+assert 'refused' in (d['errorMessage'] or ''), d
+" && curl -s "$BASE2/scans" | python3 -c "
+import sys, json
+rows = [r for r in json.load(sys.stdin) if r['id'] == 'refd_1.0']
+assert rows and rows[0]['refused'] is True and rows[0]['project'] == 'refd', rows
+"; then
+    pass "a refused run reopens with its refusal and is listed in recent scans"
+else
+    fail "a refused run cannot be reopened" "$(curl -s "$BASE2/scan?id=refd_1.0")"
+fi
+echo fail > "$STUB_MODE_FILE"
+events=$(sse_events "project=refd&version=1.0&source=current-dir")
+if [ ! -e "$OUT2/refd_1.0/refd_1.0_bom.refused.json" ] && echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['ok'] is False and d['declarationRefused'] is None, d
+"; then
+    pass "an earlier run's refused SBOM is removed, so a later failure is not reported as a refusal"
+else
+    fail "a stale _bom.refused.json was taken for this run's refusal" "$events"
+fi
+echo declared-error > "$STUB_MODE_FILE"
+events=$(sse_events "project=refd3&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['declarationRefused'] == {'file': 'refd3_1.0_bom.refused.json', 'reasons': []}, d
+assert 'could not be added' in (d['errorMessage'] or ''), d
+"; then
+    pass "a declaration step that failed without reasons still names the kept SBOM, with the error message"
+else
+    fail "declaration step failure without reasons" "$events"
+fi
+echo fail > "$STUB_MODE_FILE"
+events=$(sse_events "project=refd2&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+assert d['ok'] is False and d['declarationRefused'] is None, d
+"; then
+    pass "any other failure has declarationRefused null"
+else
+    fail "declarationRefused set on an unrelated failure" "$events"
+fi
+
+echo "== declared components carry their origin in the component list =="
+echo declared-ok > "$STUB_MODE_FILE"
+events=$(sse_events "project=dorg&version=1.0&source=current-dir")
+if echo "$events" | python3 -c "
+import sys, json
+d = [e for e in json.load(sys.stdin) if e['event'] == 'done'][0]['data']
+rows = {r['name']: r for r in d['sbom']['componentList']}
+assert rows['fw-app'].get('declaredOrigin') == 'first-party', rows['fw-app']
+assert rows['hal'].get('declaredOrigin') == 'third-party', rows['hal']
+# bomlens:origin without bomlens:declared is not a declared component.
+assert 'declaredOrigin' not in rows['zlib'], rows['zlib']
+"; then
+    pass "declaredOrigin is first-party/third-party on declared rows only"
+else
+    fail "declaredOrigin missing or wrong" "$events"
+fi
+echo ok > "$STUB_MODE_FILE"
+
+echo "== spec_version: the CycloneDX version reaches the scan env as 1.6 or 1.7, anything else is a 400 =="
+rm -f "$WORK/stub-env"
+sse_events "project=sv1&version=1.0&source=current-dir&spec_version=1.7" >/dev/null
+if grep -q '^CYCLONEDX_SPEC_VERSION=1.7$' "$WORK/stub-env" 2>/dev/null; then
+    pass "spec_version=1.7 -> CYCLONEDX_SPEC_VERSION=1.7 in the run-scan env"
+else
+    fail "spec_version=1.7 did not reach the scan env" "$(cat "$WORK/stub-env" 2>&1)"
+fi
+if [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("specVersion"))' "$OUT2/sv1_1.0/.scanmeta.json" 2>/dev/null)" = "1.7" ]; then
+    pass "the scan config records specVersion 1.7 for a re-scan"
+else
+    fail "scan config specVersion" "$(cat "$OUT2/sv1_1.0/.scanmeta.json" 2>&1)"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=sv2&version=1.0&source=current-dir" >/dev/null
+if grep -q '^CYCLONEDX_SPEC_VERSION=1.6$' "$WORK/stub-env" 2>/dev/null; then
+    pass "no spec_version param -> CYCLONEDX_SPEC_VERSION=1.6 (the default)"
+else
+    fail "default spec version not set" "$(cat "$WORK/stub-env" 2>&1)"
+fi
+rm -f "$WORK/stub-env"
+for bad in 1.5 2.0 "1.7%3B%20rm%20-rf%20%2F"; do
+    code=$(curl -s -o "$WORK/sv-400" -w '%{http_code}' \
+        "$BASE2/scan-stream?project=sv3&version=1.0&source=current-dir&spec_version=$bad")
+    if [ "$code" = "400" ] && python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$WORK/sv-400" 2>/dev/null \
+       && [ ! -f "$WORK/stub-env" ]; then
+        pass "spec_version=$bad is rejected pre-stream (400 JSON)"
+    else
+        fail "spec_version=$bad returned $code (expected 400 JSON, no scan)"
+    fi
+done
+
+echo "== lang: the request's language decides REPORT_LANG, not this server's own locale =="
+rm -f "$WORK/stub-env"
+sse_events "project=lang1&version=1.0&source=current-dir&lang=ko" >/dev/null
+if [ "$(sed -n 's/^REPORT_LANG=//p' "$WORK/stub-env")" = "ko" ]; then
+    pass "lang=ko -> REPORT_LANG=ko in the run-scan env"
+else
+    fail "lang=ko did not reach the scan env as REPORT_LANG" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=lang2&version=1.0&source=current-dir&lang=en" >/dev/null
+if [ "$(sed -n 's/^REPORT_LANG=//p' "$WORK/stub-env")" = "en" ]; then
+    pass "lang=en -> REPORT_LANG=en in the run-scan env"
+else
+    fail "lang=en did not reach the scan env as REPORT_LANG" "$(cat "$WORK/stub-env")"
+fi
+# Omitted and out-of-allowlist both fall back to en -- a typo in the query
+# param is not a reason to fail a scan, same rule as conformance_profile.
+rm -f "$WORK/stub-env"
+sse_events "project=lang3&version=1.0&source=current-dir" >/dev/null
+if [ "$(sed -n 's/^REPORT_LANG=//p' "$WORK/stub-env")" = "en" ]; then
+    pass "no lang param -> REPORT_LANG defaults to en"
+else
+    fail "REPORT_LANG did not default to en with no lang param" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=lang4&version=1.0&source=current-dir&lang=fr" >/dev/null
+if [ "$(sed -n 's/^REPORT_LANG=//p' "$WORK/stub-env")" = "en" ]; then
+    pass "lang=fr (not en/ko) falls back to REPORT_LANG=en"
+else
+    fail "an out-of-allowlist lang value did not fall back to en" "$(cat "$WORK/stub-env")"
+fi
+
+echo "== _env_flag_value: sanitizer for the sibling docker-run -e argument =="
+if python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+# A legal entity name keeps the punctuation it actually needs -- this is the
+# same sanitizer PROJECT_NAME goes through, so widening it here also fixes a
+# name like "SK Telecom Co., Ltd." losing its comma there.
+assert server._env_flag_value("SK Telecom Co., Ltd.") == "SK Telecom Co., Ltd.", server._env_flag_value("SK Telecom Co., Ltd.")
+assert server._env_flag_value("(주)에스케이 & 파트너스") == "(주)에스케이 & 파트너스", server._env_flag_value("(주)에스케이 & 파트너스")
+assert server._env_flag_value("O'Reilly Media") == "O'Reilly Media", server._env_flag_value("O'Reilly Media")
+
+# $ and backticks are still stripped -- the two bytes that actually start a
+# command substitution -- even though the now-wider charset keeps the
+# parentheses around them (a legal entity name may need those too, e.g. a
+# "(주)" prefix); the result is inert literal text, not two bytes short of a
+# shell command. This value is not a shell string anywhere it goes (see the
+# SBOM_AUTHOR forwarding tests above and bomlens.sh's own printf %q path),
+# but the sanitizer keeps stripping $ and ` anyway as its own docstring's
+# defense-in-depth describes.
+mangled = server._env_flag_value("Evil $(touch /tmp/PWNED) `touch /tmp/PWNED2`")
+assert "$" not in mangled and "`" not in mangled, mangled
+assert mangled == "Evil (touch /tmp/PWNED) touch /tmp/PWNED2", mangled
+
+# Still bounded.
+assert len(server._env_flag_value("x" * 300)) == 256
+
+# The SBOM author and product supplier keep the angle brackets that mark their
+# URL or email ("Name <https://...>", "Name <address@host>") on the sibling
+# docker-run path, and lose the same shell bytes as every other value.
+for v in ("SK Telecom Co., Ltd. <https://www.sktelecom.com>", "ACME <sbom@acme.example>"):
+    assert server._env_contact_value(v) == v, server._env_contact_value(v)
+assert server._env_contact_value("A <b> $(x) `y`;|") == "A <b> (x) y", server._env_contact_value("A <b> $(x) `y`;|")
+assert len(server._env_contact_value("x" * 300)) == 256
+assert server._one_line_field(" a\nb\x7f ", 10) == "a b", repr(server._one_line_field(" a\nb\x7f ", 10))
+PY
+then
+    pass "_env_flag_value and _env_contact_value keep legal-entity punctuation (and <> for contacts) and still strip shell metacharacters"
+else
+    fail "_env_flag_value sanitizer check failed (see assertion above)"
 fi
 
 echo "== upload: web upload params map to the run-scan env (token via single-use cred) =="
@@ -2765,6 +6939,34 @@ else
     fail "upload credId was reusable (token leaked to a second scan)" "$(cat "$WORK/stub-env")"
 fi
 
+echo "== a HuggingFace dataset in the AI-model field runs as DATASET here =="
+# A dataset id has the model id's owner/name form, so the address or the
+# "datasets/" prefix tells them apart, as in bomlens.sh. It needs neither
+# Docker nor the AI image: this server has neither and the scan still starts.
+echo ok > "$STUB_MODE_FILE"
+for pair in "datasets%2Fallenai%2Ftulu-3-sft-mixture|hf:allenai/tulu-3-sft-mixture" \
+            "https%3A%2F%2Fhuggingface.co%2Fdatasets%2Forg%2Fds%2Ftree%2Fmain|hf:org/ds" \
+            "huggingface.co%2Fdatasets%2Forg%2Fds|hf:org/ds" \
+            "hf%3Aorg%2Fds|hf:org/ds" \
+            "datasets%2Fsquad|hf:squad"; do
+    q="${pair%%|*}"; want="${pair##*|}"
+    rm -f "$WORK/stub-env"
+    sse_events "project=hfds&version=1.0&source=ai-model&target=$q" >/dev/null
+    if [ "$(sed -n 's/^MODE=//p' "$WORK/stub-env")" = "DATASET" ] \
+       && [ "$(sed -n 's/^DATASET_REF=//p' "$WORK/stub-env")" = "$want" ]; then
+        pass "source=ai-model with $want runs as DATASET (no Docker needed)"
+    else
+        fail "dataset reference not routed: $q" "$(cat "$WORK/stub-env" 2>/dev/null)"
+    fi
+done
+rm -f "$WORK/stub-env"
+events=$(sse_events "project=hfds&version=1.0&source=ai-model&target=datasets%2F..%2Fetc")
+if echo "$events" | grep -q "Unsupported HuggingFace dataset reference" && [ ! -f "$WORK/stub-env" ]; then
+    pass "a malformed dataset reference is refused before any scan"
+else
+    fail "malformed dataset reference was not refused" "$events"
+fi
+
 echo "== AI usage scenario param (usage= -> AI_USAGE_CONTEXT) =="
 echo ok > "$STUB_MODE_FILE"
 # An out-of-allowlist value is refused before the stream starts (HTTP 400 JSON),
@@ -2796,6 +6998,35 @@ if [ -z "$(sed -n 's/^AI_USAGE_CONTEXT=//p' "$WORK/stub-env")" ]; then
     pass "no usage param -> AI_USAGE_CONTEXT not set"
 else
     fail "AI_USAGE_CONTEXT leaked without a usage param" "$(cat "$WORK/stub-env")"
+fi
+
+echo "== resolve_models option (MODEL_RESOLVE, recorded as resolveModels) =="
+resolve_check() {  # $1 query, $2 expected MODEL_RESOLVE ("true" or ""), $3 expected resolveModels
+    rm -f "$WORK/stub-env"
+    events=$(sse_events "$1")
+    echo "$events" | RM_WANT="$3" python3 -c "
+import sys, json, os
+evs = json.load(sys.stdin)
+d = [e for e in evs if e['event'] == 'done'][0]['data']
+assert d['ok'] is True, d
+assert d['scanConfig']['resolveModels'] is (os.environ['RM_WANT'] == 'true'), d['scanConfig']
+" && [ "$(sed -n 's/^MODEL_RESOLVE=//p' "$WORK/stub-env")" = "$2" ]
+}
+if resolve_check "project=rm1&version=1.0&source=current-dir&resolve_models=true" true true; then
+    pass "resolve_models=true on a source scan -> MODEL_RESOLVE=true, resolveModels recorded true"
+else
+    fail "resolve_models=true was not applied to a source scan" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+if resolve_check "project=rm2&version=1.0&source=current-dir&resolve_models=false" false false \
+   && resolve_check "project=rm3&version=1.0&source=current-dir" false false; then
+    pass "resolve_models false/absent -> MODEL_RESOLVE=false, resolveModels recorded false"
+else
+    fail "resolve_models default is not off" "$(cat "$WORK/stub-env" 2>/dev/null)"
+fi
+if resolve_check "project=rm4&version=1.0&source=ai-model&target=hf%3Aorg%2Fds&resolve_models=true" false false; then
+    pass "resolve_models is never passed to a non-source mode"
+else
+    fail "resolve_models reached a non-source mode" "$(cat "$WORK/stub-env" 2>/dev/null)"
 fi
 
 # Conversion needs the pipeline helper + syft in this image, or a sibling scanner
@@ -2833,10 +7064,58 @@ fi
 # the file the build published, and no directory target is set.
 if grep -q '^MODE=ANALYZE$' "$WORK/stub-env" \
    && grep -q '^ANALYZE_SBOM=.*/tmp/deploy/images/qemux86-64/core-image-minimal.rootfs.spdx.json$' "$WORK/stub-env" \
+   && grep -q '^YOCTO_FROM_BUILD=true$' "$WORK/stub-env" \
    && grep -q '^TARGET_DIR=$' "$WORK/stub-env"; then
-    pass "the scanner is handed the image SBOM (ANALYZE_SBOM), not the build tree"
+    pass "the scanner is handed the image SBOM (ANALYZE_SBOM), not the build tree, marked as found in a build"
 else
     fail "wrong scan environment for a Yocto build directory" "$(cat "$WORK/stub-env")"
+fi
+# ANALYZE with no explicit conformance_profile defaults to skt-submission (a
+# document under submission review), not the "default" a generated SBOM gets.
+if grep -q '^CONFORMANCE_PROFILE=skt-submission$' "$WORK/stub-env"; then
+    pass "ANALYZE defaults the conformance profile to skt-submission"
+else
+    fail "ANALYZE conformance profile default" "$(cat "$WORK/stub-env")"
+fi
+
+echo "== conformance_profile param (-> CONFORMANCE_PROFILE) =="
+echo ok > "$STUB_MODE_FILE"
+# No param, not ANALYZE -> the "default" profile (matches the CLI's default).
+rm -f "$WORK/stub-env"
+sse_events "project=cp1&version=1.0&source=current-dir" >/dev/null
+if grep -q '^CONFORMANCE_PROFILE=default$' "$WORK/stub-env"; then
+    pass "no conformance_profile param -> default profile for a generated SBOM"
+else
+    fail "conformance profile default for a generated SBOM" "$(cat "$WORK/stub-env")"
+fi
+# An explicit choice is honored regardless of mode.
+rm -f "$WORK/stub-env"
+sse_events "project=cp2&version=1.0&source=current-dir&conformance_profile=skt-submission" >/dev/null
+if grep -q '^CONFORMANCE_PROFILE=skt-submission$' "$WORK/stub-env"; then
+    pass "an explicit conformance_profile is honored"
+else
+    fail "explicit conformance_profile" "$(cat "$WORK/stub-env")"
+fi
+rm -f "$WORK/stub-env"
+sse_events "project=cp4&version=1.0&source=current-dir&conformance_profile=bsi-tr-03183-2" >/dev/null
+if grep -q '^CONFORMANCE_PROFILE=bsi-tr-03183-2$' "$WORK/stub-env"; then
+    pass "the bsi-tr-03183-2 conformance_profile is passed through"
+else
+    fail "bsi-tr-03183-2 conformance_profile" "$(cat "$WORK/stub-env")"
+fi
+# An unrecognized value is not a client error (unlike usage=): it warns and
+# falls back to the per-mode default, same rule bomlens.sh applies to an
+# unknown --conformance-profile.
+rm -f "$WORK/stub-env"
+events=$(sse_events "project=cp3&version=1.0&source=current-dir&conformance_profile=bogus")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is True, evs
+" && grep -q '^CONFORMANCE_PROFILE=default$' "$WORK/stub-env"; then
+    pass "an unrecognized conformance_profile falls back to default, scan still runs"
+else
+    fail "unrecognized conformance_profile handling" "$events / $(cat "$WORK/stub-env" 2>/dev/null)"
 fi
 
 # A picked folder that is not a Yocto build must still be a directory scan —
@@ -2863,7 +7142,7 @@ nev=$(sse_events "project=nosbom&version=1.0&source=rootfs-dir&target=$NOSBOMROO
 if echo "$nev" | python3 -c "
 import sys, json
 evs = json.load(sys.stdin)
-errs = [e['data'] for e in evs if e['event'] == 'error']
+errs = [e['data']['detail'] for e in evs if e['event'] == 'error']
 done = [e['data'] for e in evs if e['event'] == 'done']
 assert errs and 'neither an SPDX SBOM' in errs[0], evs
 assert 'create-spdx-3.0' in errs[0], errs
@@ -3026,6 +7305,38 @@ else
     fail "concurrent scans still resolve to the same run folder"
 fi
 
+# "Keep both" names the folder by the user's clock, not the container's UTC.
+# The browser sends Date.getTimezoneOffset() as tz_offset; anything that is not
+# a plain integer in the real range is ignored.
+if python3 - "$SERVER" <<'TZPY'
+import importlib.util, sys
+from datetime import datetime, timezone
+spec = importlib.util.spec_from_file_location("server", sys.argv[1])
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+utc = datetime(2026, 11, 21, 2, 59, 12, tzinfo=timezone.utc)
+local = server.client_local_now
+# Seoul is UTC+9, which JavaScript reports as -540.
+assert local("-540", utc) == datetime(2026, 11, 21, 11, 59, 12), local("-540", utc)
+assert local("300", utc) == datetime(2026, 11, 20, 21, 59, 12)
+assert local("0", utc) == datetime(2026, 11, 21, 2, 59, 12)
+for bad in ("", None, "abc", "1e3", "-541.5", "9999", "-841", "721", " 60;rm", "0x10", "+60"):
+    assert local(bad, utc) is None, bad
+rid = server.claim_run_id("mvn_1", set(), now=local("-540", utc), force_suffix=True)
+assert rid == "mvn_1_20261121-115912", rid
+print("ok")
+TZPY
+then
+    pass "a kept folder is named by the browser's local time, and a bad offset is ignored"
+else
+    fail "a kept folder is not named by the browser's local time"
+fi
+if grep -q 'now=client_local_now(g("tz_offset"))' "$SERVER"; then
+    pass "the scan launch passes the browser's offset to claim_run_id"
+else
+    fail "the scan launch does not use tz_offset for the run folder suffix"
+fi
+
 # The claim is released on every exit, including a client that closed the stream
 # mid-scan. A name left behind would push every later scan of that project onto
 # a suffixed folder for the life of the process.
@@ -3035,6 +7346,38 @@ if [ "$n_add" = "1" ] && [ "$n_del" -ge "2" ]; then
     pass "the claim is released on the early-return path and in the finally"
 else
     fail "claim/release are unbalanced (add=$n_add, discard=$n_del)"
+fi
+
+echo "== the writable source copy is not dot-named =="
+# Gradle names a root project after its folder and refuses a name that starts
+# with a dot, so the copy sits in OUTPUT_DIR/.srccopy/srccopy-<hex>: a plain
+# name for the copy, a dot-named parent that keeps it out of the scan list.
+SC_OUT="$WORK/srccopy-out"; mkdir -p "$SC_OUT/.srccopy-0123456789abcdef" "$WORK/srccopy-src/app"
+echo '{}' > "$WORK/srccopy-src/app/package.json"
+if SBOM_OUTPUT_DIR="$SC_OUT" python3 -I - "$ROOT_DIR" "$SC_OUT" "$WORK/srccopy-src" <<'SCPY'
+import os, re, shutil, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+out, src = sys.argv[2], sys.argv[3]
+d = server.new_source_copy_dir()
+assert os.path.dirname(d) == os.path.join(out, ".srccopy"), d
+assert re.fullmatch(r"srccopy-[0-9a-f]{16}", os.path.basename(d)), d
+assert server.new_source_copy_dir() != d
+server.copy_tree_without(src, d, [])
+assert os.path.isfile(os.path.join(d, "app", "package.json"))
+# Neither the new copy nor a leftover of the old layout is listed as a scan.
+assert server.list_scans() == [], server.list_scans()
+shutil.rmtree(d)
+assert not os.path.exists(d)
+text = open(server.__file__).read()
+assert '".srccopy-" + secrets' not in text
+assert text.count("cleanup_dir = new_source_copy_dir()") == 2
+print("ok")
+SCPY
+then
+    pass "the source copy has a plain folder name under a hidden parent and stays out of the scan list"
+else
+    fail "the source copy is still dot-named or shows up as a scan"
 fi
 
 echo "== sibling image refresh: an already-present image is re-pulled quietly =="
@@ -3243,6 +7586,591 @@ then
 else
     fail "SPDX sibling refresh case failed (see assertion above)"
 fi
+
+echo "== firmware/AI sibling cancel: docker-stop-style, not raw docker kill =="
+# Regression: _stream_cmd used to send a signal-less `docker
+# kill` (immediate SIGKILL, zero grace) when a firmware/AI scan's client
+# disconnected, giving the sibling's own cleanup no chance to run. It now
+# sends `docker stop -t CANCEL_GRACE_SECONDS`, the same grace every other
+# cancel path uses, driven against the real _stream_cmd (not a fake) with a
+# fake docker on PATH so the actual argv it constructs is what gets checked.
+: > "$FAKE_DOCKER_LOG"
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER:$PATH" FAKE_DOCKER_LOG="$FAKE_DOCKER_LOG" \
+   python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+logs = []
+rc = server._stream_cmd(
+    ["sh", "-c", "echo hi; sleep 30"],
+    logs.append,
+    cancel=lambda: True,
+    container="fake-container-123",
+)
+with open(os.environ["FAKE_DOCKER_LOG"]) as fh:
+    calls = fh.read()
+assert "docker kill" not in calls, calls
+assert "docker stop -t %d fake-container-123" % server.CANCEL_GRACE_SECONDS in calls, calls
+PY
+then
+    pass "cancelling a firmware/AI sibling scan emits docker stop, not docker kill"
+else
+    fail "firmware/AI sibling cancel did not use docker-stop-style argv"
+fi
+
+echo "== image download size estimate matches the host docker architecture =="
+# _image_download_bytes() used to always read the amd64 entry off a multi-arch
+# manifest, regardless of the daemon that would actually pull the image. A
+# fake `docker` on PATH stands in both for `docker version` (the daemon's
+# reported architecture) and `docker manifest inspect --verbose` (the
+# per-platform layer sizes), so this checks host-architecture matching,
+# aarch64/x86_64 alias normalization, and the amd64 fallback (a manifest that
+# has not published the host's architecture yet, or a daemon that cannot be
+# asked) without a real docker or registry.
+FAKEDOCKER2="$WORK/fakedockerbin2"; mkdir -p "$FAKEDOCKER2"
+MANIFEST_MULTI="$WORK/manifest-multi.json"
+cat > "$MANIFEST_MULTI" <<'JSON'
+[
+  {"Descriptor": {"platform": {"architecture": "amd64", "os": "linux"}},
+   "SchemaV2Manifest": {"layers": [{"size": 100000000}]}},
+  {"Descriptor": {"platform": {"architecture": "arm64", "os": "linux"}},
+   "SchemaV2Manifest": {"layers": [{"size": 222000000}]}}
+]
+JSON
+MANIFEST_SINGLE_AMD64="$WORK/manifest-single-amd64.json"
+cat > "$MANIFEST_SINGLE_AMD64" <<'JSON'
+{"Descriptor": {"platform": {"architecture": "amd64", "os": "linux"}},
+ "SchemaV2Manifest": {"layers": [{"size": 50000000}]}}
+JSON
+cat > "$FAKEDOCKER2/docker" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  version)
+    if [ "${DOCKER_STUB_VERSION_FAIL:-0}" = "1" ]; then
+      echo "Error: cannot connect to the Docker daemon" >&2
+      exit 1
+    fi
+    if [ -n "${VERSION_FAIL_ONCE_MARKER:-}" ] && [ ! -f "$VERSION_FAIL_ONCE_MARKER" ]; then
+      : > "$VERSION_FAIL_ONCE_MARKER"
+      echo "Error: cannot connect to the Docker daemon (not up yet)" >&2
+      exit 1
+    fi
+    echo "${DOCKER_STUB_ARCH:-amd64}"
+    exit 0
+    ;;
+  manifest)
+    case "${4:-}" in
+      *multi-arch-image*) cat "$MANIFEST_MULTI_FILE" ;;
+      *single-arch-image*) cat "$MANIFEST_SINGLE_FILE" ;;
+      *) echo '{}' ;;
+    esac
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+STUB
+chmod +x "$FAKEDOCKER2/docker"
+
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER2:$PATH" \
+   MANIFEST_MULTI_FILE="$MANIFEST_MULTI" MANIFEST_SINGLE_FILE="$MANIFEST_SINGLE_AMD64" \
+   DOCKER_STUB_ARCH=arm64 python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+multi = server._image_download_bytes("ghcr.io/sktelecom/multi-arch-image:latest")
+assert multi == 222000000, multi
+single = server._image_download_bytes("ghcr.io/sktelecom/single-arch-image:latest")
+assert single == 50000000, single
+PY
+then
+    pass "an arm64 daemon gets the arm64 entry, and falls back to the amd64 entry when arm64 was never published"
+else
+    fail "arm64-daemon size selection did not match expectations"
+fi
+
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER2:$PATH" \
+   MANIFEST_MULTI_FILE="$MANIFEST_MULTI" MANIFEST_SINGLE_FILE="$MANIFEST_SINGLE_AMD64" \
+   DOCKER_STUB_ARCH=aarch64 python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+size = server._image_download_bytes("ghcr.io/sktelecom/multi-arch-image:latest")
+assert size == 222000000, size
+PY
+then
+    pass "a daemon reporting uname-style aarch64 is normalized to the arm64 manifest entry"
+else
+    fail "aarch64-to-arm64 normalization did not select the arm64 entry"
+fi
+
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER2:$PATH" \
+   MANIFEST_MULTI_FILE="$MANIFEST_MULTI" MANIFEST_SINGLE_FILE="$MANIFEST_SINGLE_AMD64" \
+   DOCKER_STUB_ARCH=x86_64 python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+size = server._image_download_bytes("ghcr.io/sktelecom/multi-arch-image:latest")
+assert size == 100000000, size
+PY
+then
+    pass "a daemon reporting uname-style x86_64 is normalized to the amd64 manifest entry"
+else
+    fail "x86_64-to-amd64 normalization did not select the amd64 entry"
+fi
+
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER2:$PATH" \
+   MANIFEST_MULTI_FILE="$MANIFEST_MULTI" MANIFEST_SINGLE_FILE="$MANIFEST_SINGLE_AMD64" \
+   DOCKER_STUB_VERSION_FAIL=1 python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+size = server._image_download_bytes("ghcr.io/sktelecom/multi-arch-image:latest")
+assert size == 100000000, size
+PY
+then
+    pass "a daemon that cannot report its architecture falls back to the amd64 entry"
+else
+    fail "a failed docker version call did not fall back to the amd64 entry"
+fi
+
+# The failure above must not be cached: the web UI or desktop app can start
+# before Docker Desktop/Colima itself is up, so the first `docker version`
+# call can fail transiently. Only a value actually read gets cached; a failed
+# call falls back to amd64 for that one call and tries again next time.
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER2:$PATH" \
+   MANIFEST_MULTI_FILE="$MANIFEST_MULTI" MANIFEST_SINGLE_FILE="$MANIFEST_SINGLE_AMD64" \
+   VERSION_FAIL_ONCE_MARKER="$WORK/version-fail-once-marker" DOCKER_STUB_ARCH=arm64 \
+   python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+first = server._host_docker_architecture()
+assert first == "amd64", first
+assert server._host_arch_cache is None, server._host_arch_cache
+
+second = server._host_docker_architecture()
+assert second == "arm64", second
+assert server._host_arch_cache == "arm64", server._host_arch_cache
+PY
+then
+    pass "a docker version call that fails once (daemon not up yet) is not cached, so the next call reads the real architecture"
+else
+    fail "a transient docker-version failure poisoned the architecture cache with amd64"
+fi
+
+# The same failure, one level up: _image_download_bytes() must not cache the
+# amd64-guess size it computes while the architecture read is still failing,
+# or the process would show that wrong size for this image forever even once
+# the daemon comes up.
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER2:$PATH" \
+   MANIFEST_MULTI_FILE="$MANIFEST_MULTI" MANIFEST_SINGLE_FILE="$MANIFEST_SINGLE_AMD64" \
+   VERSION_FAIL_ONCE_MARKER="$WORK/version-fail-once-marker-2" DOCKER_STUB_ARCH=arm64 \
+   python3 - "$ROOT_DIR" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+image = "ghcr.io/sktelecom/multi-arch-image:latest"
+first = server._image_download_bytes(image)
+assert first == 100000000, first  # amd64 guess: the daemon was not up yet
+assert image not in server._download_size_cache, server._download_size_cache
+
+second = server._image_download_bytes(image)
+assert second == 222000000, second  # daemon is up now: the real arm64 size
+assert server._download_size_cache[image] == 222000000, server._download_size_cache
+PY
+then
+    pass "a download-size estimate made while the daemon was not up yet is not cached, and is recomputed correctly once it is"
+else
+    fail "an amd64 guess from a not-yet-ready daemon was cached as the image's download size"
+fi
+
+echo "== supplier VEX verdicts (POST /vex-verdict) =="
+# vex_1.0: one finding with a purl (foo), one Trivy resolved no PkgIdentifier
+# for (bar) -- exercises both join keys _vex_verdict_index uses.
+cat > "$OUT/vex_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"vex","version":"1.0"}},
+ "components":[{"name":"foo","version":"1.0","type":"library","purl":"pkg:npm/foo@1.0"},
+               {"name":"bar","version":"2.0","type":"library","bom-ref":"bar-ref"}]}
+JSON
+cat > "$OUT/vex_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2024-10001","Severity":"HIGH","PkgName":"foo","InstalledVersion":"1.0",
+   "PkgIdentifier":{"PURL":"pkg:npm/foo@1.0"}},
+  {"VulnerabilityID":"CVE-2024-10002","Severity":"LOW","PkgName":"bar","InstalledVersion":"2.0"}
+]}]}
+JSON
+
+# -- adversarial cases: none of these may write vex_1.0_vex.json --
+bad_id=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"fixed","purl":"pkg:npm/foo@1.0"}' \
+    "$BASE/vex-verdict?id=../../etc/passwd")
+[ "$bad_id" = "400" ] && pass "/vex-verdict blocks a traversal scan id (400)" || fail "traversal id returned $bad_id (expected 400)"
+
+missing_scan=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"fixed","purl":"pkg:npm/foo@1.0"}' \
+    "$BASE/vex-verdict?id=vex_nosuchscan_1.0")
+[ "$missing_scan" = "404" ] && pass "/vex-verdict 404s for a scan with no _bom.json" || fail "nonexistent scan returned $missing_scan (expected 404)"
+
+bad_json=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d '{not json' "$BASE/vex-verdict?id=vex_1.0")
+[ "$bad_json" = "400" ] && pass "/vex-verdict rejects malformed JSON (400)" || fail "malformed JSON returned $bad_json (expected 400)"
+
+bad_state=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"definitely_affected","purl":"pkg:npm/foo@1.0"}' \
+    "$BASE/vex-verdict?id=vex_1.0")
+[ "$bad_state" = "400" ] && pass "/vex-verdict rejects an unrecognized state (400)" || fail "bad state returned $bad_state (expected 400)"
+
+bad_cve=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"not-an-advisory-id","state":"fixed","purl":"pkg:npm/foo@1.0"}' \
+    "$BASE/vex-verdict?id=vex_1.0")
+[ "$bad_cve" = "400" ] && pass "/vex-verdict rejects a CVE id outside the known advisory namespaces (400)" || fail "bad cve id returned $bad_cve (expected 400)"
+
+no_identity=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"fixed"}' "$BASE/vex-verdict?id=vex_1.0")
+[ "$no_identity" = "400" ] && pass "/vex-verdict rejects a verdict with neither purl nor pkg+installed (400)" || fail "no component identity returned $no_identity (expected 400)"
+
+big_detail=$(python3 -c "import json; print(json.dumps({'cve':'CVE-2024-10001','state':'fixed','purl':'pkg:npm/foo@1.0','detail':'x'*3000}))")
+oversized=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -d "$big_detail" "$BASE/vex-verdict?id=vex_1.0")
+[ "$oversized" = "400" ] && pass "/vex-verdict rejects a detail note over the length cap (400)" || fail "oversized detail returned $oversized (expected 400)"
+
+cross_origin=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+    -H "Origin: http://evil.example" \
+    -d '{"cve":"CVE-2024-10001","state":"fixed","purl":"pkg:npm/foo@1.0"}' \
+    "$BASE/vex-verdict?id=vex_1.0")
+[ "$cross_origin" = "403" ] && pass "a cross-site Origin on /vex-verdict is rejected (403)" || fail "cross-site Origin returned $cross_origin (expected 403)"
+
+[ -f "$OUT/vex_1.0_vex.json" ] && fail "an adversarial /vex-verdict request wrote a sidecar anyway" "$(cat "$OUT/vex_1.0_vex.json")" \
+    || pass "no _vex.json sidecar was written by any of the rejected requests above"
+
+# -- a real save, then read it back through the same summary the UI consumes --
+save_resp=$(curl -fsS -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"not_affected","purl":"pkg:npm/foo@1.0","detail":"not reachable from our code"}' \
+    "$BASE/vex-verdict?id=vex_1.0")
+echo "$save_resp" | python3 -c "
+import sys, json
+r = json.load(sys.stdin)
+assert r['ok'] is True, r
+v = r['verdict']
+assert v['state'] == 'not_affected', v
+assert v['detail'] == 'not reachable from our code', v
+assert v['source'] == 'user', v
+assert v['firstRecordedAt'] == v['updatedAt'], v  # first save: identical
+" && pass "a valid /vex-verdict save returns the stored record" || fail "save response is wrong" "$save_resp"
+
+# The fallback-keyed CVE (no purl in the Trivy finding) saved by pkg+installed.
+curl -fsS -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10002","state":"under_investigation","pkg":"bar","installed":"2.0"}' \
+    "$BASE/vex-verdict?id=vex_1.0" >/dev/null
+
+if curl -fsS "$BASE/scan?id=vex_1.0" 2>/dev/null | python3 -c "
+import sys, json
+vulns = {v['id']: v for v in json.load(sys.stdin)['security']['vulnerabilities']}
+assert vulns['CVE-2024-10001']['vexState'] == 'not_affected', vulns['CVE-2024-10001']
+assert vulns['CVE-2024-10001']['vexDetail'] == 'not reachable from our code', vulns['CVE-2024-10001']
+assert vulns['CVE-2024-10002']['vexState'] == 'under_investigation', vulns['CVE-2024-10002']
+# the vendor Status axis (absent here) and the supplier's own vexState are
+# separate fields -- saving one must not invent or touch the other.
+assert 'status' not in vulns['CVE-2024-10001'], vulns['CVE-2024-10001']
+"; then
+    pass "saved verdicts are joined onto the matching vulnerability rows (purl and pkg+installed both)"
+curl -fsS "$BASE/scan?id=vex_1.0" 2>/dev/null | python3 -c "
+import sys, json
+s = json.load(sys.stdin)['security']
+assert s['vexCount'] == 2, s
+" && pass "the scan summary carries how many judgements are on file (vexCount)" || fail "vexCount missing from the scan summary"
+else
+    fail "verdicts did not join back onto /scan?id= as expected"
+fi
+
+# Editing the same (purl, cve) verdict updates in place -- one record, not two
+# -- and keeps the original firstRecordedAt.
+first_recorded=$(python3 -c "import json; print(json.load(open('$OUT/vex_1.0_vex.json'))['verdicts'][0]['firstRecordedAt'])")
+curl -fsS -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"affected","purl":"pkg:npm/foo@1.0","detail":"reassessed"}' \
+    "$BASE/vex-verdict?id=vex_1.0" >/dev/null
+if python3 -c "
+import json
+d = json.load(open('$OUT/vex_1.0_vex.json'))
+matching = [v for v in d['verdicts'] if v['cve'] == 'CVE-2024-10001']
+assert len(matching) == 1, matching  # updated in place, not appended
+v = matching[0]
+assert v['state'] == 'affected', v
+assert v['detail'] == 'reassessed', v
+assert v['firstRecordedAt'] == '$first_recorded', v
+assert v['updatedAt'] >= v['firstRecordedAt'], v
+"; then
+    pass "re-saving the same verdict updates it in place and keeps firstRecordedAt"
+else
+    fail "re-saving the same verdict duplicated it or lost firstRecordedAt"
+fi
+
+# When a request carries both purl and pkg+installed, purl decides the key on
+# write, exactly as it does on read (a row is looked up by its own purl first,
+# falling back to name+installed only when the row has none). A mismatched
+# pkg/installed sent alongside the real purl must not fork off a second record
+# or move the join off the purl-keyed one.
+curl -fsS -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"fixed","purl":"pkg:npm/foo@1.0","pkg":"someone-elses-name","installed":"9.9.9"}' \
+    "$BASE/vex-verdict?id=vex_1.0" >/dev/null
+if python3 -c "
+import json
+d = json.load(open('$OUT/vex_1.0_vex.json'))
+matching = [v for v in d['verdicts'] if v['cve'] == 'CVE-2024-10001']
+assert len(matching) == 1, matching  # still one record, updated not forked
+assert matching[0]['state'] == 'fixed', matching[0]
+"; then
+    pass "purl and pkg+installed sent together key on purl alone, on write"
+else
+    fail "sending purl alongside a mismatched pkg+installed forked the record"
+fi
+if curl -fsS "$BASE/scan?id=vex_1.0" 2>/dev/null | python3 -c "
+import sys, json
+vulns = {v['id']: v for v in json.load(sys.stdin)['security']['vulnerabilities']}
+assert vulns['CVE-2024-10001']['vexState'] == 'fixed', vulns['CVE-2024-10001']
+"; then
+    pass "the purl-keyed write above still joins back through the purl-keyed read"
+else
+    fail "the purl-preferring write did not join back on read"
+fi
+
+# -- export the judgements as a CycloneDX VEX document (GET /vex-export) --
+bad_export_id=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/vex-export?id=../../etc/passwd")
+[ "$bad_export_id" = "400" ] && pass "/vex-export blocks a traversal scan id (400)" || fail "traversal id on /vex-export returned $bad_export_id (expected 400)"
+no_export_scan=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/vex-export?id=vex_nosuchscan_1.0")
+[ "$no_export_scan" = "404" ] && pass "/vex-export 404s for a scan with no _bom.json" || fail "nonexistent scan on /vex-export returned $no_export_scan (expected 404)"
+echo '{"bomFormat":"CycloneDX","components":[]}' > "$OUT/vexnone_1.0_bom.json"
+no_verdicts=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/vex-export?id=vexnone_1.0")
+[ "$no_verdicts" = "404" ] && pass "/vex-export 404s when no judgement was recorded" || fail "scan without judgements on /vex-export returned $no_verdicts (expected 404)"
+rm -f "$OUT/vexnone_1.0_bom.json"
+
+# A judgement recorded against a component the SBOM does not contain cannot be
+# pointed at anything, so the export must leave it out rather than guess.
+curl -fsS -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10009","state":"affected","pkg":"ghost","installed":"1.0"}' \
+    "$BASE/vex-verdict?id=vex_1.0" >/dev/null
+export_resp=$(curl -fsS "$BASE/vex-export?id=vex_1.0")
+echo "$export_resp" | python3 -c "
+import sys, json
+r = json.load(sys.stdin)
+assert r['name'] == 'vex_1.0_vex.cdx.json', r
+# the ghost judgement saved above is reported as left out, not silently dropped
+assert r['skipped'] == 1 and r['exported'] >= 2, r
+assert any(x['name'] == r['name'] for x in r['results']), r['results']
+" && pass "/vex-export names the new artifact and lists it in the results" || fail "/vex-export response is wrong" "$export_resp"
+if python3 -c "
+import json
+d = json.load(open('$OUT/vex_1.0_vex.cdx.json'))
+assert d['bomFormat'] == 'CycloneDX' and d['specVersion'] == '1.6', d
+vulns = {v['id']: v for v in d['vulnerabilities']}
+# CVE-2024-10001 was last saved as fixed, CVE-2024-10002 as under_investigation:
+# the exported states are the CycloneDX words, not the UI's.
+assert vulns['CVE-2024-10001']['analysis']['state'] == 'resolved', vulns
+assert vulns['CVE-2024-10002']['analysis']['state'] == 'in_triage', vulns
+assert vulns['CVE-2024-10001']['affects'] == [{'ref': 'pkg:npm/foo@1.0'}], vulns
+# every ref resolves inside the document: the referenced components ride along
+embedded = {c['bom-ref']: c for c in d['components']}
+assert set(embedded) == {'pkg:npm/foo@1.0', 'bar-ref'}, embedded
+assert embedded['pkg:npm/foo@1.0']['purl'] == 'pkg:npm/foo@1.0', embedded
+assert 'justification' not in vulns['CVE-2024-10001']['analysis'], vulns
+assert d['metadata']['component']['name'] == 'vex', d['metadata']
+assert 'CVE-2024-10009' not in vulns, vulns  # its component is not in the SBOM
+assert vulns['CVE-2024-10002']['affects'] == [{'ref': 'bar-ref'}], vulns
+"; then
+    pass "the exported VEX maps states to CycloneDX values and points at the scanned components"
+else
+    fail "the exported VEX document is wrong" "$(cat "$OUT/vex_1.0_vex.cdx.json" 2>/dev/null)"
+fi
+curl -fsS -X POST -H "Content-Type: application/json" \
+    -d '{"cve":"CVE-2024-10001","state":"not_affected","purl":"pkg:npm/foo@1.0","detail":"changed after the first export"}' \
+    "$BASE/vex-verdict?id=vex_1.0" >/dev/null
+curl -fsS "$BASE/vex-export?id=vex_1.0" >/dev/null
+python3 -c "
+import json
+d = json.load(open('$OUT/vex_1.0_vex.cdx.json'))
+v = [x for x in d['vulnerabilities'] if x['id'] == 'CVE-2024-10001'][0]
+assert v['analysis']['state'] == 'not_affected' and v['analysis']['detail'] == 'changed after the first export', v
+" && pass "exporting again rebuilds the VEX from the current judgements" || fail "the second export did not pick up the changed judgement"
+
+# A judgement whose component is not in the SBOM is the only one on file: nothing
+# can be exported, and the caller is told so rather than handed an empty document.
+mkdir -p "$OUT/vexonly_1.0"
+echo '{"bomFormat":"CycloneDX","components":[{"name":"foo","version":"1.0","type":"library","bom-ref":"foo"}]}' > "$OUT/vexonly_1.0/vexonly_1.0_bom.json"
+echo '{"verdicts":[{"cve":"CVE-2024-10009","state":"affected","pkg":"ghost","installed":"1.0"}]}' > "$OUT/vexonly_1.0/vexonly_1.0_vex.json"
+none_matched=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/vex-export?id=vexonly_1.0")
+[ "$none_matched" = "422" ] && pass "/vex-export answers 422 when no judgement matches a component" || fail "unmatched-only export returned $none_matched (expected 422)"
+[ -f "$OUT/vexonly_1.0/vexonly_1.0_vex.cdx.json" ] && fail "a 422 export left a document behind" || pass "a 422 export writes no document"
+
+# The run-folder layout (what real scans produce), with a serialNumber and a
+# Maven-style group:artifact finding name that the SBOM carries as group + name.
+mkdir -p "$OUT/vexrun_1.0"
+cat > "$OUT/vexrun_1.0/vexrun_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","serialNumber":"urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79","version":1,
+ "metadata":{"component":{"name":"vexrun","version":"1.0","type":"application","bom-ref":"root"}},
+ "components":[{"group":"org.apache.logging.log4j","name":"log4j-core","version":"2.14.1","type":"library","bom-ref":"m1"}]}
+JSON
+echo '{"verdicts":[{"cve":"CVE-2021-44228","state":"fixed","pkg":"org.apache.logging.log4j:log4j-core","installed":"2.14.1"}]}' > "$OUT/vexrun_1.0/vexrun_1.0_vex.json"
+run_resp=$(curl -fsS "$BASE/vex-export?id=vexrun_1.0")
+echo "$run_resp" | python3 -c "
+import sys, json
+r = json.load(sys.stdin)
+assert r['exported'] == 1 and r['skipped'] == 0, r
+assert any(x['name'] == 'vexrun_1.0_vex.cdx.json' for x in r['results']), r['results']
+d = json.load(open('$OUT/vexrun_1.0/vexrun_1.0_vex.cdx.json'))
+assert d['vulnerabilities'][0]['affects'] == [{'ref': 'm1'}], d
+assert d['components'][0]['group'] == 'org.apache.logging.log4j', d
+assert d['specVersion'] == '1.6', d['specVersion']
+" && pass "run-folder export matches a Maven group:artifact finding and stays self-contained" || fail "run-folder export is wrong" "$run_resp"
+# A 1.7 SBOM (--spec-version 1.7) gets a 1.7 VEX: the document copies its
+# root component whole, which may carry fields 1.6 does not have (the other
+# components keep only type, bom-ref, group, name, version and purl).
+jq '.specVersion = "1.7"' "$OUT/vexrun_1.0/vexrun_1.0_bom.json" > "$WORK/vexrun17.json" \
+    && mv "$WORK/vexrun17.json" "$OUT/vexrun_1.0/vexrun_1.0_bom.json"
+curl -fsS "$BASE/vex-export?id=vexrun_1.0" >/dev/null
+[ "$(jq -r .specVersion "$OUT/vexrun_1.0/vexrun_1.0_vex.cdx.json" 2>/dev/null)" = "1.7" ] \
+    && pass "the VEX of a 1.7 SBOM is CycloneDX 1.7" \
+    || fail "VEX of a 1.7 SBOM is $(jq -r .specVersion "$OUT/vexrun_1.0/vexrun_1.0_vex.cdx.json" 2>&1)"
+rm -rf "$OUT/vexonly_1.0" "$OUT/vexrun_1.0"
+
+cross_export=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://evil.example" "$BASE/vex-export?id=vex_1.0")
+[ "$cross_export" = "403" ] && pass "a cross-site Origin on /vex-export is rejected (403)" || fail "cross-site Origin on /vex-export returned $cross_export (expected 403)"
+
+# -- import a supplier's VEX document (POST /vex-import) --
+post_vex() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "$1" "$BASE/vex-import?id=${3:-vex_1.0}"; }
+[ "$(post_vex '{}' /dev/null '../../etc/passwd')" = "400" ] && pass "/vex-import blocks a traversal scan id (400)" || fail "traversal id on /vex-import"
+[ "$(post_vex '{}' /dev/null vex_nosuchscan_1.0)" = "404" ] && pass "/vex-import 404s for a scan with no _bom.json" || fail "nonexistent scan on /vex-import"
+[ "$(post_vex '{not json')" = "400" ] && pass "/vex-import rejects malformed JSON (400)" || fail "malformed JSON on /vex-import"
+[ "$(post_vex '{"bomFormat":"SPDX"}')" = "400" ] && pass "/vex-import rejects a document that is not CycloneDX VEX (400)" || fail "non-CycloneDX body on /vex-import"
+head -c 4300000 /dev/zero | tr '\0' 'x' > "$WORK/big-vex.txt"
+big=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/big-vex.txt" "$BASE/vex-import?id=vex_1.0")
+[ "$big" = "413" ] && pass "/vex-import rejects a body over the size cap (413)" || fail "oversized body on /vex-import returned $big (expected 413)"
+cross_import=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://evil.example" -H "Content-Type: application/json" -d '{}' "$BASE/vex-import?id=vex_1.0")
+[ "$cross_import" = "403" ] && pass "a cross-site Origin on /vex-import is rejected (403)" || fail "cross-site Origin on /vex-import returned $cross_import (expected 403)"
+
+# A VEX for another product: refused, nothing written.
+other='{"bomFormat":"CycloneDX","metadata":{"component":{"name":"someone-else","version":"1.0"}},"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected"},"affects":[{"ref":"pkg:npm/foo@1.0"}]}]}'
+mismatch=$(post_vex "$other" "$WORK/mismatch.json")
+if [ "$mismatch" = "409" ] && python3 -c "
+import json; r = json.load(open('$WORK/mismatch.json'))
+assert r['vexProduct'].startswith('someone-else') and r['scanProduct'].startswith('vex'), r"; then
+    pass "/vex-import refuses a VEX for a different product (409) and names both"
+else
+    fail "different-product VEX returned $mismatch (expected 409)" "$(cat "$WORK/mismatch.json")"
+fi
+[ -f "$OUT/vex_1.0_vex_imported.json" ] && fail "a refused import wrote a file" || pass "a refused import writes nothing"
+
+# Nothing in the document applies to this SBOM: 422, nothing written.
+none='{"bomFormat":"CycloneDX","metadata":{"component":{"name":"vex","version":"1.0"}},"components":[{"bom-ref":"g","name":"ghost","version":"1","purl":"pkg:npm/ghost@1"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected"},"affects":[{"ref":"g"}]}]}'
+[ "$(post_vex "$none")" = "422" ] && pass "/vex-import answers 422 when no statement matches a component" || fail "no-match VEX on /vex-import"
+[ -f "$OUT/vex_1.0_vex_imported.json" ] && fail "a 422 import wrote a file" || pass "a 422 import writes nothing"
+
+# A real one: the supplier says CVE-2024-10001 does not affect foo, in CycloneDX words.
+good='{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:11111111-1111-1111-1111-111111111111","version":1,"metadata":{"component":{"name":"VEX","version":"1.0"}},"components":[{"bom-ref":"a","name":"foo","version":"1.0","purl":"pkg:npm/foo@1.0?arch=x"},{"bom-ref":"g","name":"ghost","version":"1","purl":"pkg:npm/ghost@1"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected","justification":"code_not_reachable","detail":"never called"},"affects":[{"ref":"a"},{"ref":"g"}]},{"id":"CVE-2024-10002","analysis":{"state":"weird"},"affects":[{"ref":"a"}]}]}'
+imp=$(post_vex "$good" "$WORK/import.json")
+if [ "$imp" = "200" ] && python3 -c "
+import json; r = json.load(open('$WORK/import.json'))
+assert r['imported'] == 1 and r['unmatched'] == 1 and r['ignored'] == 1, r
+assert r['statements'][0]['state'] == 'not_affected' and r['statements'][0]['purl'] == 'pkg:npm/foo@1.0', r
+assert any(x['name'] == 'vex_1.0_vex_imported.json' for x in r['results']), r['results']"; then
+    pass "/vex-import keeps the statements that match, counts the rest, and lists the file"
+else
+    fail "valid VEX import is wrong ($imp)" "$(cat "$WORK/import.json")"
+fi
+if curl -fsS "$BASE/scan?id=vex_1.0" 2>/dev/null | python3 -c "
+import sys, json
+vulns = {v['id']: v for v in json.load(sys.stdin)['security']['vulnerabilities']}
+row = vulns['CVE-2024-10001']
+# the received statement is its own field: the user's own judgement is untouched
+assert row['vexReceived']['state'] == 'not_affected', row
+assert row['vexReceived']['justification'] == 'code_not_reachable', row
+assert row['vexReceived']['detail'] == 'never called', row
+assert row['vexState'] == 'not_affected', row  # the earlier own judgement (last saved above)
+assert 'vexReceived' not in vulns['CVE-2024-10002'], vulns['CVE-2024-10002']
+"; then
+    pass "a received statement shows on its row beside, not instead of, the user's own judgement"
+else
+    fail "received statement did not join onto /scan?id= as expected"
+fi
+python3 -c "
+import json
+d = json.load(open('$OUT/vex_1.0_vex.json'))
+assert all(v.get('source') == 'user' for v in d['verdicts']), d
+" && pass "importing left the user's own judgements file untouched" || fail "importing changed _vex.json"
+
+# Importing again replaces the received file rather than adding to it.
+again='{"bomFormat":"CycloneDX","metadata":{"component":{"name":"vex","version":"1.0"}},"components":[{"bom-ref":"b","name":"bar","version":"2.0"}],"vulnerabilities":[{"id":"CVE-2024-10002","analysis":{"state":"resolved"},"affects":[{"ref":"b"}]}]}'
+[ "$(post_vex "$again")" = "200" ] && curl -fsS "$BASE/scan?id=vex_1.0" 2>/dev/null | python3 -c "
+import sys, json
+vulns = {v['id']: v for v in json.load(sys.stdin)['security']['vulnerabilities']}
+assert vulns['CVE-2024-10002']['vexReceived']['state'] == 'fixed', vulns['CVE-2024-10002']
+assert 'vexReceived' not in vulns['CVE-2024-10001'], vulns['CVE-2024-10001']
+" && pass "a second import replaces the first, and a name-only component matches by name and version" || fail "second import did not replace the first"
+
+# -- hostile and awkward documents: none may reach a 500 --
+weird='{"bomFormat":"CycloneDX","metadata":{"component":{"name":"vex","version":"1.0"}},"components":[{"name":5,"version":{"a":1},"purl":{"p":1},"bom-ref":["x"]},{"name":"foo","version":"1.0","purl":"pkg:npm/foo@1.0","bom-ref":"a"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":["not_affected"]},"affects":[{"ref":"a"}]},{"id":"CVE-2024-10002","analysis":{"state":"resolved"},"affects":[{"ref":"a"}]},{"id":"CVE-2024-10003","analysis":{"state":"resolved"}}]}'
+weird_code=$(post_vex "$weird" "$WORK/weird.json")
+if [ "$weird_code" = "200" ] && python3 -c "
+import json; r = json.load(open('$WORK/weird.json'))
+assert r['imported'] == 1 and r['ignored'] == 2, r  # wrong-typed state, and a statement with no affects"; then
+    pass "wrong-typed fields and a statement with no affects are counted as ignored, never a 500"
+else
+    fail "awkward VEX document returned $weird_code" "$(cat "$WORK/weird.json")"
+fi
+# Sent from a file: a single 200 KB argument is over Linux's per-argument limit.
+python3 -c "print('['*100000 + ']'*100000)" > "$WORK/deep.json"
+deep=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/deep.json" "$BASE/vex-import?id=vex_1.0")
+[ "$deep" = "400" ] && pass "a deeply nested body is refused as invalid (400), not a 500" || fail "deeply nested body on /vex-import returned $deep (expected 400)"
+
+# Trivy-shaped row without a purl (a CPE match) against an SBOM component that has one:
+# the statement is stored with both keys, so the row still shows it.
+mkdir -p "$OUT/vexasym_1.0"
+echo '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"vexasym","version":"1.0","type":"application","bom-ref":"root"}},"components":[{"name":"openssl","version":"3.0.0","type":"library","purl":"pkg:generic/openssl@3.0.0","bom-ref":"o"}]}' > "$OUT/vexasym_1.0/vexasym_1.0_bom.json"
+echo '{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-2024-3333","Severity":"HIGH","PkgName":"openssl","InstalledVersion":"3.0.0","PkgIdentifier":{}},{"VulnerabilityID":"CVE-2024-4444","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.0","PkgIdentifier":{"PURL":"pkg:generic/zlib@1.0"}}]}]}' > "$OUT/vexasym_1.0/vexasym_1.0_security.json"
+asym='{"bomFormat":"CycloneDX","metadata":{"component":{"name":"vexasym","version":"1.0","bom-ref":"prod"}},"components":[{"bom-ref":"o","name":"openssl","version":"3.0.0","purl":"pkg:generic/openssl@3.0.0"}],"vulnerabilities":[{"id":"CVE-2024-3333","analysis":{"state":"not_affected"},"affects":[{"ref":"o"}]},{"id":"CVE-2024-4444","analysis":{"state":"not_affected","detail":"product does not ship it"},"affects":[{"ref":"prod"}]}]}'
+[ "$(post_vex "$asym" /dev/null vexasym_1.0)" = "200" ] && curl -fsS "$BASE/scan?id=vexasym_1.0" 2>/dev/null | python3 -c "
+import sys, json
+vulns = {v['id']: v for v in json.load(sys.stdin)['security']['vulnerabilities']}
+assert vulns['CVE-2024-3333']['vexReceived']['state'] == 'not_affected', vulns['CVE-2024-3333']
+# a product-level statement covers a finding that has no statement of its own
+assert vulns['CVE-2024-4444']['vexReceived']['detail'] == 'product does not ship it', vulns['CVE-2024-4444']
+" && pass "a purl-less finding matches its component by name and version, and a product-level statement covers the rest" || fail "purl-less finding or product-level statement did not show on its row"
+rm -rf "$OUT/vexasym_1.0"
+
+# The scanned SBOM is not held to the received document's size cap.
+python3 -c "
+import json
+comps = [{'name': 'p%d' % i, 'version': '1', 'type': 'library', 'purl': 'pkg:npm/p%d@1' % i, 'bom-ref': 'p%d' % i, 'description': 'x' * 200} for i in range(36000)]
+json.dump({'bomFormat': 'CycloneDX', 'metadata': {'component': {'name': 'bigsbom', 'version': '1'}}, 'components': comps}, open('$OUT/bigsbom_1_bom.json', 'w'))
+"
+bigsize=$(wc -c < "$OUT/bigsbom_1_bom.json")
+[ "$bigsize" -gt 8388608 ] || fail "fixture SBOM is not over 8 MiB ($bigsize)"
+[ "$(post_vex '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"bigsbom","version":"1"}},"components":[{"bom-ref":"x","name":"p1","version":"1","purl":"pkg:npm/p1@1"}],"vulnerabilities":[{"id":"CVE-2024-1","analysis":{"state":"resolved"},"affects":[{"ref":"x"}]}]}' /dev/null bigsbom_1)" = "200" ] \
+    && pass "an SBOM over 8 MiB still accepts a VEX import" || fail "a large scanned SBOM broke /vex-import"
+rm -f "$OUT/bigsbom_1_bom.json" "$OUT/bigsbom_1_vex_imported.json"
+
+# A document that would add more statements than the cap is refused.
+python3 -c "
+import json
+vulns = [{'id': 'CVE-2024-%d' % i, 'analysis': {'state': 'resolved'}, 'affects': [{'ref': 'prod'}]} for i in range(20001)]
+json.dump({'bomFormat': 'CycloneDX', 'metadata': {'component': {'name': 'vex', 'version': '1.0', 'bom-ref': 'prod'}}, 'vulnerabilities': vulns}, open('$WORK/many.json', 'w'))
+"
+many=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/many.json" "$BASE/vex-import?id=vex_1.0")
+[ "$many" = "413" ] && pass "a document with too many statements is refused (413)" || fail "over-cap statement count returned $many (expected 413)"
+
+curl -fsS -X POST "$BASE/scan-delete?id=vex_1.0" >/dev/null 2>&1
+[ -f "$OUT/vex_1.0_vex.json" ] && fail "/scan-delete left the VEX sidecar behind" \
+    || pass "/scan-delete removes the VEX verdict sidecar along with the rest of the scan"
+[ -f "$OUT/vex_1.0_vex_imported.json" ] && fail "/scan-delete left the received VEX behind" \
+    || pass "/scan-delete removes the received VEX file too"
+[ -f "$OUT/vex_1.0_vex.cdx.json" ] && fail "/scan-delete left the exported VEX behind" \
+    || pass "/scan-delete removes the exported VEX document too"
 
 echo "== external vulnerability lookup (GET /advisory, GET /package-advisories) =="
 # Three dedicated server instances so these tests never touch the real
@@ -3483,6 +8411,1860 @@ assert d == {'found': False, 'items': [], 'truncated': False}, d
 else
     fail "/package-advisories clean-package handling failed" "$body"
 fi
+
+echo "== stale upload sweep: really wired to GET /scans and POST /upload, not just callable =="
+# Every assertion above calls _sweep_stale_uploads() directly. This is the
+# black-box check that the two real HTTP endpoints actually reach it: a
+# pre-aged upload dir created before its server even starts (no need to wait
+# out the real TTL), then one real curl call. Each endpoint gets its OWN
+# freshly started server so the 5-minute sweep throttle -- a module-global
+# that starts at 0 for a brand new process -- can never make the second
+# server's first sweep call a no-op regardless of what the first one did.
+#
+# $1 = port offset, $2 = "scans" or "upload"; PASS/FAIL directly via pass/fail.
+sweep_wiring_check() {
+    local port out token srv_pid rdy curl_out curl_rc swept
+    port="$((PORT + $1))"
+    out="$WORK/out$1"
+    token="ffeeddccbbaa99887766554433221100"
+    mkdir -p "$out/.uploads/$token"
+    : > "$out/.uploads/$token/f"
+    python3 - "$out/.uploads/$token" <<'PY'
+import os, sys, time
+old = time.time() - 7200
+os.utime(sys.argv[1], (old, old))
+PY
+    SBOM_OUTPUT_DIR="$out" UI_PORT="$port" SBOM_UPLOAD_TTL_HOURS=1 \
+        python3 "$SERVER" > "$WORK/server$1.log" 2>&1 &
+    srv_pid=$!
+    disown "$srv_pid" 2>/dev/null || true
+    rdy=0
+    for _ in $(seq 1 30); do
+        if curl -fsS "http://127.0.0.1:${port}/capabilities" >/dev/null 2>&1; then rdy=1; break; fi
+        kill -0 "$srv_pid" 2>/dev/null || break
+        sleep 0.3
+    done
+    if [ "$rdy" != 1 ]; then
+        fail "wiring-test server (port offset $1) did not start" "$(cat "$WORK/server$1.log" 2>/dev/null)"
+        kill "$srv_pid" 2>/dev/null
+        return
+    fi
+    if [ "$2" = "scans" ]; then
+        curl_out=$(curl -sS -w '\nHTTP_CODE=%{http_code}' "http://127.0.0.1:${port}/scans" 2>&1)
+    else
+        curl_out=$(curl -sS -w '\nHTTP_CODE=%{http_code}' -F "kind=zip" -F "file=@$SERVER;filename=x.zip" \
+            "http://127.0.0.1:${port}/upload?kind=zip" 2>&1)
+    fi
+    curl_rc=$?
+    # Deliberately runs AFTER self._send() (so a large rmtree never delays the
+    # response), which means curl returning is not proof the sweep has run
+    # yet -- the client can see the full response body before the server
+    # thread gets past that line. Poll briefly instead of checking once.
+    swept=0
+    for _ in $(seq 1 20); do
+        [ -d "$out/.uploads/$token" ] || { swept=1; break; }
+        sleep 0.1
+    done
+    if [ "$swept" = 1 ]; then
+        pass "a real HTTP call to $2 sweeps a pre-aged stale upload"
+    else
+        fail "a real HTTP GET/POST to $2 did not sweep a real pre-aged stale upload" \
+            "curl exit=$curl_rc: $curl_out"
+    fi
+    kill "$srv_pid" 2>/dev/null
+}
+sweep_wiring_check 6 scans
+sweep_wiring_check 7 upload
+
+echo "== Android SDK image: status, consent gate, build stream, scan preflight (fake docker) =="
+# A stand-in `docker` on PATH: `image inspect` succeeds only for a name whose marker
+# file exists; `build` prints step lines, then marks the -t name as present, fails
+# (when fakedocker/fail exists) or runs long (when fakedocker/slow exists) so cancel can be tried.
+AND_PORT="$((PORT + 20))"
+AND_BASE="http://127.0.0.1:${AND_PORT}"
+FAKE="$WORK/fakedocker"; mkdir -p "$FAKE/bin" "$FAKE/images" "$WORK/android-recipe" "$WORK/android-state" "$WORK/android-out"
+echo "FROM scratch" > "$WORK/android-recipe/Dockerfile"
+: > "$WORK/fake.sock"
+cat > "$FAKE/bin/docker" <<'FAKEDOCKER'
+#!/bin/bash
+F="$(dirname "$0")/.."
+case "$1" in
+  image) [ -e "$F/images/${3//[\/:]/_}" ]; exit $? ;;
+  build)
+    echo "$*" > "$F/build.args"
+    tgt=""; prev=""
+    for a in "$@"; do [ "$prev" = "-t" ] && tgt="$a"; prev="$a"; done
+    if [ -e "$F/slow" ]; then
+      for i in $(seq 1 100); do echo "#1 [1/2] still working $i"; sleep 0.2; done
+      exit 0
+    fi
+    echo "#1 [1/2] FROM base"; echo "#2 [2/2] RUN sdkmanager"
+    if [ -e "$F/failsdk" ]; then echo "[build] ERROR: sdk-install: Android platform 31 was not installed (sdkmanager failed)"; echo "dial tcp: lookup dl.google.com: no such host"; exit 1; fi
+    if [ -e "$F/fail" ]; then echo "dial tcp: lookup dl.google.com: no such host"; exit 1; fi
+    : > "$F/images/${tgt//[\/:]/_}"; exit 0 ;;
+esac
+exit 0
+FAKEDOCKER
+chmod +x "$FAKE/bin/docker"
+# An Android project in a git repo: the scan-stream preflight reads it as source.
+ANDREPO="$WORK/android-repo"
+mkdir -p "$ANDREPO/app/src/main"
+printf 'plugins { id("com.android.application") }\nandroid { compileSdk = 35 }\n' > "$ANDREPO/app/build.gradle.kts"
+cp "$ANDREPO/app/build.gradle.kts" "$ANDREPO/build.gradle.kts"
+echo "rootProject.name = \"demo\"" > "$ANDREPO/settings.gradle.kts"
+git init -q "$ANDREPO" && git -C "$ANDREPO" add -A && git -C "$ANDREPO" -c user.email=t@t -c user.name=t commit -q -m android
+
+PATH="$FAKE/bin:$PATH" SBOM_OUTPUT_DIR="$WORK/android-out" UI_PORT="$AND_PORT" SBOM_DOCKER_SOCK="$WORK/fake.sock" \
+    BOMLENS_ANDROID_BUILD_DIR="$WORK/android-recipe" BOMLENS_STATE_DIR="$WORK/android-state" \
+    python3 "$SERVER" > "$WORK/server-android.log" 2>&1 &
+AND_PID=$!
+disown "$AND_PID" 2>/dev/null || true
+and_ready=0
+for _ in $(seq 1 30); do
+    if curl -fsS "$AND_BASE/capabilities" >/dev/null 2>&1; then and_ready=1; break; fi
+    kill -0 "$AND_PID" 2>/dev/null || break
+    sleep 0.3
+done
+if [ "$and_ready" != 1 ]; then
+    fail "android-feature server did not start" "$(tail -5 "$WORK/server-android.log")"
+else
+    and_json() { python3 -c "import sys,json;d=json.load(sys.stdin);print($1)"; }
+    and_sse() { # $1=url -> JSON array of events
+        curl -sN -H "Sec-Fetch-Site: same-origin" "$1" | python3 -c '
+import sys, json
+events, ev, data = [], None, []
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    if line.startswith("event: "): ev = line[7:]
+    elif line.startswith("data: "): data.append(line[6:])
+    elif line == "" and ev is not None:
+        events.append({"event": ev, "data": json.loads("\n".join(data)) if data else None}); ev, data = None, []
+print(json.dumps(events))'
+    }
+
+    st=$(curl -fsS "$AND_BASE/android-sdk-status?api=34")
+    [ "$(echo "$st" | and_json "d['present'],d['termsAccepted'],d['buildAvailable'],d['image'],d['termsUrl']")" = "False False True bomlens-android-sdk34:latest https://developer.android.com/studio/terms" ] \
+        && pass "android-sdk-status: image absent, terms not accepted, build available, image name and terms URL reported" \
+        || fail "android-sdk-status shape" "$st"
+    [ "$(curl -fsS "$AND_BASE/capabilities" | and_json "d['androidSdkBuild']")" = "True" ] \
+        && pass "capabilities reports androidSdkBuild when the recipe and Docker are reachable" || fail "capabilities androidSdkBuild"
+    # The api level is a request value that ends up in an image name and a build argument.
+    badok=1
+    for bad in abc "../x" 5 100 "34;id" "3 4"; do
+        c=$(curl -s -o /dev/null -w '%{http_code}' -G --data-urlencode "api=$bad" "$AND_BASE/android-sdk-status")
+        [ "$c" = "400" ] || { badok=0; echo "        api=$bad -> $c"; }
+    done
+    [ "$badok" = 1 ] && pass "android-sdk-status rejects non-numeric and out-of-range api levels (400)" || fail "api level validation"
+
+    # No consent on file: the build is refused before a stream or docker call exists.
+    c=$(curl -s -H "Sec-Fetch-Site: same-origin" -o "$WORK/and-403" -w '%{http_code}' "$AND_BASE/android-sdk-build-stream?api=34")
+    if [ "$c" = "403" ] && [ "$(and_json "d['code']" < "$WORK/and-403")" = "ANDROID_SDK_TERMS_REQUIRED" ] && [ ! -e "$FAKE/build.args" ]; then
+        pass "build is refused (403 ANDROID_SDK_TERMS_REQUIRED) without accepted terms, and docker is never called"
+    else
+        fail "build without consent was not refused" "HTTP $c $(cat "$WORK/and-403")"
+    fi
+
+    # Scan preflight: Android source + no image -> structured error, consent still needed.
+    ev=$(and_sse "$AND_BASE/scan-stream?project=andpre&version=1.0&source=git-url&target=file://$ANDREPO")
+    if echo "$ev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+e = [x for x in evs if x['event'] == 'error'][0]['data']
+assert e['code'] == 'ANDROID_SDK_IMAGE_MISSING' and e['consentRequired'] is True, e
+assert e['api'] == 35 and e['image'] == 'bomlens-android-sdk35:latest' and e['buildAvailable'] is True, e
+d = [x for x in evs if x['event'] == 'done'][0]['data']
+assert d['ok'] is False and d['code'] == 'ANDROID_SDK_IMAGE_MISSING' and 'errorCode' not in d, d
+"; then
+        pass "an Android source scan without the SDK image returns ANDROID_SDK_IMAGE_MISSING with consentRequired and the detected API level"
+    else
+        fail "scan preflight for a missing Android SDK image" "$ev"
+    fi
+
+    # Consent: the body must accept and name the terms that were shown.
+    c1=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{"accept":false,"termsUrl":"https://developer.android.com/studio/terms"}' "$AND_BASE/android-sdk-consent")
+    c2=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{"accept":true,"termsUrl":"https://example.com/other"}' "$AND_BASE/android-sdk-consent")
+    c3=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'not json' "$AND_BASE/android-sdk-consent")
+    c4=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Origin: http://evil.example" -d '{"accept":true,"termsUrl":"https://developer.android.com/studio/terms"}' "$AND_BASE/android-sdk-consent")
+    if [ "$c1$c2$c3$c4" = "400400400403" ] && [ ! -e "$WORK/android-state/android-sdk-terms.json" ]; then
+        pass "consent is refused for accept:false, a different terms URL, a bad body and a cross-site Origin; nothing is recorded"
+    else
+        fail "consent validation" "$c1 $c2 $c3 $c4"
+    fi
+    c=$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: http://evil.example" "$AND_BASE/android-sdk-build-stream?api=34")
+    [ "$c" = "403" ] && pass "a cross-site Origin on the build stream is rejected" || fail "build stream Origin check" "HTTP $c"
+    # A no-cors cross-site GET (<img src=...>) carries no Origin; Sec-Fetch-Site names it.
+    c1=$(curl -s -o /dev/null -w '%{http_code}' "$AND_BASE/android-sdk-build-stream?api=34")
+    c2=$(curl -s -o /dev/null -w '%{http_code}' -H "Sec-Fetch-Site: cross-site" "$AND_BASE/android-sdk-build-stream?api=34")
+    c3=$(curl -s -o /dev/null -w '%{http_code}' -H "Sec-Fetch-Site: same-site" "$AND_BASE/android-sdk-build-stream?api=34")
+    c4=$(curl -s -o /dev/null -w '%{http_code}' -H "Sec-Fetch-Site: cross-site" -H "Origin: http://127.0.0.1:${AND_PORT}" "$AND_BASE/android-sdk-build-stream?api=34")
+    if [ "$c1$c2$c3$c4" = "403403403403" ]; then
+        pass "the build stream refuses a request with neither Origin nor Sec-Fetch-Site, and any Sec-Fetch-Site other than same-origin or none"
+    else
+        fail "build stream Sec-Fetch-Site rule" "$c1 $c2 $c3 $c4"
+    fi
+    c5=$(curl -s -o /dev/null -w '%{http_code}' -H "Sec-Fetch-Site: cross-site" "$AND_BASE/scan-stream?project=x&version=1&source=git-url&target=file:///nonexistent")
+    c6=$(curl -s -o /dev/null -w '%{http_code}' -H "Sec-Fetch-Site: cross-site" "$AND_BASE/pull-stream?image=x")
+    [ "$c5$c6" = "403403" ] && pass "scan-stream and pull-stream refuse a cross-site Sec-Fetch-Site (a request without the header is still served)" \
+        || fail "scan/pull-stream Sec-Fetch-Site" "$c5 $c6"
+
+    r=$(curl -s -X POST -d '{"accept":true,"termsUrl":"https://developer.android.com/studio/terms"}' "$AND_BASE/android-sdk-consent")
+    if [ "$(echo "$r" | and_json "d['termsAccepted']")" = "True" ] \
+        && python3 -c "import json;d=json.load(open('$WORK/android-state/android-sdk-terms.json'));assert d['accepted'] is True and d['acceptedAt']" \
+        && [ "$(curl -fsS "$AND_BASE/android-sdk-status?api=34" | and_json "d['termsAccepted']")" = "True" ]; then
+        pass "accepting the terms is recorded in the state directory and status then reports it"
+    else
+        fail "consent recording" "$r"
+    fi
+    ev=$(and_sse "$AND_BASE/scan-stream?project=andpre2&version=1.0&source=git-url&target=file://$ANDREPO")
+    [ "$(echo "$ev" | python3 -c "import sys,json;print([x for x in json.load(sys.stdin) if x['event']=='error'][0]['data']['consentRequired'])")" = "False" ] \
+        && pass "after consent the preflight error reports consentRequired:false (build can start)" || fail "consentRequired after consent" "$ev"
+
+    # Build: progress, done ok, the docker arguments, and the status afterwards.
+    ev=$(and_sse "$AND_BASE/android-sdk-build-stream?api=34")
+    if echo "$ev" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+assert any(e['event'] == 'progress' and e['data'] == {'phase': 'build', 'step': 1, 'steps': 2} for e in evs), evs
+d = [e for e in evs if e['event'] == 'done'][0]['data']
+assert d['ok'] is True and d['api'] == 34 and d['image'] == 'bomlens-android-sdk34:latest', d
+" && grep -q -- "--build-arg ANDROID_API=34" "$FAKE/build.args" \
+   && grep -q -- "-t bomlens-android-sdk34:latest .*android-recipe" "$FAKE/build.args"; then
+        pass "the build stream emits progress and done ok, and builds with ANDROID_API, the image tag and the injected recipe directory"
+    else
+        fail "build stream" "$ev $(cat "$FAKE/build.args" 2>/dev/null)"
+    fi
+    [ "$(curl -fsS "$AND_BASE/android-sdk-status?api=34" | and_json "d['present']")" = "True" ] \
+        && pass "status reports the image present after the build" || fail "status after build"
+    ev=$(and_sse "$AND_BASE/android-sdk-build-stream?api=34")
+    [ "$(echo "$ev" | python3 -c "import sys,json;d=[e for e in json.load(sys.stdin) if e['event']=='done'][0]['data'];print(d['ok'],d.get('alreadyPresent'))")" = "True True" ] \
+        && pass "building an image that already exists answers alreadyPresent without rebuilding" || fail "alreadyPresent" "$ev"
+
+    # Failure: the reason is classified.
+    : > "$FAKE/fail"
+    ev=$(and_sse "$AND_BASE/android-sdk-build-stream?api=33")
+    [ "$(echo "$ev" | python3 -c "import sys,json;d=[e for e in json.load(sys.stdin) if e['event']=='done'][0]['data'];print(d['ok'],d['reason'])")" = "False dns" ] \
+        && pass "a failed build reports done ok:false with a classified reason" || fail "build failure reason" "$ev"
+    rm -f "$FAKE/fail"
+    # The Dockerfile's own SDK-install failure message is told apart from network failures.
+    : > "$FAKE/failsdk"
+    ev=$(and_sse "$AND_BASE/android-sdk-build-stream?api=31")
+    [ "$(echo "$ev" | python3 -c "import sys,json;d=[e for e in json.load(sys.stdin) if e['event']=='done'][0]['data'];print(d['ok'],d['reason'])")" = "False sdk-install" ] \
+        && pass "an SDK install failure in the build is reported as reason sdk-install" || fail "sdk-install reason" "$ev"
+    rm -f "$FAKE/failsdk"
+
+    # Cancel: POST cancel stops a running build and the stream ends with reason cancelled.
+    : > "$FAKE/slow"; rm -f "$FAKE/build.args"
+    and_sse "$AND_BASE/android-sdk-build-stream?api=32" > "$WORK/and-cancel.json" &
+    CAN_PID=$!
+    for _ in $(seq 1 30); do [ -e "$FAKE/build.args" ] && break; sleep 0.2; done
+    # One build at a time on the whole server: another API level is busy, not a second build.
+    ev=$(and_sse "$AND_BASE/android-sdk-build-stream?api=30")
+    [ "$(echo "$ev" | python3 -c "import sys,json;d=[e for e in json.load(sys.stdin) if e['event']=='done'][0]['data'];print(d['ok'],d['reason'])")" = "False busy" ] \
+        && pass "a build for another API level while one runs is refused as busy (one build server-wide)" || fail "global build limit" "$ev"
+    cr=$(curl -s -X POST "$AND_BASE/android-sdk-build-cancel?api=32")
+    wait "$CAN_PID" 2>/dev/null
+    rm -f "$FAKE/slow"
+    if [ "$(echo "$cr" | and_json "d['cancelling']")" = "True" ] \
+        && [ "$(python3 -c "import json;d=[e for e in json.load(open('$WORK/and-cancel.json')) if e['event']=='done'][0]['data'];print(d['ok'],d['reason'])")" = "False cancelled" ]; then
+        pass "cancel stops a running build; the stream ends with reason cancelled"
+    else
+        fail "build cancel" "$cr $(cat "$WORK/and-cancel.json" 2>/dev/null)"
+    fi
+    [ "$(curl -s -X POST "$AND_BASE/android-sdk-build-cancel?api=32" | and_json "d['cancelling']")" = "False" ] \
+        && pass "cancel with no build running reports cancelling:false" || fail "idle cancel"
+fi
+kill "$AND_PID" 2>/dev/null
+
+# The recipe directory is this server's own setting: a relative or Dockerfile-less value gives no build.
+build_dir=$(cd "$WORK" && SBOM_OUTPUT_DIR="$WORK/android-out" BOMLENS_ANDROID_BUILD_DIR="android-recipe" python3 -I -c "
+import sys; sys.path.insert(0, '$ROOT_DIR/docker/web')
+import server; print(repr(server.android_build_dir()))" 2>&1)
+build_dir2=$(SBOM_OUTPUT_DIR="$WORK/android-out" BOMLENS_ANDROID_BUILD_DIR="$WORK/nowhere" python3 -I -c "
+import sys; sys.path.insert(0, '$ROOT_DIR/docker/web')
+import server; print(repr(server.android_build_dir()))" 2>&1)
+[ "$build_dir $build_dir2" = "'' ''" ] && pass "a relative or Dockerfile-less BOMLENS_ANDROID_BUILD_DIR is not used as a build context" \
+    || fail "android build dir validation" "$build_dir $build_dir2"
+# build_android_image refuses on its own, whatever the caller did.
+nb=$(SBOM_OUTPUT_DIR="$WORK/android-out" BOMLENS_STATE_DIR="$WORK/android-state" python3 -I -c "
+import sys; sys.path.insert(0, '$ROOT_DIR/docker/web')
+import server; print(server.build_android_image(34, lambda l: None))" 2>&1)
+[ "$nb" = "(False, 'no-build-files', '')" ] && pass "build_android_image refuses when no recipe directory is injected" || fail "no-build-files" "$nb"
+nc=$(SBOM_OUTPUT_DIR="$WORK/android-out" BOMLENS_STATE_DIR="$WORK/none" BOMLENS_ANDROID_BUILD_DIR="$WORK/android-recipe" python3 -I -c "
+import sys; sys.path.insert(0, '$ROOT_DIR/docker/web')
+import server; print(server.build_android_image(34, lambda l: None))" 2>&1)
+[ "$nc" = "(False, 'no-consent', '')" ] && pass "build_android_image refuses without recorded consent" || fail "no-consent" "$nc"
+# The host path of the launcher's recipe only feeds the command shown to the
+# user. bomlens.sh --ui passes it; a relative path or one with a control
+# character is dropped, and the status answer and the scan error both carry it.
+if SBOM_OUTPUT_DIR="$WORK/android-out" python3 -I - "$ROOT_DIR" <<'AHPY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+def host(v):
+    os.environ["BOMLENS_ANDROID_HOST_BUILD_DIR"] = v
+    return server.android_host_build_dir()
+assert host("/Users/me/bomlens/docker/android") == "/Users/me/bomlens/docker/android"
+assert host("C:\\bomlens\\docker\\android") == "C:\\bomlens\\docker\\android"
+assert host("/c/Users/me/bomlens/docker/android") == "/c/Users/me/bomlens/docker/android"
+for bad in ("", "docker/android", "/a\nb", "/a\x1bb", "/" + "a" * 1100):
+    assert host(bad) == "", repr(bad)
+host("/r/docker/android")
+assert server.android_status(34)["hostBuildDir"] == "/r/docker/android"
+src = open(server.__file__).read()
+assert '"hostBuildDir": android_host_build_dir(),\n                    }))' in src
+print("ok")
+AHPY
+then
+    pass "the recipe's host path is validated and reported for the manual build command"
+else
+    fail "BOMLENS_ANDROID_HOST_BUILD_DIR is not validated or not reported"
+fi
+if grep -q 'BOMLENS_ANDROID_HOST_BUILD_DIR=$REPO_DIR/docker/android' "$ROOT_DIR/scripts/bomlens.sh" \
+   && grep -q '"${UI_ANDROID_FLAGS\[@\]}"' "$ROOT_DIR/scripts/bomlens.sh"; then
+    pass "bomlens.sh --ui passes the checkout's docker/android host path to the UI"
+else
+    fail "bomlens.sh --ui does not pass BOMLENS_ANDROID_HOST_BUILD_DIR"
+fi
+
+echo ""
+echo "== completeness_summary carries the engine's grade and sentences =="
+# The engine writes <prefix>_completeness.json; the server only passes it through
+# (done event, /scan detail, Recent list grade) and never judges again. An absent,
+# foreign-schema or malformed file gives None so the UI keeps its old display.
+CMP_OUT="$WORK/cmp-out"; mkdir -p "$CMP_OUT"
+for g in complete partial unreliable; do
+    mkdir -p "$CMP_OUT/cmp-$g"
+    cp "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" "$CMP_OUT/cmp-$g/cmp-${g}_bom.json"
+    cp "$ROOT_DIR/tests/fixtures/completeness/$g.json" "$CMP_OUT/cmp-$g/cmp-${g}_completeness.json"
+done
+mkdir -p "$CMP_OUT/cmp-none" "$CMP_OUT/cmp-bad" "$CMP_OUT/cmp-long"
+cp "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" "$CMP_OUT/cmp-none/cmp-none_bom.json"
+cp "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" "$CMP_OUT/cmp-bad/cmp-bad_bom.json"
+cp "$ROOT_DIR/tests/fixtures/good-cyclonedx.json" "$CMP_OUT/cmp-long/cmp-long_bom.json"
+echo '{"schemaVersion": 2, "grade": "partial", "reasons": []}' > "$CMP_OUT/cmp-bad/cmp-bad_completeness.json"
+if SBOM_OUTPUT_DIR="$CMP_OUT" python3 -I - "$ROOT_DIR" "$CMP_OUT" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+out = sys.argv[2]
+for g, code in (("complete", None), ("partial", "lockfile-missing"), ("unreliable", "empty-with-manifests")):
+    fixture = json.load(open(os.path.join(sys.argv[1], "tests/fixtures/completeness", g + ".json")))
+    c = server.completeness_summary("cmp-" + g)
+    assert c["grade"] == g and c["gradeLabel"] == fixture["gradeLabel"], (g, c)
+    assert [r["code"] for r in c["reasons"]] == ([code] if code else []), (g, c["reasons"])
+    # The sentences are the engine's, word for word, in both languages.
+    for got, want in zip(c["reasons"], fixture["reasons"]):
+        assert got["message"] == want["message"] and got["fix"] == want["fix"], (g, got)
+    assert server.scan_detail("cmp-" + g)["completeness"] == c, g
+    row = next(r for r in server.list_scans() if r["id"] == "cmp-" + g)
+    assert row["completeness"] == g, row
+assert server.completeness_summary("cmp-none") is None
+assert server.scan_detail("cmp-none")["completeness"] is None
+assert next(r for r in server.list_scans() if r["id"] == "cmp-none")["completeness"] is None
+assert server.completeness_summary("cmp-bad") is None, "another schemaVersion is not read"
+# Hostile text is cut and flattened; an unknown grade drops the whole file.
+json.dump({"schemaVersion": 1, "grade": "partial", "gradeLabel": {"en": "P"}, "componentCount": 3,
+           "reasons": [{"code": "x", "grade": "weird", "detail": "a\nb" * 200,
+                        "message": {"en": "m" * 5000, "ko": "k\x07"}, "fix": "not-a-dict"}] + [{}] * 40 + ["junk"]},
+          open(os.path.join(out, "cmp-long", "cmp-long_completeness.json"), "w"))
+c = server.completeness_summary("cmp-long")
+assert len(c["reasons"]) == server.MAX_COMPLETENESS_REASONS, len(c["reasons"])
+r = c["reasons"][0]
+assert r["grade"] == "partial" and len(r["detail"]) == 200 and "\n" not in r["detail"], r
+assert len(r["message"]["en"]) == server.MAX_COMPLETENESS_TEXT and r["message"]["ko"] == "k ", r
+assert r["fix"] == {"en": "", "ko": ""}, r
+json.dump({"schemaVersion": 1, "grade": "great", "reasons": []},
+          open(os.path.join(out, "cmp-long", "cmp-long_completeness.json"), "w"))
+assert server.completeness_summary("cmp-long") is None
+PY
+then
+    pass "completeness_summary passes the three grades through done, /scan and the list, and rejects bad files"
+else
+    fail "completeness_summary contract"
+fi
+
+echo "== cancel cleanup: labelled containers, silent commands, folder discard =="
+# remove_labeled_containers asks docker for containers carrying this UI
+# container's owner label (and the run label) and removes exactly those ids; a
+# silent command is stopped by the watcher; a cancelled run's folder goes but
+# files an earlier scan left stay.
+FAKEDOCKER3="$WORK/fakedockerbin3"; mkdir -p "$FAKEDOCKER3"
+FAKE_DOCKER_LOG3="$WORK/fakedocker3.log"; : > "$FAKE_DOCKER_LOG3"
+cat > "$FAKEDOCKER3/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_DOCKER_LOG3"
+case "${1:-}" in
+  ps) [ -n "${FAKE_PS_EMPTY:-}" ] || { echo abc123def456; echo 0123456789ab; } ;;
+esac
+exit 0
+STUB
+chmod +x "$FAKEDOCKER3/docker"
+if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER3:$PATH" FAKE_DOCKER_LOG3="$FAKE_DOCKER_LOG3" \
+   python3 - "$ROOT_DIR" <<'PY'
+import os, sys, time, tempfile, shutil
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+log = lambda: open(os.environ["FAKE_DOCKER_LOG3"]).read()
+owner = server.sibling_owner()
+assert owner, "no owner label"
+n = server.remove_labeled_containers("demo_1.0")
+calls = log()
+assert n == 2, n
+assert "docker ps -aq --filter label=bomlens.owner=%s --filter label=bomlens.run=demo_1.0" % owner in calls, calls
+assert "docker rm -f abc123def456 0123456789ab" in calls, calls
+# a run id that is not a plain name never reaches docker
+open(os.environ["FAKE_DOCKER_LOG3"], "w").close()
+assert server.remove_labeled_containers("../x") == 0 and log() == ""
+
+# silent command: cancel turns true after ~1.5 s, nothing is printed; the
+# watcher stops it well before the command's own 30 s.
+t0 = time.monotonic()
+# "; true" keeps the shell from exec-ing sleep, as dash does not on every
+# system: sleep is then a child holding the output pipe open.
+rc = server._stream_cmd(["sh", "-c", "sleep 30; true"], lambda l: None,
+                        cancel=lambda: time.monotonic() - t0 > 1.5,
+                        container="silent-container")
+assert time.monotonic() - t0 < 10, time.monotonic() - t0
+assert "docker stop -t %d silent-container" % server.CANCEL_GRACE_SECONDS in log(), log()
+
+# folder discard: new entries go, the earlier scan's file stays
+d = tempfile.mkdtemp(prefix="cx_", dir=server.OUTPUT_DIR)
+open(os.path.join(d, "old_bom.json"), "w").write("{}")
+keep = server.folder_signature(d)
+open(os.path.join(d, "new_bom.json"), "w").write("{}")
+os.makedirs(os.path.join(d, "sub"))
+server.discard_cancelled_run(d, keep)
+assert os.listdir(d) == ["old_bom.json"], os.listdir(d)
+os.remove(os.path.join(d, "old_bom.json"))
+open(os.path.join(d, "x.json"), "w").write("{}")
+server.discard_cancelled_run(d, {})
+assert not os.path.exists(d)
+
+# a re-scan of the same project and version that is cancelled: the earlier
+# scan's files carry the same names, and the run rewrote them (the engine
+# clears them at its start). The rewritten files and the .scanmeta.json go;
+# a file the run never touched stays.
+d = tempfile.mkdtemp(prefix="cx_", dir=server.OUTPUT_DIR)
+for n in ("demo_1.0_bom.json", ".scanmeta.json", "untouched.txt"):
+    open(os.path.join(d, n), "w").write("earlier")
+before = server.folder_signature(d)
+for n in ("demo_1.0_bom.json", ".scanmeta.json"):
+    os.remove(os.path.join(d, n))
+    open(os.path.join(d, n), "w").write("this run, cancelled")
+    st = os.stat(os.path.join(d, n))
+    os.utime(os.path.join(d, n), ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+server.discard_cancelled_run(d, before)
+assert sorted(os.listdir(d)) == ["untouched.txt"], os.listdir(d)
+shutil.rmtree(d)
+
+# the poll-based peer check: a socket pair with the far end closed reads as
+# closed, an open one does not
+import socket as _s
+a, b = _s.socketpair()
+assert server._peer_closed(a) is False
+b.close()
+assert server._peer_closed(a) is True
+a.close()
+
+# bidirectional controls and line separators in completeness text are blanked
+import json as _j
+cdir = tempfile.mkdtemp(prefix="cx_", dir=server.OUTPUT_DIR)
+_ctext = "a\u202eb\u2028c\u0085d\u2066e"
+_cf = os.path.join(cdir, "x_completeness.json")
+open(_cf, "w").write(_j.dumps({"schemaVersion": 1, "grade": "partial", "gradeLabel": {"en": _ctext, "ko": ""},
+                                "reasons": [{"code": "c", "grade": "partial", "detail": _ctext}]}))
+_cs = server.completeness_summary(os.path.basename(cdir))
+assert _cs and _cs["reasons"][0]["detail"] == "a b c d e", _cs
+shutil.rmtree(cdir)
+PY
+then
+    pass "cancel cleanup removes labelled containers, stops silent commands, discards only the run's files"
+else
+    fail "cancel cleanup contract"
+fi
+
+# entrypoint.sh stop_sibling: with no id read yet it falls back to the cidfile,
+# then to the container name, and removes the container after stopping it.
+echo "== entrypoint stop_sibling: id, cidfile or name, then rm -f =="
+SS_FN="$WORK/stop_sibling.sh"
+{
+    echo 'BOMLENS_CANCEL_GRACE=7'
+    sed -n '/^SIBLING_CID=""$/,/^}$/p' "$ROOT_DIR/docker/entrypoint.sh"
+} > "$SS_FN"
+ss_ok=1
+for case_ in id cidfile name pull; do
+    : > "$FAKE_DOCKER_LOG3"
+    CIDF="$WORK/ss.cid"; rm -f "$CIDF"
+    # The function is sourced from a file built above, and the SIBLING_* values
+    # are read by stop_sibling inside it, not here.
+    # shellcheck disable=SC1090,SC2034
+    ( export PATH="$FAKEDOCKER3:$PATH" FAKE_DOCKER_LOG3
+      source "$SS_FN"
+      SIBLING_NAME="bomlens-sib-9"
+      case "$case_" in
+        id) SIBLING_CID="cid-from-wait" ;;
+        cidfile) SIBLING_CIDF="$CIDF"; echo "cid-from-file" > "$CIDF" ;;
+        name) SIBLING_CIDF="$CIDF" ;;
+        pull)
+          # Cancel while the image is still being pulled: no container, no
+          # cidfile, only the docker run client, which must be ended.
+          export FAKE_PS_EMPTY=1
+          sleep 30 & echo $! > "$WORK/ss.pid"
+          SIBLING_CIDF="$CIDF"; SIBLING_PIDF="$WORK/ss.pid" ;;
+      esac
+      stop_sibling )
+    case "$case_" in
+        id) want="cid-from-wait" ;;
+        cidfile) want="cid-from-file" ;;
+        name) want="abc123def456" ;;
+        pull) want="none" ;;
+    esac
+    if [ "$case_" = pull ]; then
+        # the client is gone and nothing was stopped or removed
+        if kill -0 "$(cat "$WORK/ss.pid")" 2>/dev/null; then
+            ss_ok=0; echo "pull: the docker run client is still running"; kill "$(cat "$WORK/ss.pid")" 2>/dev/null
+        fi
+        ! grep -q "docker stop\|docker rm" "$FAKE_DOCKER_LOG3" || { ss_ok=0; echo "pull: $(cat "$FAKE_DOCKER_LOG3")"; }
+    else
+        grep -q "docker stop -t 7 $want" "$FAKE_DOCKER_LOG3" && grep -q "docker rm -f $want" "$FAKE_DOCKER_LOG3" || { ss_ok=0; echo "$case_: $(cat "$FAKE_DOCKER_LOG3")"; }
+    fi
+done
+if [ "$ss_ok" = 1 ]; then
+    pass "stop_sibling stops and removes the sibling by id, cidfile or name, and ends a pull in progress"
+else
+    fail "stop_sibling fallback"
+fi
+
+echo ""
+echo "== entrypoint SOURCE mode prints the CLI's iOS/Swift notes =="
+# The CLI prints the UIKit note in bomlens.sh, so a web UI scan (which runs the
+# entrypoint in SOURCE mode) never showed it. The entrypoint now prints the same
+# two sentences in its SOURCE branch only: a CLI run reaches it in POSTPROCESS
+# mode, so the CLI log does not get them twice.
+EP="$ROOT_DIR/docker/entrypoint.sh"
+CLI="$ROOT_DIR/scripts/bomlens.sh"
+src_branch=$(awk '/^    SOURCE\)$/{on=1} /^    POSTPROCESS\)$/{on=0} on' "$EP")
+cli_info=$(grep -o 'iOS/Swift: SPM (Package.resolved) and CocoaPods[^"]*' "$CLI" | head -n 1)
+cli_warn=$(grep -o 'Dependencies that come from the Apple platform (UIKit[^"]*' "$CLI" | head -n 1)
+pp_branch=$(awk '/^    POSTPROCESS\)$/{on=1} /^    ANALYZE\)$/{on=0} on' "$EP")
+if [ -n "$cli_info" ] && [ -n "$cli_warn" ] \
+   && printf '%s\n' "$src_branch" | grep -qF "[INFO] $cli_info" \
+   && printf '%s\n' "$src_branch" | grep -qF "[WARN]   $cli_warn" \
+   && printf '%s\n' "$src_branch" | grep -q '_src_lang="$(detect_lang "$SRC_ROOT")"' \
+   && printf '%s\n' "$src_branch" | grep -q 'if \[ "$_src_lang" = "swift" \]' \
+   && ! printf '%s\n' "$pp_branch" | grep -qF "UIKit" \
+   && grep -q -- '-e MODE=POSTPROCESS' "$CLI"; then
+    pass "a web UI Swift scan logs the same UIKit note as the CLI, and a CLI run does not log it twice"
+else
+    fail "the entrypoint's SOURCE branch does not print the CLI's iOS/Swift notes"
+fi
+# The note is keyed on the pipeline's own detection: an iOS example reads as swift.
+sw_lang=$(bash -c '. "$1"; detect_lang "$2"' _ "$ROOT_DIR/docker/lib/source-detect.sh" "$ROOT_DIR/examples/swift" 2>/dev/null)
+[ "$sw_lang" = "swift" ] && pass "examples/swift is detected as swift, the case the note is printed for" \
+    || fail "examples/swift detected as '$sw_lang', not swift"
+
+echo ""
+echo "== entrypoint SOURCE mode prints the CLI's C/C++ and no-manifest notes =="
+# The same move for the C/C++ note and the note for a folder with no package
+# manifest: every line bomlens.sh prints for LANG_DET cpp or unknown is in the
+# entrypoint's SOURCE branch, and none of them in its POSTPROCESS branch.
+nt_missing=""
+for nt_lang in cpp unknown; do
+    nt_lines=$(awk -v l="$nt_lang" '$0 ~ "if \\[ \"\\$LANG_DET\" = \"" l "\" \\]; then" {on=1; next} on && /^        fi$/ {on=0} on' "$CLI" \
+        | sed -n 's/^ *log_warn "\(.*\)"$/\1/p')
+    [ -n "$nt_lines" ] || nt_missing="$nt_missing $nt_lang:no-cli-lines"
+    printf '%s\n' "$src_branch" | grep -q "if \[ \"\$_src_lang\" = \"$nt_lang\" \]" || nt_missing="$nt_missing $nt_lang:no-branch"
+    while IFS= read -r nt_l; do
+        [ -n "$nt_l" ] || continue
+        printf '%s\n' "$src_branch" | grep -qF "[WARN] $nt_l" || nt_missing="$nt_missing $nt_lang:'${nt_l:0:40}'"
+        printf '%s\n' "$pp_branch" | grep -qF "$nt_l" && nt_missing="$nt_missing $nt_lang:in-postprocess"
+    done <<< "$nt_lines"
+done
+[ -z "$nt_missing" ] \
+    && pass "a web UI C/C++ or no-manifest scan logs the same notes as the CLI, and a CLI run does not log them twice" \
+    || fail "the entrypoint's SOURCE branch does not print the CLI's C/C++ and no-manifest notes" "$nt_missing"
+# Without a sibling container the folder is read by syft, so the no-manifest
+# note does not name the all-in-one image there.
+printf '%s\n' "$src_branch" | grep -qF '[WARN] No package manifest detected (results may be sparse).' \
+    && pass "the no-manifest note has a form for a scan with no sibling container" \
+    || fail "the no-manifest note names the all-in-one image where syft reads the folder"
+nt_cpp=$(mktemp -d); : > "$nt_cpp/conanfile.txt"
+nt_none=$(mktemp -d); echo notes > "$nt_none/README.txt"
+nt_got=$(bash -c '. "$1"; detect_lang "$2"; detect_lang "$3"' _ "$ROOT_DIR/docker/lib/source-detect.sh" "$nt_cpp" "$nt_none" 2>/dev/null | tr '\n' ' ')
+rm -rf "$nt_cpp" "$nt_none"
+[ "$nt_got" = "cpp unknown " ] && pass "a conanfile.txt folder reads as cpp and a folder with no manifest as unknown, the cases the notes are printed for" \
+    || fail "detect_lang gave '$nt_got' for the C/C++ and no-manifest folders"
+
+# Scan-target path handling has its own No-Docker suite; run it here so the
+# existing CI step for this file covers it.
+echo ""
+echo "== scan-target paths (tests/test-scan-target-paths.sh) =="
+if st_out=$(bash "$ROOT_DIR/tests/test-scan-target-paths.sh" 2>&1); then
+    pass "tests/test-scan-target-paths.sh passes ($(echo "$st_out" | grep -c '^  PASS:') checks)"
+else
+    fail "tests/test-scan-target-paths.sh failed" "$(echo "$st_out" | grep -E 'FAIL|ERROR' | head -5)"
+fi
+
+echo ""
+echo "== a picked folder's path is shown in the host's own separator =="
+if SBOM_UI_HOST_DIR='C:\\Users\\a\\out' python3 - "$SERVER" <<'DISPPY'
+import importlib.util, os, sys, tempfile
+spec = importlib.util.spec_from_file_location("server", sys.argv[1])
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+root = tempfile.mkdtemp()
+os.makedirs(os.path.join(root, "rust", "src"))
+server.EXTRA_SCAN_ROOTS[:] = [{"path": root, "hostPath": "C:\\Users\\a\\r2"}]
+assert server.display_path_of(root) == "C:\\Users\\a\\r2"
+assert server.display_path_of(os.path.join(root, "rust")) == "C:\\Users\\a\\r2\\rust", server.display_path_of(os.path.join(root, "rust"))
+assert server.display_path_of(os.path.join(root, "rust", "src")) == "C:\\Users\\a\\r2\\rust\\src"
+server.EXTRA_SCAN_ROOTS[:] = [{"path": root, "hostPath": "/Users/a/r2"}]
+assert server.display_path_of(os.path.join(root, "rust")) == "/Users/a/r2/rust"
+DISPPY
+then
+    pass "display_path_of joins a sub-folder with backslashes under a Windows host path and slashes under a POSIX one"
+else
+    fail "display_path_of separators"
+fi
+
+# -- source match review: decisions upload and the review page (POST /match-decisions) --
+MD="$OUT/md_1.0"; mkdir -p "$MD"
+cat > "$MD/md_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+ {"type":"library","name":"openssl","version":"3.0.0","bom-ref":"v1","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},
+ {"type":"library","name":"lodash","version":"4.17.21","bom-ref":"n1"}],
+ "dependencies":[{"ref":"n1","dependsOn":["v1"]},{"ref":"v1"}]}
+JSON
+echo '{"components":[]}' > "$MD/md_1.0_vendored.cdx.json"
+echo '{"a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"openssl","version":"3.0.0","purl":["pkg:github/openssl/openssl"],"source_hash":"abc","licenses":[{"name":"Apache-2.0"}]}]}' > "$MD/md_1.0_vendored_raw.json"
+echo '<!DOCTYPE html><p>review</p>' > "$MD/md_1.0_vendored_review.html"
+post_md() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "$1" "$BASE/match-decisions?id=${3:-md_1.0}"; }
+[ "$(post_md '[]' /dev/null '../../etc')" = "400" ] && pass "/match-decisions blocks a traversal scan id (400)" || fail "traversal id on /match-decisions"
+[ "$(post_md '{"a":1}')" = "400" ] && pass "/match-decisions refuses a document that is not a list (400)" || fail "non-list decisions"
+[ "$(post_md '[{"component":"pkg:github/openssl/openssl","decision":"coincidence","files":5}]')" = "400" ] && pass "/match-decisions answers 400 for fields of the wrong type" || fail "malformed fields"
+[ "$(post_md '[]' /dev/null nothing_1.0)" = "404" ] && pass "/match-decisions answers 404 for a scan with no match result" || fail "missing scan"
+[ "$(post_md '[{"component":"pkg:github/other/x","decision":"coincidence"}]')" = "422" ] && [ ! -e "$MD/md_1.0_bom.reviewed.json" ] \
+    && pass "decisions that apply to nothing write no file (422)" || fail "unrelated decisions"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'total': 1, 'recheck': 0, 'reasons': {'partial': 1}}, c
+" 2>/dev/null \
+    && pass "the scan reports how many source matches wait for a decision, and why" || fail "scanoss counts"
+[ ! -e "$MD/md_1.0_match_counts.json" ] \
+    && pass "a refused or unrelated decisions file keeps no counts" || fail "counts kept without an applied file"
+code=$(post_md '[{"component":"pkg:github/openssl/openssl","decision":"coincidence"}]' "$WORK/md.json")
+if [ "$code" = "200" ] && python3 - "$MD" "$WORK/md.json" <<'PY'
+import json, os, sys
+d, r = sys.argv[1], json.load(open(sys.argv[2]))
+new = json.load(open(os.path.join(d, "md_1.0_bom.reviewed.json")))
+assert r["file"] == "md_1.0_bom.reviewed.json" and r["leftOut"] == 1, r
+assert [c["name"] for c in new["components"]] == ["lodash"], new
+assert new["dependencies"] == [{"ref": "n1", "dependsOn": []}] and new["version"] == 2, new
+assert len(json.load(open(os.path.join(d, "md_1.0_bom.json")))["components"]) == 2
+assert any(f["name"] == r["file"] for f in r["results"]), r["results"]
+assert not [n for n in os.listdir(d) if n.endswith((".in", ".tmp"))]
+PY
+then pass "decisions write a reviewed SBOM copy and leave the scan's SBOM as it was"
+else fail "apply decisions" "$code $(cat "$WORK/md.json" 2>/dev/null)"; fi
+hdr=$(curl -s -D - -o /dev/null "$BASE/file?id=md_1.0&name=md_1.0_vendored_review.html")
+echo "$hdr" | grep -qi '^content-security-policy: sandbox allow-scripts' && ! echo "$hdr" | grep -qi 'allow-same-origin' \
+    && echo "$hdr" | grep -qi "img-src data:; font-src data:" && ! echo "$hdr" | grep -qi "connect-src\|img-src [^;]*http" \
+    && pass "the review page is served sandboxed, outside the app's origin" || fail "review page headers" "$hdr"
+curl -fsS "$BASE/scan?id=md_1.0" | grep -q '"review": {"en": "md_1.0_vendored_review.html"}' \
+    && pass "the scan detail names the review page" || fail "scan detail has no review page"
+python3 - "$MD" "$WORK/md.json" <<'PY' \
+    && pass "applying keeps the counts alone, with none of the decisions, and answers with them" || fail "kept counts"
+import json, os, sys
+kept = open(os.path.join(sys.argv[1], "md_1.0_match_counts.json")).read()
+want = {"decide": 0, "auto": 0, "reference": 0, "decided": 1, "total": 1, "recheck": 0, "reasons": {}}
+assert json.loads(kept) == want and json.load(open(sys.argv[2]))["counts"] == want, kept
+PY
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c['decide'] == 0 and c['decided'] == 1 and c['total'] == 1, c
+" 2>/dev/null \
+    && pass "after a decisions file is applied the scan reports what is left" || fail "scanoss counts after apply"
+{ curl -fsS "$BASE/results?id=md_1.0"; curl -fsS "$BASE/download-all?id=md_1.0" -o "$WORK/md.zip"; unzip -l "$WORK/md.zip"; } | grep -q '_match_counts' \
+    && fail "the kept counts are listed or bundled" || pass "the kept counts are not listed or bundled"
+# A match result newer than the kept counts is counted again. The saved
+# decisions would otherwise be counted, so they go first.
+rm -f "$MD/md_1.0_match_decisions.json"
+sleep 1; touch "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c['decide'] == 1 and c['decided'] == 0, c
+" 2>/dev/null \
+    && pass "counts older than the match result are not used" || fail "stale counts used"
+# A match result the review script cannot group still offers its review page.
+cp "$MD/md_1.0_vendored_raw.json" "$WORK/raw.keep"
+echo '{"a.c":[{"id":"snippet","component":"odd","purl":5}]}' > "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+s = json.load(sys.stdin)['scanoss']
+assert s['review'] == {'en': 'md_1.0_vendored_review.html'} and 'counts' not in s, s
+" 2>/dev/null \
+    && pass "when counting fails the counts are left out and the review page is still offered" || fail "scanoss counts failure"
+echo '{"a.c":[{"id":"none"}]}' > "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | grep -q 'md_1.0_vendored_review' \
+    && fail "a result with no match offers a review" || pass "a result with no match offers no review"
+cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/results?id=md_1.0" | grep -q '_vendored_review\|_vendored_raw' \
+    && fail "files that quote the sources are listed for download" || pass "the match result and pages are not listed for download"
+
+# -- in-app source match review (GET and POST /match-review*) --
+MR="$OUT/mr_1.0"; mkdir -p "$MR" "$WORK/mrsrc/src"
+echo '{"components":[]}' > "$MR/mr_1.0_vendored.cdx.json"
+cat > "$MR/mr_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+ {"type":"library","name":"libbar","version":"3.0","bom-ref":"b","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},
+ {"type":"library","name":"keep","bom-ref":"k"}]}
+JSON
+seq 1 80 | sed 's/^/bar line /' > "$WORK/mrsrc/src/c.c"
+seq 1 40 | sed 's/^/foo line /' > "$WORK/mrsrc/src/a.c"
+seq 1 40 | sed 's/^/two sources /' > "$WORK/mrsrc/src/m.c"
+cat > "$MR/mr_1.0_vendored_raw.json" <<'JSON'
+{"src/a.c":[{"id":"file","matched":"100%","lines":"all","component":"libfoo","version":"1","purl":["pkg:x/libfoo"],"licenses":[{"name":"MIT"}]}],
+ "src/c.c":[{"id":"snippet","matched":"62%","lines":"10-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],
+ "src/m.c":[{"id":"snippet","matched":"90%","lines":"1-30","component":"permis","version":"1","purl":["pkg:x/permis"],"licenses":[{"name":"MIT"}]},
+            {"id":"snippet","matched":"85%","lines":"1-30","component":"strong","version":"2","purl":["pkg:x/strong"],"licenses":[{"name":"GPL-3.0-only"}]}]}
+JSON
+mr_data() {
+    python3 "$ROOT_DIR/docker/lib/snippet-review.py" stamp "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" > "$MR/mr_1.0_vendored_review.json" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" texts "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" > "$MR/mr_1.0_vendored_texts.json"
+}
+mr_data || fail "could not write the review data"
+mr_report() {  # reads "ok|name" and "no|name|detail" lines
+    local state name detail
+    while IFS='|' read -r state name detail; do
+        case "$state" in
+            ok) pass "$name" ;;
+            no) fail "$name" "$detail" ;;
+        esac
+    done
+}
+cat > "$WORK/mr.py" <<'PY'
+import json, os, sys, threading, urllib.error, urllib.parse, urllib.request
+BASE, OUT = sys.argv[1], sys.argv[2]
+MR = os.path.join(OUT, "mr_1.0")
+STORE = os.path.join(MR, "mr_1.0_match_decisions.json")
+
+def call(path, body=None, headers=None, rid="mr_1.0", raw=None, **query):
+    url = "%s%s?%s" % (BASE, path, urllib.parse.urlencode(dict({"id": rid}, **query)))
+    data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+    post = path.split("/")[-1] in ("decisions", "import", "apply", "match-decisions") or data is not None
+    req = urllib.request.Request(url, data=data if data is not None else (b"" if post else None),
+                                 headers=headers or {}, method="POST" if post else "GET")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read()), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}"), e.headers
+
+def check(name, cond, detail=""):
+    print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]))
+
+def item(doc, key):
+    return next(i for i in doc["items"] if i["key"] == key)
+
+R, D, I, A = "/match-review", "/match-review/decisions", "/match-review/import", "/match-review/apply"
+if sys.argv[3] == "main":
+    codes = [call(p, rid="../../etc")[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* refuses a traversal scan id (400)", codes == [400] * 5, codes)
+    codes = [call(p, rid="nothing_1.0")[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* answers 404 for a scan with no review data", codes == [404] * 5, codes)
+    codes = [call(p, headers={"Sec-Fetch-Site": "cross-site"})[0] for p in (R, R + "/text", D, I, A)]
+    codes += [call(p, headers={"Origin": "http://evil.example"})[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* refuses another site and another origin (403)", codes == [403] * 10, codes)
+
+    code, doc, hdr = call(R)
+    check("GET /match-review returns the queue with states, counts and no file text",
+          code == 200 and doc["version"] == 0 and doc["name"] == "mr_1.0" and doc["decisions"] == [] and doc["reviewed"] is None
+          and doc["tabs"] == {"decide": 2, "recheck": 0, "decided": 0, "auto": 1, "reference": 0}
+          and doc["counts"]["total"] == 2 and "src/a.c" in doc["tree"] and "bar line 1" not in json.dumps(doc)
+          and hdr["X-Content-Type-Options"] == "nosniff", (code, doc))
+    bar = item(doc, "pkg:x/libbar")
+    key = bar["files"][0]["textKey"]
+    code, got, hdr = call(R + "/text", key=key)
+    check("GET /match-review/text returns the text of a key the queue names",
+          code == 200 and got["text"].startswith("bar line 1\n") and hdr["Content-Type"] == "application/json"
+          and hdr["X-Content-Type-Options"] == "nosniff", (code, got))
+    codes = [call(R + "/text", key=k)[0] for k in ("0" * 24, "src/c.c", "../mr_1.0_bom.json", "/etc/passwd", "")]
+    check("GET /match-review/text takes no path and no unknown key (404)", codes == [404] * 5, codes)
+
+    ok = {"component": "pkg:x/libbar", "decision": "coincidence"}
+    bad = [call(D, {"version": 0, "entry": e})[0] for e in (
+        {"component": "pkg:x/libbar", "decision": "ours"},
+        {"component": "pkg:x/libbar", "decision": "nope"},
+        dict(ok, reason=5), dict(ok, reason="x" * 2001), dict(ok, files=[{"key": 1}]))]
+    bad += [call(D, b)[0] for b in ({"entry": ok}, {"version": "0", "entry": ok}, {"version": 0}, [])]
+    bad.append(call(D, raw=b"{nope")[0])
+    check("POST /match-review/decisions refuses an incomplete, mistyped or overlong decision (400)", bad == [400] * 10, bad)
+    code = call(D, raw=b"[", headers={"Content-Length": str(1024 * 1024 + 1)})[0]
+    check("POST /match-review/decisions refuses a request over the size limit (413)", code == 413, code)
+    codes = [call(D, {"version": 0, "entry": e})[0] for e in (
+        {"component": "pkg:x/nothing", "decision": "coincidence"},
+        dict(ok, files=[{"key": "other", "alt": ""}]))]
+    check("a decision that matches no item as it is now is refused (422)", codes == [422, 422], codes)
+    code, got, _ = call(D, {"version": 7, "entry": ok})
+    check("a stale version is refused with the current one (409)", code == 409 and got["version"] == 0, (code, got))
+    check("a refused decision saves nothing", not os.path.exists(STORE))
+
+    code, got, _ = call(D, {"version": 0, "entry": dict(ok, reviewer="kim", extra="dropped")})
+    v1 = got.get("version")
+    entry = got.get("entry", {})
+    check("a decision is saved with a time and the files it holds for",
+          code == 200 and v1 and entry["at"].endswith("Z") and entry["files"][0]["key"] == bar["files"][0]["rkey"]
+          and "extra" not in entry and got["item"]["state"] == "decided" and got["tabs"]["decided"] == 1
+          and got["counts"]["decide"] == 1, (code, got))
+    scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
+    check("the scan detail follows the saved decisions", scan["reviewData"] is True and scan["counts"]["decided"] == 1
+          and scan["counts"]["decide"] == 1, scan)
+    listed = [f["name"] for f in call("/results")[1]]
+    import io, zipfile
+    zipped = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(BASE + "/download-all?id=mr_1.0").read())).namelist()
+    check("the review data and the saved decisions are neither listed nor bundled",
+          "mr_1.0_bom.json" in zipped and not [n for n in listed + zipped
+          if n.endswith(("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json"))], (listed, zipped))
+
+    contest = next(i for i in call(R)[1]["items"] if i["kind"] == "contest")
+    code = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "origin", "choice": "pkg:x/none", "reason": "r"}})[0]
+    check("an origin that is not a candidate is refused (422)", code == 422, code)
+    code, got, _ = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "origin", "choice": "pkg:x/permis", "reason": "header"}})
+    e = got.get("entry", {})
+    check("choosing the origin of a contest fills in the rest of the decision",
+          code == 200 and e["component"] == "pkg:x/permis" and e["version"] == "1" and e["needs_sample"] is True
+          and [o["purl"] for o in e["others"]] == ["pkg:x/strong"] and got["tabs"]["decide"] == 0, (code, got))
+    v2 = got["version"]
+    code, got, _ = call(D, {"version": v2, "undo": True})
+    check("undo takes back the last decision and returns the item",
+          code == 200 and got["version"] == v1 and got["entry"]["decision"] == "origin" and got["item"]["state"] == "decide"
+          and got["tabs"]["decided"] == 1, (code, got))
+    code, got, _ = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "later"}})
+    check("a later mark is saved and the item still waits",
+          code == 200 and got["item"]["state"] == "decide" and got["item"]["decision"]["decision"] == "later", (code, got))
+    v3 = got["version"]
+
+    code = call(A, {"version": v1})[0]
+    check("apply refuses a stale version (409)", code == 409, code)
+    code, got, _ = call(A)
+    reviewed = json.load(open(os.path.join(MR, "mr_1.0_bom.reviewed.json"))) if code == 200 else {}
+    check("apply writes the reviewed SBOM from the saved decisions",
+          code == 200 and got["file"] == "mr_1.0_bom.reviewed.json" and got["leftOut"] == 1 and got["version"] == v3
+          and [c["name"] for c in reviewed["components"]][0] == "keep" and "libbar" not in [c["name"] for c in reviewed["components"]]
+          and got["reviewed"] == {"file": got["file"], "stale": False}
+          and any(f["name"] == got["file"] for f in got["results"])
+          and not [n for n in os.listdir(MR) if n.endswith(".tmp")], (code, got, reviewed))
+    check("apply leaves the scan's SBOM as it was", len(json.load(open(os.path.join(MR, "mr_1.0_bom.json")))["components"]) == 2)
+    got = call(R, summary="1")[1]
+    check("summary=1 answers with the numbers only",
+          got["tabs"]["decided"] == 1 and got["version"] == v3 and got["reviewed"]["stale"] is False
+          and not {"items", "tree", "originTrees", "decisions"} & set(got), got)
+    got = call(D, {"version": v3, "undo": True})[1]
+    check("a decision after apply marks the reviewed SBOM as older", got["reviewed"]["stale"] is True, got)
+    got = call(D, {"version": got["version"], "undo": True})[1]
+    check("undoing every decision leaves version 0", got["version"] == 0 and got["tabs"]["decided"] == 0, got)
+    code = call(D, {"version": 0, "undo": True})[0]
+    check("undo with nothing saved is refused (400)", code == 400, code)
+    code = call(A)[0]
+    check("apply with no saved decision is refused (422)", code == 422, code)
+
+    codes = [call(I, b)[0] for b in ({"a": 1}, [dict(ok, files=5)])] + [call(I, raw=b"{nope")[0]]
+    check("import refuses what is not a decisions file (400)", codes == [400] * 3, codes)
+    code = call(I, raw=b"[", headers={"Content-Length": str(8 * 1024 * 1024 + 1)})[0]
+    check("import refuses a file over the size limit (413)", code == 413, code)
+    code = call(I, [{"component": "pkg:x/none", "decision": "coincidence"}])[0]
+    check("import refuses a file that names no item of this scan (422)", code == 422, code)
+    upload = [ok, {"component": "pkg:x/none", "decision": "coincidence"}, {"component": "pkg:x/libbar", "decision": "ours"}]
+    code, got, _ = call(I, upload)
+    again = call(I, upload)[1]
+    check("import adds the complete decisions once",
+          code == 200 and got["added"] == 2 and got["skipped"] == 1 and got["counts"]["decided"] == 1
+          and again["added"] == 0 and again["version"] == got["version"], (code, got, again))
+
+    keep = open(STORE, "rb").read()
+    open(STORE, "w").write("{damaged")
+    codes = [call(R)[0], call(D, {"version": 0, "entry": ok})[0], call(I, [ok])[0], call(A)[0]]
+    check("a damaged decisions file is reported and not overwritten",
+          codes == [500] * 4 and open(STORE).read() == "{damaged", codes)
+    open(STORE, "wb").write(keep)
+
+    # /match-decisions keeps working, and what it applies is saved too
+    os.remove(STORE)
+    code, got, _ = call("/match-decisions", [{"contest": contest["key"], "decision": "coincidence"}])
+    doc = call(R)[1]
+    check("a file applied through /match-decisions shows up in the review",
+          code == 200 and doc["tabs"]["decided"] == 1 and doc["reviewed"]["stale"] is False, (code, got, doc))
+    call(D, {"version": doc["version"], "undo": True})
+    os.remove(STORE)
+    twice = {"contest": contest["key"], "decision": "coincidence"}
+    code = call("/match-decisions", [twice, twice])[0]
+    doc = call(R)[1]
+    check("an entry repeated in the applied file does not mark the reviewed SBOM as older",
+          code == 200 and len(doc["decisions"]) == 1 and doc["reviewed"]["stale"] is False, (code, doc))
+    call(D, {"version": doc["version"], "undo": True})
+    call(D, {"version": 0, "entry": ok})
+elif sys.argv[3] == "changed":
+    code, doc, _ = call(R)
+    bar = item(doc, "pkg:x/libbar")
+    check("a decision whose files changed is shown for another look, with what changed",
+          code == 200 and bar["state"] == "recheck" and bar["decision"] is None
+          and bar["previous"]["decision"]["decision"] == "coincidence" and bar["previous"]["newFiles"] == ["src/d.c"]
+          and bar["previous"]["missingFiles"] == 0 and doc["tabs"]["recheck"] == 1 and doc["counts"]["recheck"] == 1, (code, bar))
+    scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
+    check("the scan detail counts it as waiting again", scan["counts"]["recheck"] == 1 and scan["counts"]["decided"] == 0, scan)
+    got = call(D, {"version": doc["version"], "entry": {"component": "pkg:x/libbar", "decision": "later"}})[1]
+    check("a later mark does not hide that an item needs another look",
+          got["item"]["state"] == "recheck" and got["item"]["decision"]["decision"] == "later"
+          and got["item"]["previous"]["decision"]["decision"] == "coincidence" and got["counts"]["recheck"] == 1, got)
+elif sys.argv[3] == "private":
+    base = BASE + "/file?id=mr_1.0&name="
+    def status(name):
+        try:
+            with urllib.request.urlopen(base + urllib.parse.quote(name)) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    names = ["mr_1.0_vendored_review.json", "mr_1.0_vendored_texts.json", "mr_1.0_match_decisions.json"]
+    codes = [status(n) for n in names + [n.upper() for n in names]]
+    check("GET /file serves neither the review data nor the saved decisions (404)",
+          codes == [404] * 6 and status("mr_1.0_bom.json") == 200, codes)
+
+    with open(STORE, "w") as fh:
+        json.dump([], fh)
+    entry = {"component": "pkg:x/libbar", "decision": "coincidence",
+             "files": [], "others": [{"purl": "p", "junk": "dropped"}]}
+    results = []
+    def post():
+        results.append(call(D, {"version": 0, "entry": entry})[:2])
+    def read():
+        key = item(call(R)[1], "pkg:x/libbar")["files"][0]["textKey"]
+        results.append(("read", call(R + "/text", key=key)[0]))
+    threads = [threading.Thread(target=f) for f in [post] * 12 + [read] * 6]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    posts = sorted(code for code, _ in results if code != "read")
+    check("of concurrent decisions on one version exactly one is saved",
+          posts == [200] + [409] * 11 and [c for k, c in results if k == "read"] == [200] * 6
+          and len(json.load(open(STORE))) == 1, (posts, results[-3:]))
+    saved = json.load(open(STORE))[0]
+    check("unknown fields inside files and others are not saved", saved["others"] == [{"purl": "p"}]
+          and sorted(saved["files"][0]) == ["alt", "key"], saved)
+
+    # a saved list just under the limit: one more decision does not fit
+    limit = 8 * 1024 * 1024
+    filler = {"component": "pkg:x/filler", "decision": "coincidence", "reason": "x" * 1900}
+    n = limit // len(json.dumps(filler) + ", ") - 1
+    body = json.dumps([filler] * n)
+    body = body[:-1] + " " * (limit - 100 - len(body)) + "]"
+    open(STORE, "w").write(body)
+    version = call(R)[1]["version"]
+    full = [call(D, {"version": version, "entry": {"component": "pkg:x/libbar", "decision": "coincidence"}})[0],
+            call(I, [{"component": "pkg:x/libbar", "decision": "coincidence", "reason": "r"}])[0]]
+    check("a full decisions file refuses more (413) and stays as it was",
+          full == [413, 413] and open(STORE).read() == body, full)
+    os.remove(STORE)
+elif sys.argv[3] == "shared":
+    kw = {"rid": "sk_1.0"}
+    store = os.path.join(OUT, "sk_1.0", "sk_1.0_match_decisions.json")
+    doc = call(R, **kw)[1]
+    a, b = sorted(doc["items"], key=lambda i: i["name_key"])
+    check("two groups of one purl keep their own id", a["key"] == b["key"] == "pkg:x/ssl" and a["id"] != b["id"], doc)
+    def pins(i):
+        return [{"key": f["rkey"], "alt": f["akey"]} for f in i["files"]]
+    ea = {"component": "pkg:x/ssl", "decision": "coincidence", "files": pins(a)}
+    eb = {"component": "pkg:x/ssl", "decision": "coincidence", "files": pins(b)}
+    first = call(D, {"version": 0, "entry": eb}, **kw)[1]
+    states = {i["id"]: i["state"] for i in first["items"]}
+    check("a decision pinned to one of them leaves the other waiting, not up for another look",
+          first["item"]["id"] == b["id"] and states == {a["id"]: "decide", b["id"]: "decided"}
+          and first["tabs"]["recheck"] == 0, first)
+    second = call(D, {"version": first["version"], "entry": ea}, **kw)[1]
+    again = call(I, [eb, ea], **kw)[1]
+    check("import does not take the other group's decision for a repeat or a change",
+          again["added"] == 0 and again["version"] == second["version"] and again["tabs"]["decided"] == 2, again)
+    undone = call(D, {"version": second["version"], "undo": True}, **kw)[1]
+    check("undo returns the group the removed decision was about",
+          undone["item"]["id"] == a["id"] and undone["item"]["state"] == "decide" and undone["tabs"]["decided"] == 1, undone)
+    undone = call(D, {"version": undone["version"], "undo": True}, **kw)[1]
+    check("and the other one after it", undone["item"]["id"] == b["id"] and undone["tabs"]["decided"] == 0, undone)
+elif sys.argv[3] == "carry":
+    C = "/match-review/carry"
+    def store(rid):
+        return os.path.join(OUT, rid, rid + "_match_decisions.json")
+    def pins(i):
+        return [{"key": f["rkey"], "alt": f["akey"]} for f in i["files"]]
+    old = call(R, rid="cy_1.0")[1]
+    libbar, contest = item(old, "pkg:x/libbar"), next(i for i in old["items"] if i["kind"] == "contest")
+    libfoo = item(old, "pkg:x/libfoo")
+    v = 0
+    for e in ({"component": "pkg:x/libbar", "decision": "coincidence", "reviewer": "kim", "files": pins(libbar)},
+              {"contest": contest["key"], "decision": "coincidence", "reviewer": "kim"},
+              {"component": "pkg:x/libfoo", "decision": "ours", "reason": "ours", "reviewer": "kim"},
+              {"component": "pkg:x/libfoo", "decision": "later"}):
+        code, got, _ = call(D, {"version": v, "entry": e}, rid="cy_1.0")
+        v = got.get("version")
+        assert code == 200, (code, got)
+    # the same project, a later scan, whose libbar has one more file: it needs another look
+    code, got, _ = call(C, rid="cy_2.0")
+    expect = {"id": "cy_1.0", "project": "carryproj", "version": "1.0"}
+    check("GET carry finds the latest earlier scan of the same project and splits what still holds",
+          code == 200 and got["from"] == expect and got["usable"] == 1 and got["needsRecheck"] == 1
+          and got["alreadyDecided"] == 0, (code, got))
+    check("a decision whose last word is a later mark is not counted as usable", got["usable"] == 1, got)
+    cur = call(R, rid="cy_2.0")[1]
+    stale = call(C, {"version": cur["version"] + 9, "from": "cy_1.0"}, rid="cy_2.0")
+    check("POST carry refuses a stale version (409) and saves nothing",
+          stale[0] == 409 and stale[1]["version"] == 0 and not os.path.exists(store("cy_2.0")), stale[:2])
+    codes = [call(C, b, rid="cy_2.0")[0] for b in ({}, {"version": "0", "from": "cy_1.0"}, {"version": True, "from": "cy_1.0"}, [], {"version": 0})]
+    codes.append(call(C, raw=b"{nope", rid="cy_2.0")[0])
+    check("POST carry needs an integer version and the scan shown (400)", codes == [400] * 6, codes)
+    code, got, _ = call(C, {"version": 0, "from": "cz_1.0"}, rid="cy_2.0")
+    check("POST carry refuses when the source is no longer the one shown (409, carry_source_changed)",
+          code == 409 and got.get("code") == "carry_source_changed" and not os.path.exists(store("cy_2.0")), (code, got))
+    code, got, _ = call(C, {"version": 0, "from": "cy_1.0"}, rid="cy_2.0")
+    saved = json.load(open(store("cy_2.0"))) if code == 200 else []
+    one = saved[0] if saved else {}
+    check("POST carry adds only the decisions that still hold, with where they came from",
+          code == 200 and got["added"] == 1 and len(saved) == 1 and one["contest"] == contest["key"]
+          and one["carried_from"] == "cy_1.0" and one["reviewer"] == "kim" and one["at"].endswith("Z")
+          and got["entries"] == saved
+          and got["from"] == expect and got["tabs"]["decided"] == 1 and got["tabs"]["decide"] == 1
+          and not [i for i in call(R, rid="cy_2.0")[1]["items"] if i["key"] == "pkg:x/libbar" and i["state"] == "decided"],
+          (code, got, saved))
+    doc = call(R, rid="cy_2.0")[1]
+    check("a carried decision is listed with its source in the review", doc["decisions"][0]["carried_from"] == "cy_1.0", doc)
+    code, again, _ = call(C, {"version": got["version"], "from": "cy_1.0"}, rid="cy_2.0")
+    code2, offer, _ = call(C, rid="cy_2.0")
+    check("carrying twice adds nothing the second time",
+          code == 200 and again["added"] == 0 and again["version"] == got["version"]
+          and len(json.load(open(store("cy_2.0")))) == 1 and offer["usable"] == 0 and offer["alreadyDecided"] == 1, (again, offer))
+    # an item decided here is not overwritten by an earlier decision
+    call(D, {"version": again["version"], "undo": True}, rid="cy_2.0")
+    fresh = call(R, rid="cy_2.0")[1]
+    call(D, {"version": fresh["version"], "entry": {"component": "pkg:x/libfoo", "decision": "coincidence", "reviewer": "park"}}, rid="cy_2.0")
+    offer = call(C, rid="cy_2.0")[1]
+    check("an item already decided in this scan is counted as such and not offered",
+          offer["usable"] == 1 and offer["alreadyDecided"] == 0 and offer["needsRecheck"] == 1, offer)
+    # a later mark made here is the reviewer's own word: a carry does not overwrite it
+    cur = call(R, rid="cy_2.0")[1]
+    call(D, {"version": cur["version"], "entry": {"contest": contest["key"], "decision": "later", "reviewer": "park"}}, rid="cy_2.0")
+    offer = call(C, rid="cy_2.0")[1]
+    cur = call(R, rid="cy_2.0")[1]
+    code, got, _ = call(C, {"version": cur["version"], "from": "cy_1.0"}, rid="cy_2.0")
+    check("an item marked later in this scan is not carried over",
+          offer["usable"] == 0 and code == 200 and got["added"] == 0 and got["entries"] == [], (offer, code, got))
+    call(D, {"version": got["version"], "undo": True}, rid="cy_2.0")
+    big = call(R, rid="cy_2.0")[1]
+    filler = {"component": "pkg:x/filler", "decision": "coincidence", "reason": "x" * 1900}
+    n = 8 * 1024 * 1024 // len(json.dumps(filler) + ", ") - 1
+    body = json.dumps([filler] * n)
+    body = body[:-1] + " " * (8 * 1024 * 1024 - 100 - len(body)) + "]"
+    keep = open(store("cy_2.0")).read()
+    open(store("cy_2.0"), "w").write(body)
+    version = call(R, rid="cy_2.0")[1]["version"]
+    code = call(C, {"version": version, "from": "cy_1.0"}, rid="cy_2.0")[0]
+    check("a full decisions file refuses a carry (413) and stays as it was", code == 413 and open(store("cy_2.0")).read() == body, code)
+    open(store("cy_2.0"), "w").write(keep)
+
+    check("a scan of another project is not offered", call(C, rid="cz_1.0")[1] == {"from": None},
+          call(C, rid="cz_1.0"))
+    check("a scan with no earlier scan of its project gets from null", call(C, rid="cl_1.0")[1] == {"from": None},
+          call(C, rid="cl_1.0"))
+    check("an earlier scan is not offered the decisions of a later one", call(C, rid="cy_1.0")[1] == {"from": None},
+          call(C, rid="cy_1.0"))
+    code, got, _ = call(C, {"version": 0, "from": "cy_1.0"}, rid="cl_1.0")
+    check("POST carry with no earlier scan is refused (404)", code == 404 and got.get("code") == "no_carry_source", (code, got))
+    codes = [call(C, rid=r)[0] for r in ("../../etc", "cy_1.0/../cy_2.0", "a%2Fb", "..", "cy_1.0\\x")]
+    codes += [call(C, {"version": 0, "from": "x"}, rid=r)[0] for r in ("../../etc", "cy_1.0/../cy_2.0", "..")]
+    # ".." is made of allowed characters and names no scan: it reads nothing (404), as on every other review endpoint
+    check("carry refuses a scan id with path characters (400) and reads nothing for a dot-only one",
+          codes == [400, 400, 400, 404, 400, 400, 400, 404], codes)
+    codes = [call(C, rid="nothing_1.0")[0], call(C, {"version": 0, "from": "x"}, rid="nothing_1.0")[0]]
+    check("carry answers 404 for a scan with no review data", codes == [404, 404], codes)
+    codes = [call(C, headers={"Sec-Fetch-Site": "cross-site"})[0], call(C, headers={"Origin": "http://evil.example"})[0],
+             call(C, {"version": 0, "from": "x"}, headers={"Sec-Fetch-Site": "cross-site"})[0]]
+    check("carry refuses another site and another origin (403)", codes == [403] * 3, codes)
+    # the request names a scan to read, never a path: another id in the query changes nothing
+    code, got, _ = call(C, rid="cy_2.0", source="cz_1.0", folder="/etc")
+    check("the carry source cannot be named in the request", got["from"]["id"] == "cy_1.0", got)
+elif sys.argv[3] == "carry2":
+    C = "/match-review/carry"
+    # two scans of one project from the same second: only the later id can take from the other
+    a, b = call(C, rid="cs_a1.0")[1], call(C, rid="cs_b1.0")[1]
+    check("two scans from the same second are not each other's source",
+          a == {"from": None} and b["from"]["id"] == "cs_a1.0", (a, b))
+    # more scans than the recent list holds: the source is still found
+    code, got, _ = call(C, rid="mn_99")
+    check("a source older than the recent-scan list is still found", code == 200 and got["from"]
+          and got["from"]["id"] == "mn_00" and got["usable"] == 1, (code, got))
+    # the normal decide endpoint never says a decision was carried over
+    doc = call(R, rid="cs_b1.0")[1]
+    item = next(i for i in doc["items"] if i["key"] == "pkg:x/libbar")
+    code, got, _ = call(D, {"version": doc["version"], "entry": {"component": "pkg:x/libbar", "decision": "coincidence",
+                      "carried_from": "cs_a1.0"}}, rid="cs_b1.0")
+    check("a decision saved through the decide endpoint carries no carried_from",
+          code == 200 and "carried_from" not in got["entry"] and "carried_from" not in call(R, rid="cs_b1.0")[1]["decisions"][0], (code, got))
+    code, got, _ = call(I, [{"component": "pkg:x/libfoo", "decision": "coincidence", "carried_from": "cs_a1.0"}], rid="cs_b1.0")
+    check("import keeps carried_from", code == 200 and call(R, rid="cs_b1.0")[1]["decisions"][-1].get("carried_from") == "cs_a1.0", (code, got))
+    # a carried origin decision is completed again against the candidates as they are now
+    code, got, _ = call(C, rid="og_n.0")
+    code2, done, _ = call(C, {"version": 0, "from": got["from"]["id"]}, rid="og_n.0") if got.get("from") else (0, {}, 0)
+    e = (done.get("entries") or [{}])[0]
+    check("a carried origin decision is completed against the current candidates",
+          code == 200 and code2 == 200 and e.get("component") == "pkg:x/permis" and e.get("version") == "1"
+          and [o["purl"] for o in e.get("others", [])] == ["pkg:x/strong"] and e.get("needs_sample") is True
+          and e.get("reviewer") == "kim" and e.get("at") == "2026-01-02T03:04:05Z" and e.get("carried_from") == "og_o.0",
+          (code, got, code2, done))
+elif sys.argv[3] == "nodata":
+    kw = {"rid": "nd_1.0"}
+    code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "coincidence"}], **kw)[0]
+    after = call("/scan", **kw)[1]["scanoss"]
+    check("without review data an applied file is not saved as decisions",
+          code == 200 and not os.path.exists(os.path.join(OUT, "nd_1.0", "nd_1.0_match_decisions.json"))
+          and after["counts"]["decided"] == 1 and "reviewData" not in after, (code, after))
+    code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "later"},
+                                     {"component": "pkg:x/other", "decision": "coincidence"}], **kw)[0]
+    after = call("/scan", **kw)[1]["scanoss"]
+    check("so a decision taken out of the file is no longer counted", code == 200 and after["counts"]["decided"] == 1, (code, after))
+PY
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" main 2>&1 || echo "no|the review checks stopped early|see above")
+seq 1 80 | sed 's/^/more bar /' > "$WORK/mrsrc/src/d.c"
+sed 's#^{#{"src/d.c":[{"id":"snippet","matched":"70%","lines":"1-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],#' \
+    "$MR/mr_1.0_vendored_raw.json" > "$WORK/mr.raw" && cp "$WORK/mr.raw" "$MR/mr_1.0_vendored_raw.json"
+mr_data || fail "could not rewrite the review data"
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" changed 2>&1 || echo "no|the recheck checks stopped early|see above")
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" private 2>&1 || echo "no|the private file checks stopped early|see above")
+
+# two component names under one purl, and the same scan without review data
+SK="$OUT/sk_1.0"; ND="$OUT/nd_1.0"; mkdir -p "$SK" "$ND"
+for d in "$SK/sk_1.0" "$ND/nd_1.0"; do
+    echo '{"components":[]}' > "${d}_vendored.cdx.json"
+    echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"ssl-a","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"type":"library","name":"other","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "${d}_bom.json"
+done
+echo '{"src/a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-a","version":"1","purl":["pkg:x/ssl"],"licenses":[]}],
+ "src/c.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-b","version":"1","purl":["pkg:x/ssl"],"licenses":[]}]}' > "$SK/sk_1.0_vendored_raw.json"
+echo '{"src/a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-a","version":"1","purl":["pkg:x/ssl"],"licenses":[]}],
+ "src/c.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"other","version":"1","purl":["pkg:x/other"],"licenses":[]}]}' > "$ND/nd_1.0_vendored_raw.json"
+echo '<!DOCTYPE html><p>review</p>' > "$ND/nd_1.0_vendored_review.html"
+python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$SK/sk_1.0_vendored_raw.json" --root "$WORK/mrsrc" --texts-out "$SK/sk_1.0_vendored_texts.json" > "$SK/sk_1.0_vendored_review.json"
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" shared 2>&1 || echo "no|the shared key checks stopped early|see above")
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" nodata 2>&1 || echo "no|the no-data checks stopped early|see above")
+
+# the same project scanned twice, another project, and a scan on its own: what an
+# earlier scan's decisions can do for a later one (GET and POST /match-review/carry)
+mk_carry() {  # <id> <project> <version> <seconds ago> <extra raw entry or empty>
+    local id="$1" dir="$OUT/$1"
+    mkdir -p "$dir"
+    echo '{"components":[]}' > "$dir/${id}_vendored.cdx.json"
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"%s","version":"%s"}},"components":[]}\n' "$2" "$3" > "$dir/${id}_bom.json"
+    echo "{$5\"src/a.c\":[{\"id\":\"file\",\"matched\":\"100%\",\"lines\":\"all\",\"component\":\"libfoo\",\"version\":\"1\",\"purl\":[\"pkg:x/libfoo\"],\"licenses\":[{\"name\":\"MIT\"}]}],
+ \"src/c.c\":[{\"id\":\"snippet\",\"matched\":\"62%\",\"lines\":\"10-60\",\"component\":\"libbar\",\"version\":\"3.0\",\"purl\":[\"pkg:x/libbar\"],\"licenses\":[{\"name\":\"GPL-2.0-only\"}]}],
+ \"src/m.c\":[{\"id\":\"snippet\",\"matched\":\"90%\",\"lines\":\"1-30\",\"component\":\"permis\",\"version\":\"1\",\"purl\":[\"pkg:x/permis\"],\"licenses\":[{\"name\":\"MIT\"}]},
+            {\"id\":\"snippet\",\"matched\":\"85%\",\"lines\":\"1-30\",\"component\":\"strong\",\"version\":\"2\",\"purl\":[\"pkg:x/strong\"],\"licenses\":[{\"name\":\"GPL-3.0-only\"}]}]}" > "$dir/${id}_vendored_raw.json"
+    python3 "$ROOT_DIR/docker/lib/snippet-review.py" stamp "$dir/${id}_vendored_raw.json" --root "$WORK/mrsrc" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$dir/${id}_vendored_raw.json" --root "$WORK/mrsrc" > "$dir/${id}_vendored_review.json" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" texts "$dir/${id}_vendored_raw.json" --root "$WORK/mrsrc" > "$dir/${id}_vendored_texts.json" \
+    || fail "could not write the review data of $id"
+    python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$dir/${id}_bom.json" "$4"
+}
+D_C='"src/d.c":[{"id":"snippet","matched":"70%","lines":"1-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],'
+mk_carry cy_1.0 carryproj 1.0 7200 ""
+mk_carry cy_2.0 carryproj 2.0 3600 "$D_C"
+mk_carry cz_1.0 otherproj 1.0 7200 ""
+mk_carry cl_1.0 loneproj 1.0 3600 ""
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" carry 2>&1 || echo "no|the carry checks stopped early|see above")
+# same second, more than the recent list, and an origin decision from stale data
+mk_carry cs_a1.0 sameproj 1.0 1800 ""
+mk_carry cs_b1.0 sameproj 1.0 1800 ""
+cp -p "$OUT/cs_a1.0/cs_a1.0_bom.json" "$WORK/stamp.ref" && touch -r "$WORK/stamp.ref" "$OUT/cs_b1.0/cs_b1.0_bom.json"
+echo '[{"component":"pkg:x/libfoo","decision":"coincidence","reviewer":"kim","at":"2026-01-02T03:04:05Z"}]' > "$OUT/cs_a1.0/cs_a1.0_match_decisions.json"
+mk_carry mn_00 manyproj 1.0 90000 ""
+echo '[{"component":"pkg:x/libfoo","decision":"coincidence","reviewer":"kim","at":"2026-01-02T03:04:05Z"}]' > "$OUT/mn_00/mn_00_match_decisions.json"
+for n in $(seq 1 22); do
+    f="$OUT/mn_$(printf %02d "$n")"; mkdir -p "$f"
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"manyproj","version":"1.%s"}},"components":[]}\n' "$n" > "$f/mn_$(printf %02d "$n")_bom.json"
+    python3 -c 'import os, sys, time; t = time.time() - 80000 + int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$f/mn_$(printf %02d "$n")_bom.json" "$n"
+done
+mk_carry mn_99 manyproj 2.0 100 ""
+# a stored origin decision whose candidates have since changed (an old version and no others)
+mk_carry og_o.0 origproj 1.0 7200 ""
+mk_carry og_n.0 origproj 2.0 3600 ""
+python3 - "$OUT" <<'PY'
+import json, sys
+raw = json.load(open(sys.argv[1] + "/og_o.0/og_o.0_vendored_review.json"))
+contest = next(i for i in raw["items"] if i["kind"] == "contest")
+json.dump([{"contest": contest["key"], "decision": "origin", "choice": "pkg:x/permis", "reason": "header", "reviewer": "kim",
+            "at": "2026-01-02T03:04:05Z", "version": "stale", "others": [{"purl": "pkg:x/strong", "version": "old", "license": "old"}], "component": "pkg:x/permis"}],
+          open(sys.argv[1] + "/og_o.0/og_o.0_match_decisions.json", "w"))
+PY
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" carry2 2>&1 || echo "no|the second carry checks stopped early|see above")
+rm -rf "$OUT"/cy_1.0 "$OUT"/cy_2.0 "$OUT"/cz_1.0 "$OUT"/cl_1.0 "$OUT"/cs_a1.0 "$OUT"/cs_b1.0 "$OUT"/mn_* "$OUT"/og_o.0 "$OUT"/og_n.0
+
+# The review's parsed files: one slow read must not hold up another, a replaced
+# file is read again, and two groups of one key always get their own id.
+mkdir -p "$WORK/cache"
+if python3 -I - "$ROOT_DIR" "$WORK/cache" 2>"$WORK/cache.log" <<'PY'
+import builtins, json, os, sys, threading
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+slow, quick = (os.path.join(sys.argv[2], n) for n in ("slow.json", "quick.json"))
+for p in (slow, quick):
+    with open(p, "w") as fh:
+        fh.write('{"n": 1}')
+real_load, started, release, loads = json.load, threading.Event(), threading.Event(), []
+
+def load(fh):
+    loads.append(fh.name)
+    if fh.name == slow:
+        started.set()
+        assert release.wait(10)
+    return real_load(fh)
+
+server.json.load = load
+cache = server._JsonFileCache(4, 1 << 20)
+waiting = [threading.Thread(target=cache.get, args=(slow,)) for _ in range(3)]
+waiting[0].start()
+assert started.wait(10)
+[t.start() for t in waiting[1:]]
+other = threading.Thread(target=cache.get, args=(quick,))
+other.start()
+other.join(5)
+assert not other.is_alive(), "one file's read held up another"
+release.set()
+[t.join(10) for t in waiting]
+assert loads.count(slow) == 1 and loads.count(quick) == 1, loads
+
+stamp = os.stat(quick).st_mtime_ns
+with open(quick + ".new", "w") as fh:
+    fh.write('{"n": 2}')
+os.utime(quick + ".new", ns=(stamp, stamp))
+os.replace(quick + ".new", quick)   # same size and time, another file
+assert cache.get(quick) == {"n": 2}
+
+a = server.match_item_view({"kind": "group", "key": "pkg:x/a", "shared": True, "name": "one", "tier": "auto", "files": []}, [])
+b = server.match_item_view({"kind": "group", "key": "pkg:x/a", "shared": True, "tier": "auto", "files": [{"rkey": "r2", "akey": ""}]}, [])
+assert a["id"] == "pkg:x/a|one" and b["id"] == "pkg:x/a|r2", (a["id"], b["id"])
+PY
+then pass "the review's file cache reads side by side and reloads a replaced file, and shared keys keep their own id"
+else fail "review file cache or item id" "$(tail -5 "$WORK/cache.log")"; fi
+
+# -- the matched original, fetched on demand (POST /match-review/origin) --
+# The stub is an HTTPS proxy on this machine that answers for every host itself,
+# and the server under test has DNS switched off: nothing leaves the machine.
+cat > "$WORK/origin.py" <<'PY'
+import hashlib, io, json, os, socket, ssl, subprocess, sys, tarfile, threading, time, urllib.error, urllib.parse, urllib.request, zipfile
+ROOT, WORK = sys.argv[1], sys.argv[2]
+OUT = os.path.join(WORK, "origin-out")
+RUN = os.path.join(OUT, "og_1.0")
+os.makedirs(RUN)
+
+def check(name, cond, detail=""):
+    print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]), flush=True)
+
+cnf, key, cert = (os.path.join(WORK, n) for n in ("tls.cnf", "tls.key", "tls.crt"))
+HOSTS = ("api.osskb.org", "files.example.test", "raw.githubusercontent.com")
+PUBLIC = "93.184.216.34"   # what the fake resolver answers; nothing ever connects to it
+with open(cnf, "w") as fh:
+    fh.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=stub\n[ext]\n"
+             "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n"
+             "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+             "subjectAltName=%s\n" % ",".join("DNS:" + h for h in HOSTS))
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", cnf,
+                "-keyout", key, "-out", cert], check=True, capture_output=True)
+
+def body(name):
+    return ("// %s\nint %s(void) { return 1; }\n" % (name, name)).encode()
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+def tgz(members, link=None):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        for name, data in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        if link:
+            info = tarfile.TarInfo(link)
+            info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tf.addfile(info)
+    return out.getvalue()
+
+def zipped(members):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members:
+            zf.writestr(name, data)
+    return out.getvalue()
+
+ROUTES = {  # (host, path): (status, headers, body)
+    ("api.osskb.org", "/file_contents/direct"): (200, {}, body("direct")),
+    ("api.osskb.org", "/file_contents/denied"): (403, {}, b'{"error":"Endpoint access denied"}'),
+    ("files.example.test", "/dl/lib-1.0.tar.gz"): (200, {}, tgz([("lib-1.0/src/tar.c", body("tar"))], "lib-1.0/src/link.c")),
+    ("files.example.test", "/dl/lib-1.0.zip"): (200, {}, zipped([("lib-1.0/src/zip.c", body("zip"))])),
+    ("raw.githubusercontent.com", "/acme/repo/v1.0/src/repo.c"): (200, {}, body("repo")),
+    ("files.example.test", "/other"): (200, {}, b"something else\n"),
+    ("files.example.test", "/big"): (200, {"Content-Length": str(5 * 1024 * 1024)}, b""),
+    ("files.example.test", "/stream"): (200, {"Content-Length": None}, b"x" * (4 * 1024 * 1024 + 10)),
+    ("files.example.test", "/hop"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("files.example.test", "/dl/hop.c"): (200, {}, body("hop")),
+    ("files.example.test", "/inside"): (302, {"Location": "https://127.0.0.1/secret"}, b""),
+    ("files.example.test", "/plain"): (302, {"Location": "http://files.example.test/dl/hop.c"}, b""),
+    ("files.example.test", "/broken"): (500, {}, b""),
+    ("api.osskb.org", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+}
+seen = []  # (host, path, key header)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(cert, key)
+
+def head(conn):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = conn.recv(1)
+        if not chunk:
+            return None
+        data += chunk
+    return data.decode("latin-1")
+
+def serve(conn):
+    try:
+        first = head(conn)
+        if not first or not first.startswith("CONNECT "):
+            return
+        host = first.split()[1].rsplit(":", 1)[0]
+        if host == "mute.example.test":      # the proxy never answers the CONNECT
+            time.sleep(30)
+            return
+        if host == "down.example.test":
+            conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        if host == "stall.example.test":     # the TLS handshake never happens
+            time.sleep(30)
+            return
+        answer(tls.wrap_socket(conn, server_side=True), host)
+    except (OSError, ssl.SSLError, AttributeError, IndexError):
+        pass
+    finally:
+        conn.close()
+
+def answer(conn, host):
+    try:
+        lines = head(conn).split("\r\n")
+        path = lines[0].split()[1]
+        got = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        seen.append((host, path, got.get("x-api-key")))
+        if path in ("/drip-head", "/drip-body"):   # one byte at a time, for much longer than allowed
+            start = b"HTTP/1.1 200 X\r\nX-Slow: " if path == "/drip-head" else b"HTTP/1.1 200 X\r\n\r\n"
+            conn.sendall(start)
+            for _ in range(200):
+                time.sleep(0.1)
+                conn.sendall(b"a")
+            return
+        status, headers, data = ROUTES.get((host, path), (404, {}, b""))
+        headers = dict({"Content-Length": str(len(data)), "Connection": "close"}, **headers)
+        reply = "HTTP/1.1 %d X\r\n%s\r\n" % (status, "".join("%s: %s\r\n" % h for h in headers.items() if h[1] is not None))
+        conn.sendall(reply.encode() + data)
+    except (OSError, ssl.SSLError, AttributeError, IndexError):
+        pass
+    finally:
+        conn.close()
+
+listener = socket.create_server(("127.0.0.1", 0))
+def accept():
+    while True:
+        conn = listener.accept()[0]
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+threading.Thread(target=accept, daemon=True).start()
+
+API, FILES = "https://api.osskb.org", "https://files.example.test"
+# name: (what is hashed, extra fields of the match)
+CASES = {
+    "direct": (body("direct"), {"file_url": API + "/file_contents/direct"}),
+    "tar": (body("tar"), {"file_url": API + "/file_contents/denied", "url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/tar.c"}),
+    "zip": (body("zip"), {"url": FILES + "/dl/lib-1.0.zip", "file": "src/zip.c"}),
+    "link": (b"root", {"url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/link.c"}),
+    "repo": (body("repo"), {"purl": ["pkg:github/acme/repo"], "url": "https://github.com/acme/repo", "file": "src/repo.c"}),
+    "wrong": (body("wrong"), {"file_url": FILES + "/other"}),
+    "big": (body("big"), {"file_url": FILES + "/big"}),
+    "stream": (body("stream"), {"file_url": FILES + "/stream"}),
+    "hop": (body("hop"), {"file_url": FILES + "/hop"}),
+    "inside": (body("inside"), {"file_url": FILES + "/inside"}),
+    "plain": (body("plain"), {"file_url": FILES + "/plain"}),
+    "private": (body("private"), {"file_url": "https://private.example.test/f"}),
+    "loopback": (body("loopback"), {"file_url": "https://127.0.0.1:443/f"}),
+    "mapped": (body("mapped"), {"file_url": "https://[::ffff:169.254.169.254]/f"}),
+    "spelled": (body("spelled"), {"file_url": "https://0x7f.1/f"}),
+    "scheme": (body("scheme"), {"file_url": "file:///etc/passwd"}),
+    "broken": (body("broken"), {"file_url": FILES + "/broken"}),
+    "down": (body("down"), {"file_url": "https://down.example.test/f"}),
+    "nowhere": (body("nowhere"), {}),
+    "refused": (body("refused"), {"file_url": API + "/file_contents/denied"}),
+    "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
+                            "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
+    "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
+}
+raw = {}
+for name, (data, extra) in CASES.items():
+    m = {"id": "file", "matched": "100%", "lines": "all", "component": name, "version": "1.0",
+         "purl": ["pkg:x/" + name], "licenses": [{"name": "MIT"}], "file_hash": md5(data)}
+    m.update(extra)
+    raw["src/%s.c" % name] = [m]
+base = os.path.join(RUN, "og_1.0")
+json.dump(raw, open(base + "_vendored_raw.json", "w"))
+open(base + "_bom.json", "w").write('{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}')
+with open(base + "_vendored_review.json", "w") as fh:
+    subprocess.run([sys.executable, os.path.join(ROOT, "docker/lib/snippet-review.py"), "index",
+                    base + "_vendored_raw.json", "--root", WORK], check=True, stdout=fh)
+
+WRAP = """
+import runpy, socket, sys
+real = socket.getaddrinfo
+def offline(host, *a, **k):
+    if host in (None, "", "127.0.0.1", "0.0.0.0", "localhost"):
+        return real(host, *a, **k)
+    if host == "private.example.test":
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 443))]
+    if host in ("files.example.test", "down.example.test"):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+    raise socket.gaierror("no DNS in this test")
+socket.getaddrinfo = offline
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+def start(**extra):
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
+           and not k.startswith(("SCANOSS_", "BOMLENS_")) and k != "EXTERNAL_LOOKUP"}
+    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert, SCANOSS_API_KEY="stub-key",
+               HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], **extra)
+    proc = subprocess.Popen([sys.executable, "-c", WRAP, os.path.join(ROOT, "docker/web/server.py")],
+                            env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(WORK, "origin.log"), "a"))
+    web = "http://127.0.0.1:%d" % port
+    for _ in range(100):
+        try:
+            opener.open(web + "/capabilities").read()
+            break
+        except OSError:
+            time.sleep(0.1)
+    return proc, web
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def call(web, path, data=None, headers=None):
+    req = urllib.request.Request(web + path, data=data, headers=headers or {}, method="GET" if data is None else "POST")
+    try:
+        with opener.open(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+def origin(web, name, position=0, headers=None, **more):
+    ident = raw["src/%s.c" % name][0]["purl"][0] if "src/%s.c" % name in raw else "pkg:x/" + name
+    payload = dict({"item": ident, "file": position}, **more)
+    code, data = call(web, "/match-review/origin?id=og_1.0", json.dumps(payload).encode(), headers)
+    return code, json.loads(data)
+
+proc, web = start()
+try:
+    code, got = origin(web, "direct")
+    check("the original comes from file_url, with the service key", code == 200 and got["source"] == "file_url"
+          and got["text"] == body("direct").decode() and got["cached"] is False
+          and seen == [("api.osskb.org", "/file_contents/direct", "stub-key")], (code, got, seen))
+    count = len(seen)
+    code, got = origin(web, "direct")
+    check("a second request reads the copy in the run folder", code == 200 and got["cached"] is True
+          and got["text"] == body("direct").decode() and len(seen) == count, (code, got))
+    del seen[:]
+    code, got = origin(web, "tar")
+    check("a refused file_url falls back to the release archive", code == 200 and got["source"] == "archive"
+          and got["text"] == body("tar").decode(), (code, got))
+    check("the service key goes to the service only",
+          [k for h, _, k in seen] == ["stub-key", None], seen)
+    code, got = origin(web, "zip")
+    check("a zip archive is read too", code == 200 and got["source"] == "archive", (code, got))
+    code, got = origin(web, "repo")
+    check("a GitHub component falls back to the file at the version tag",
+          code == 200 and got["source"] == "repository" and got["text"] == body("repo").decode(), (code, got))
+    code, got = origin(web, "hop")
+    check("a redirect to a public https address is followed", code == 200 and got["text"] == body("hop").decode(), (code, got))
+    for name, status, want in (("wrong", 422, "hash_mismatch"), ("big", 422, "too_large"), ("stream", 422, "too_large"),
+                               ("link", 404, "not_found"), ("nowhere", 404, "not_found"), ("broken", 502, "upstream"),
+                               ("down", 502, "offline"), ("inside", 422, "blocked"), ("plain", 422, "blocked"),
+                               ("private", 422, "blocked"), ("loopback", 422, "blocked"), ("mapped", 422, "blocked"),
+                               ("scheme", 422, "blocked"), ("spelled", 422, "blocked"),
+                               ("refused", 502, "upstream"), ("gone", 404, "not_found"), ("badurl", 422, "blocked")):
+        code, got = origin(web, name)
+        check("%s: %d %s with a reason" % (name, status, want),
+              code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
+    del seen[:]
+    code, got = origin(web, "wrong", url=FILES + "/dl/hop.c", file_url=FILES + "/dl/hop.c")
+    check("an address in the request is not used", code == 422 and [p for _, p, _ in seen] == ["/other"], (code, got, seen))
+    codes = [origin(web, "nothing")[0], origin(web, "direct", 9)[0]]
+    check("an unknown item or file is 404", codes == [404, 404], codes)
+    codes = [origin(web, "direct", p)[0] for p in (-1, "0", True)]
+    codes.append(call(web, "/match-review/origin?id=og_1.0", b"{}")[0])
+    check("a request without an item and a file position is 400", codes == [400] * 4, codes)
+    codes = [origin(web, "direct", headers=h)[0] for h in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://evil.example"})]
+    check("another site and another origin are refused (403)", codes == [403, 403], codes)
+    codes = []
+    listed = call(web, "/results?id=og_1.0")[1].decode()
+    bundle = zipfile.ZipFile(io.BytesIO(call(web, "/download-all?id=og_1.0")[1])).namelist()
+    kept = [n for n in os.listdir(RUN) if n.endswith("_match_originals.json")]
+    codes += [call(web, "/file?id=og_1.0&name=" + n)[0] for n in kept]
+    check("the kept originals are not served, listed or bundled", set(codes) == {404}
+          and "og_1.0_%s_match_originals.json" % md5(body("direct")) in kept
+          and "_match_originals" not in listed + " ".join(bundle), (codes, listed, bundle))
+    code, data = call(web, "/match-review?id=og_1.0")
+    check("the queue the browser reads holds no file_url", code == 200 and b"file_contents" not in data, code)
+finally:
+    proc.terminate()
+    proc.wait()
+
+for name, env in (("BOMLENS_FETCH_ORIGINALS", {"BOMLENS_FETCH_ORIGINALS": "false"}),
+                  ("EXTERNAL_LOOKUP", {"EXTERNAL_LOOKUP": "false"})):
+    proc, web = start(**env)
+    try:
+        del seen[:]
+        code, got = origin(web, "zip" if name == "EXTERNAL_LOOKUP" else "repo")
+        kept = got.get("cached") is True
+        code2, got2 = origin(web, "nowhere")
+        check("%s=false fetches nothing; a kept copy is still shown" % name,
+              code == 200 and kept and code2 == 403 and got2["code"] == "disabled" and not seen, (code, got, code2, got2, seen))
+    finally:
+        proc.terminate()
+        proc.wait()
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("match_origin", os.path.join(ROOT, "docker/lib/match-origin.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+private = ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+           "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "2002:a00:1::", "64:ff9b::7f00:1", "not-an-address"]
+check("only public addresses pass", not any(map(mod.public_address, private))
+      and mod.public_address("8.8.8.8") and mod.public_address("2606:4700::1111"), [a for a in private if mod.public_address(a)])
+def result(fn):
+    try:
+        return fn()
+    except mod.OriginError as err:
+        return err.code
+
+# proxy: a name this machine cannot resolve goes to the proxy only when it is a known public host
+real_dns, real_connect = socket.getaddrinfo, socket.create_connection
+def no_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    raise socket.gaierror("no DNS in this test")
+def public_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 443))]
+socket.getaddrinfo = no_dns
+os.environ.update(HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], SSL_CERT_FILE=cert)
+for name in ("NO_PROXY", "no_proxy", "https_proxy"):
+    os.environ.pop(name, None)
+
+def passes(host, **env):
+    with mod.Guard() as guard:
+        return result(lambda: mod.check_url("https://%s/f" % host, guard, env) and "passed")
+
+inside = ["intranet", "db.svc", "api.ns.svc.cluster.local", "vault.service.consul", "build.corp", "unknown.example.com",
+          "metadata.google.internal"]
+outside = ["raw.githubusercontent.com", "github.com", "api.osskb.org", "registry.npmjs.org"]
+got = {h: passes(h) for h in inside + outside}
+got["own"] = passes("scan.example.com", SCANOSS_API_URL="https://scan.example.com/api")
+check("behind a proxy an unresolved name must be a known public host or the match service",
+      all(got[h] == "blocked" for h in inside) and all(got[h] == "passed" for h in outside + ["own"]), got)
+
+# a key must not follow a redirect away from the service
+socket.getaddrinfo = public_dns
+del seen[:]
+match = {"hash": md5(body("hop")), "file_url": API + "/file_contents/redirect"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key"})[0]
+check("the key goes to the service and not to where it redirects", data == body("hop")
+      and seen == [("api.osskb.org", "/file_contents/redirect", "stub-key"),
+                   ("files.example.test", "/dl/hop.c", None)], seen)
+
+# one deadline for the whole request, whatever is slow
+mod.DEADLINE = 1.5
+def timed(url, **more):
+    start = time.monotonic()
+    code = result(lambda: mod.fetch(dict({"hash": md5(b"x"), "file_url": url}, **more), {})[0])
+    return code, round(time.monotonic() - start, 1)
+for label, url in (("headers", FILES + "/drip-head"), ("body", FILES + "/drip-body"),
+                   ("handshake", "https://stall.example.test/f"), ("proxy CONNECT", "https://mute.example.test/f")):
+    if "example.test" in url and not url.startswith(FILES):
+        socket.getaddrinfo = public_dns
+    code, took = timed(url)
+    check("a slow %s is cut off at the deadline" % label, code == "upstream" and took < 4, (code, took))
+
+def hung_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    time.sleep(10)
+    raise socket.gaierror()
+socket.getaddrinfo = hung_dns
+code, took = timed(FILES + "/other")
+check("a resolver that hangs is cut off at the deadline", code == "upstream" and took < 4, (code, took))
+socket.getaddrinfo = public_dns
+
+# waiting for a slot is bounded, and nothing is done for a client that left
+mod.DEADLINE, mod.SLOT_WAIT = 30, 0.5
+mod._SLOTS.acquire(), mod._SLOTS.acquire()
+code, took = timed(FILES + "/other")
+check("waiting for a download slot is bounded", code == "busy" and took < 4, (code, took))
+del seen[:]
+mod.SLOT_WAIT = 30
+start = time.monotonic()
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": FILES + "/other"}, {},
+                                gone=lambda: time.monotonic() - start > 0.3))
+check("a request whose client left stops waiting for a slot", code == "busy"
+      and time.monotonic() - start < 4 and not seen, (code, seen))
+mod._SLOTS.release(), mod._SLOTS.release()
+start = time.monotonic()
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": FILES + "/drip-body"}, {},
+                                gone=lambda: time.monotonic() - start > 0.5))
+check("a download stops when its client leaves, and its slot is free again", code == "upstream"
+      and time.monotonic() - start < 4 and mod._SLOTS._value == 2, (code, mod._SLOTS._value))
+
+# the same content is downloaded once, however many ask at once
+cache_dir = os.path.join(WORK, "kept")
+os.makedirs(cache_dir)
+cache = os.path.join(cache_dir, "p_1" + mod.CACHE_SUFFIX)
+del seen[:]
+match = {"hash": md5(body("direct")), "file_url": API + "/file_contents/direct"}
+got = []
+threads = [threading.Thread(target=lambda: got.append(mod.original(match, cache, {}))) for _ in range(6)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+check("concurrent requests for one content share a single download", len(got) == 6 and len(seen) == 1
+      and [g[2] for g in got].count(False) == 1 and not mod._KEY_LOCKS
+      and os.listdir(cache_dir) == ["p_1_%s_match_originals.json" % match["hash"]], (len(seen), got[:2]))
+
+# without a proxy the connection goes to the address that was checked
+for name in ("HTTPS_PROXY",):
+    os.environ.pop(name, None)
+direct = socket.create_server(("127.0.0.1", 0))
+def direct_accept():
+    while True:
+        conn = direct.accept()[0]
+        try:
+            answer(tls.wrap_socket(conn, server_side=True), "files.example.test")
+        except (OSError, ssl.SSLError):
+            pass
+        conn.close()
+threading.Thread(target=direct_accept, daemon=True).start()
+dialled, asked = [], []
+def to_stub(address, *a, **k):
+    dialled.append(address)
+    return real_connect(("127.0.0.1", direct.getsockname()[1]), *a, **k)
+def counted_dns(host, *a, **k):
+    if host != "127.0.0.1":
+        asked.append(host)
+    return public_dns(host, *a, **k)
+socket.getaddrinfo, socket.create_connection = counted_dns, to_stub
+data = result(lambda: mod.fetch({"hash": md5(body("hop")), "file_url": FILES + "/dl/hop.c"}, {})[0])
+check("a direct connection dials the checked address and never resolves the name again", data == body("hop")
+      and dialled == [(PUBLIC, 443)] and asked == ["files.example.test"], (data, dialled, asked))
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": "https://other.example.test/f"}, {}))
+check("a certificate for another name is refused", code == "upstream", code)
+socket.getaddrinfo, socket.create_connection = real_dns, real_connect
+
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": " "}, {}))
+check("a blank file_url is no place to get the original from", code == "not_found", code)
+
+# bombs
+bomb = zipped([("a/x.c", b"\0" * (64 << 20))])
+check("a zip member far over the size limit is not unpacked",
+      len(bomb) < 1 << 20 and result(lambda: mod.from_archive(bomb, "a.zip", "x.c", md5(b"x"))) == "too_large", len(bomb))
+mod.MAX_MEMBERS = 1000
+many = zipped([("a/%d" % i, b"") for i in range(1001)])
+check("a zip with too many files is given up", result(lambda: mod.from_archive(many, "a.zip", "x.c", md5(b"x"))) == "too_large")
+mod.MAX_UNPACKED = 1 << 20
+try:
+    mod.from_archive(tgz([("a/big", b"\0" * (2 << 20)), ("a/x.c", b"x")]), "a.tar.gz", "x.c", md5(b"x"))
+    result = "read"
+except mod.OriginError as err:
+    result = err.code
+check("an archive that expands over the limit is given up", result == "too_large", result)
+PY
+mr_report < <(python3 -I "$WORK/origin.py" "$ROOT_DIR" "$WORK" 2>"$WORK/origin.err" || echo "no|the original fetch checks stopped early|$(tail -3 "$WORK/origin.err" | tr '\n' ' ')")
+
+# A failed count: remembered only when the script itself refused, never run
+# twice at once, and never replaced after an apply by the numbers from before it.
+mkdir -p "$WORK/counts/c_1.0"
+cp "$MD/md_1.0_vendored_raw.json" "$WORK/counts/c_1.0/c_1.0_vendored_raw.json"
+if SBOM_OUTPUT_DIR="$WORK/counts" python3 -I - "$ROOT_DIR" 2>"$WORK/counts.log" <<'PY'
+import os, sys, threading, time
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+run = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "c_1.0")
+raw = os.path.join(run, "c_1.0_vendored_raw.json")
+review = server._match_review()
+real, calls = review.count_matches, []
+
+def slow(*a, **k):
+    calls.append(1)
+    time.sleep(0.2)
+    return real(*a, **k)
+
+def broken(*a, **k):
+    raise OSError("busy")
+
+review.count_matches = broken
+assert server.match_counts(raw) is None and raw not in server._MATCH_COUNTS_CACHE
+review.count_matches = slow
+got = []
+threads = [threading.Thread(target=lambda: got.append(server.match_counts(raw))) for _ in range(4)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+assert len(calls) == 1 and all(g and g["decide"] == 1 for g in got), (calls, got)
+
+review.count_matches = broken
+kept = os.path.join(run, "c_1.0_match_counts.json")
+assert server.keep_match_counts(raw, raw, kept, kept + ".tmp") is None
+assert server.applied_match_counts("c_1.0", raw) == (True, None)
+review.count_matches = real
+assert server.applied_match_counts("c_1.0", raw) == (True, None)
+PY
+then pass "a failed count is retried, run once at a time, and never shown as the numbers from before an apply"
+else fail "match count failure handling" "$(tail -5 "$WORK/counts.log")"; fi
+
+# A scan with more components than /scan carries: file entries come first in such
+# an SBOM, and the packages must not be the ones left out.
+mkdir -p "$OUT/many_1.0"
+python3 - "$OUT/many_1.0" <<'PY'
+import json, sys
+files = [{"type": "file", "name": "/usr/share/f%d" % i} for i in range(2500)]
+libs = [{"type": "library", "name": "lib%d" % i, "version": "1.0", "purl": "pkg:deb/debian/lib%d@1.0" % i} for i in range(2100)]
+last = [{"type": "library", "name": "openssl", "version": "3.0.0", "purl": "pkg:deb/debian/openssl@3.0.0"},
+        {"type": "application", "name": "telcod", "version": "3.2.1",
+         "properties": [{"name": "bomlens:declared", "value": "true"}, {"name": "bomlens:origin", "value": "first-party"}]}]
+json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": files + libs + last},
+          open(sys.argv[1] + "/many_1.0_bom.json", "w"))
+json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-2024-1", "PkgName": "openssl", "InstalledVersion": "3.0.0",
+    "PkgIdentifier": {"PURL": "pkg:deb/debian/openssl@3.0.0"}, "Severity": "HIGH"}]}]},
+          open(sys.argv[1] + "/many_1.0_security.json", "w"))
+PY
+many=$(curl -fsS "$BASE/scan?id=many_1.0" 2>/dev/null | python3 -c "
+import json, sys
+s = json.load(sys.stdin)['sbom']; r = s['componentList']
+print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]))" 2>&1)
+[ "$many" = "4602 2000 True 0 ['openssl', 'telcod']" ] \
+    && pass "a cut component list holds no file while a package is left out, and starts with the vulnerable and declared ones" \
+    || fail "cut component list" "$many"
+many=$(curl -fsS "$BASE/components?id=many_1.0" 2>/dev/null | python3 -c "
+import json, sys
+s = json.load(sys.stdin); r = s['componentList']
+print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]), r[-1]['type'])" 2>&1)
+[ "$many" = "4602 4602 False 2500 ['openssl', 'telcod'] file" ] \
+    && pass "GET /components returns every component" || fail "GET /components" "$many"
+many=$(python3 - "$BASE" <<'PY' 2>&1
+import json, sys, urllib.request
+get = lambda path: json.load(urllib.request.urlopen(sys.argv[1] + path))
+short, full = get("/scan?id=many_1.0")["sbom"]["componentList"], get("/components?id=many_1.0")["componentList"]
+print(short == full[:2000], [c["name"] for c in short[:4]])
+PY
+)
+[ "$many" = "True ['openssl', 'telcod', 'lib0', 'lib1']" ] \
+    && pass "the cut list is the start of the whole one, row by row" || fail "order of the two lists" "$many"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=../etc") $(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=none_9.9")" = "400 404" ] \
+    && pass "GET /components refuses a bad id and an unknown scan" || fail "GET /components errors"
+
+# A long list with entries no component can be: what is counted, listed and
+# called truncated is the same set, whatever the malformed entry is.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/malformed.log" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+libs = [{"type": "library", "name": "lib%d" % i, "version": "1.0"} for i in range(2000)]
+def scan(name, extra):
+    os.makedirs(os.path.join(sys.argv[2], name), exist_ok=True)
+    path = os.path.join(sys.argv[2], name, name + "_bom.json")
+    json.dump({"bomFormat": "CycloneDX", "components": libs + extra}, open(path, "w"))
+    s, row = server.sbom_summary(name), next(x for x in server.list_scans() if x["id"] == name)
+    return s["components"], len(s["componentList"]), s["truncated"], row["components"]
+for bad in (42, "x", None, [], True):
+    assert scan("odd_1.0", [bad]) == (2000, 2000, False, 2000), bad
+for bad in ({"name": "x", "properties": [{"name": [], "value": "true"}]}, {"name": "x", "properties": [{"name": "bomlens:eol", "value": {}}]},
+            {"name": 7, "version": [], "purl": {}, "type": ["file"], "bom-ref": {}, "licenses": [{"license": {"id": []}}]}):
+    assert scan("odd_1.0", [bad]) == (2001, 2000, True, 2001), bad
+PY
+then pass "malformed components are not counted, listed or called truncated, and stop nothing"
+else fail "malformed components in a long list" "$(tail -3 "$WORK/malformed.log")"; fi
+rm -rf "$OUT/odd_1.0"
+
+# The whole list is built once per state of the files it comes from, also when
+# requests for it come together. Two scans are kept, up to a number of bytes, and
+# the list of one scan does not wait for that of another.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/allcomp.log" <<'PY'
+import json, os, sys, threading
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+def write(name, n):
+    os.makedirs(os.path.join(sys.argv[2], name), exist_ok=True)
+    json.dump({"bomFormat": "CycloneDX", "components": [{"type": "library", "name": "l%d" % i} for i in range(n)]},
+              open(os.path.join(sys.argv[2], name, name + "_bom.json"), "w"))
+built, real = [], server.sbom_summary
+server.sbom_summary = lambda run_id, *a: built.append(run_id) or real(run_id, *a)
+for name in ("la_1.0", "lb_1.0", "lc_1.0"):
+    write(name, 3)
+threads = [threading.Thread(target=server.all_components, args=("la_1.0",)) for _ in range(6)]
+[t.start() for t in threads]; [t.join() for t in threads]
+assert built == ["la_1.0"], built
+write("la_1.0", 44)
+assert json.loads(server.all_components("la_1.0"))["components"] == 44
+json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-1", "PkgName": "l1", "Severity": "HIGH"}]}]},
+          open(os.path.join(sys.argv[2], "la_1.0", "la_1.0_security.json"), "w"))
+assert b'"vulnCount": 1' in server.all_components("la_1.0")
+server.all_components("lb_1.0"); server.all_components("lc_1.0")
+assert list(server._ALL_COMPONENTS) == ["lb_1.0", "lc_1.0"], list(server._ALL_COMPONENTS)
+# Another file of the same size and time in the SBOM's place.
+path = os.path.join(sys.argv[2], "lb_1.0", "lb_1.0_bom.json")
+st, text = os.stat(path), open(path).read()
+open(path + ".new", "w").write(text.replace('"l0"', '"m0"'))
+os.utime(path + ".new", ns=(st.st_atime_ns, st.st_mtime_ns))
+os.replace(path + ".new", path)
+assert b'"m0"' in server.all_components("lb_1.0")
+# Past the byte limit the older answer goes; one larger than the limit is not kept.
+sizes = {n: len(server.all_components(n)) for n in ("lb_1.0", "lc_1.0")}
+server._ALL_COMPONENTS_MAX_BYTES = sizes["lb_1.0"] + sizes["lc_1.0"] - 1
+server._ALL_COMPONENTS.clear()
+server.all_components("lb_1.0"); server.all_components("lc_1.0")
+assert list(server._ALL_COMPONENTS) == ["lc_1.0"], list(server._ALL_COMPONENTS)
+assert len(server.all_components("la_1.0")) > sizes["lb_1.0"] + sizes["lc_1.0"]
+assert "la_1.0" not in server._ALL_COMPONENTS
+# While one scan's list is being built, another's is answered.
+building, go_on = threading.Event(), threading.Event()
+def slow(run_id, *a):
+    if run_id == "la_1.0":
+        building.set()
+        go_on.wait(20)
+    return real(run_id, *a)
+server.sbom_summary = slow
+first = threading.Thread(target=server.all_components, args=("la_1.0",)); first.start()
+assert building.wait(10)
+other = threading.Thread(target=server.all_components, args=("lb_1.0",)); other.start()
+other.join(10)
+waited = other.is_alive()
+go_on.set(); first.join(); other.join()
+assert not waited, "one scan's list waits for another's"
+for n in range(100):
+    assert server.all_components("none%d_1.0" % n) is None
+assert not server._MATCH_LOCKS, len(server._MATCH_LOCKS)
+PY
+then pass "the whole list is built once until its files change or are replaced, two are kept within the byte limit, scans do not wait for each other, and no lock stays behind"
+else fail "whole component list reuse" "$(tail -3 "$WORK/allcomp.log")"; fi
+rm -rf "$OUT/la_1.0" "$OUT/lb_1.0" "$OUT/lc_1.0"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

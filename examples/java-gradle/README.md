@@ -1,6 +1,6 @@
 # Java Gradle Example
 
-> **English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](../../docs/start/first-scan.md) and the [usage guide](../../docs/reference/cli.md).
+**English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/) and the [usage guide](https://sktelecom.github.io/bomlens/reference/cli/).
 
 This example demonstrates SBOM generation for Java projects using Gradle.
 
@@ -20,18 +20,18 @@ This example demonstrates SBOM generation for Java projects using Gradle.
 
 ## Generate SBOM
 
-> **Windows**: `scan-sbom.sh` 대신 `..\..\scripts\scan-sbom.bat`를 실행하세요(Git Bash 필요). 명령줄 없이 쓰려면 `scripts\sbom-ui.bat`을 더블클릭 — [시작하기](../../docs/start/first-scan.ko.md) 참고.
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/java-gradle
-../../scripts/scan-sbom.sh --project "JavaGradle" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "JavaGradle" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output
 
 The scan writes its outputs into a `JavaGradle_1.0.0/` folder. The main SBOM, `JavaGradle_1.0.0/JavaGradle_1.0.0_bom.json`, contains:
-- ~18-28 total components (including transitive dependencies)
-<!-- expected-components: 18-28 -->
+- ~11-16 total components (the runtime classpath, transitive dependencies included; test-only dependencies such as JUnit are left out)
+<!-- expected-components: 11-16 -->
 - Guava and its dependencies
 - Jackson core, annotations, databind
 - SLF4J and Logback

@@ -20,19 +20,11 @@
  * ------------------------------------------------------------------------- */
 
 @layer base {
-  /* The CJK member of the sans stack (tailwind.config.ts). Korean keeps
-   * Pretendard; Traditional Chinese swaps in Noto Sans TC so ideographs do
-   * not render with Pretendard's Korean-style Hanja forms. i18n.ts keeps
-   * <html lang> in sync with the active language. */
   :root {
-    --font-cjk: "Pretendard Variable";
-  }
-  html[lang="zh-TW"] {
-    --font-cjk: "Noto Sans TC";
-  }
-
-  :root {
-    --background: 0 0% 98%; /* #fafafa */
+    /* Page, card, popover and muted follow Primer's light theme
+     * (--bgColor-default #ffffff, --bgColor-muted #f6f8fa), so Tailwind
+     * screens and Primer components sit on the same layers. */
+    --background: 0 0% 100%; /* #ffffff, Primer --bgColor-default */
     --foreground: 240 6% 10%; /* #18181b warm near-black */
 
     --card: 0 0% 100%;
@@ -40,7 +32,7 @@
     --popover: 0 0% 100%;
     --popover-foreground: 240 6% 10%;
 
-    --muted: 240 5% 96%; /* #f4f4f5 */
+    --muted: 210 29% 97%; /* #f6f8fa, Primer --bgColor-muted */
     --muted-foreground: 240 4% 44%; /* #6c6c75 — ≥4.6:1 on both background and muted (was 46%, a 4.49 knife-edge) */
 
     --border: 240 5% 91%; /* #e5e5ea */
@@ -49,33 +41,45 @@
     --primary: 240 6% 10%; /* #18181b */
     --primary-foreground: 0 0% 98%;
 
-    --secondary: 240 5% 96%;
+    /* Fill of a chosen segment or chip (filters, list or by-package, graph or
+     * tree). In light it is the near-black primary. In dark it is a quieter
+     * raised grey instead of the near-white primary, which made a filter the
+     * brightest thing on the screen (a secondary-container style fill). */
+    --selected: 240 6% 10%;
+    --selected-foreground: 0 0% 98%;
+
+    --secondary: 210 29% 97%; /* #f6f8fa, the muted layer */
     --secondary-foreground: 240 6% 10%;
-    --accent: 240 5% 96%;
+    --accent: 210 29% 97%; /* #f6f8fa: hover fills sit on the muted layer too */
     --accent-foreground: 240 6% 10%;
 
     --destructive: 0 72% 51%; /* ~#dc2626 — aligns with risk-critical */
     --destructive-foreground: 0 0% 98%;
 
-    --ring: 240 6% 10%;
+    /* Keyboard focus is the one place the brand colour is a state marker. A
+     * selected control is drawn with a fill and a dark border instead, so the
+     * two can never be confused (they used to share the same dark ring). Navy
+     * #1d4ed8 is 6.4:1 on the page and 6.7:1 on the card, above the 3:1
+     * non-text floor. */
+    --ring: 224.3 76.3% 48%; /* #1d4ed8 */
 
-    /* Brand — SKT accent (SK Red #EA002C primary, SK Orange #F47725 secondary).
-     * Used for active navigation, selection/focus accents and primary calls to
-     * action. Stored as HSL triplets so `bg-brand/10`, `text-brand` etc. compose.
-     * Neutral `--primary` (near-black) is intentionally left untouched so the
-     * existing UI keeps working while the new shell adopts the brand accent. */
-    --brand: 349 100% 46%; /* SK Red #EA002C */
+    /* Brand: BomLens navy (#1d4ed8). Scope: the primary action button, links,
+     * the logo and focus marks. NOT data: no graph node, badge, chart fill or
+     * active-menu fill (token-lint checks the graph and the badges). Red is
+     * reserved for Critical, errors and failures (the danger role), so the
+     * brand never reads as a problem. Stored as HSL triplets so `bg-brand/10`,
+     * `text-brand` etc. compose. Neutral `--primary` (near-black) is
+     * intentionally left untouched. The Primer accent and primary-button
+     * variables are mapped onto these in src/primer.css. */
+    --brand: 224.3 76.3% 48%; /* #1d4ed8, white label 6.7:1 */
     --brand-foreground: 0 0% 100%;
-    /* Brand red as TEXT on the page surface. Separate from --brand because
-     * that one is also a solid fill (the New scan pill) whose white label
-     * needs it dark — so it cannot be lightened for dark mode, and a badge
-     * using it directly fell to 3.74:1 there, under the 4.5:1 AA floor.
-     * Chosen against the surface these actually sit on: a bg-brand/10 tint
-     * over the CARD, not over the page. Measured on the live UI, the badge
-     * composites to rgb(253, 229.5, 233.8) in light and rgb(47.8, 24.3,
-     * 30.4) in dark, where the old value scored 3.87 and 3.57. */
-    --brand-strong: 349 100% 38%;
-    --brand-accent: 24 90% 55%; /* SK Orange #F47725 */
+    /* Brand as TEXT (links). Separate from --brand because that one is also a
+     * solid fill (the primary button) whose white label needs it dark, so it
+     * cannot be lightened for dark mode. */
+    --brand-strong: 224.3 76.3% 48%; /* #1d4ed8, 6.4:1 on the page, 6.7:1 on the card */
+    /* Hover and pressed fill of the primary button: darker, so the white label
+     * gains contrast instead of losing it. */
+    --brand-hover: 225.9 70.7% 40.2%; /* #1e40af, white label 8.7:1 */
 
     /* Sidebar surface — a hair off the canvas so the rail reads as its own
      * plane (Google AI Studio shell language). */
@@ -84,6 +88,46 @@
     --sidebar-border: 240 5% 91%;
 
     --radius: 0.375rem;
+
+    /* Type scale: eight roles, each a size and a line height. Components name the
+     * role (text-body-sm), never a pixel value; token-lint rejects text-[Npx]
+     * and the old Tailwind names (text-xs ...). Sizes are rem so the user's
+     * browser font setting still scales them. Line heights are unitless-safe
+     * rem pairs; Pretendard (Korean) is set at the same height as Inter, and
+     * 20px leading on 14px text (1.43) keeps Hangul rows from touching.
+     *   display   page title (h1)                       30px / 36px
+     *   title     section title, large stat             20px / 28px
+     *   heading   card title, metric value              18px / 28px
+     *   body      reading text, dialog title            16px / 24px
+     *   body-sm   descriptions, hints, table cells      14px / 20px
+     *   label     badges, chips, table headers, meta    12px / 16px
+     *   caption   keycap, rail group title, tiny meta   11px / 16px
+     *   mono      code, identifiers, hashes             12px / 16px
+     * The --font-size-* values are exported to bomlens-tokens.css; the line
+     * heights stay here (they are not colours or sizes the other surfaces read). */
+    --font-size-display: 1.875rem;
+    --font-size-title: 1.25rem;
+    --font-size-heading: 1.125rem;
+    --font-size-body: 1rem;
+    --font-size-body-sm: 0.875rem;
+    --font-size-label: 0.75rem;
+    --font-size-caption: 0.6875rem;
+    --font-size-mono: 0.75rem;
+    --line-height-display: 2.25rem;
+    --line-height-title: 1.75rem;
+    --line-height-heading: 1.75rem;
+    --line-height-body: 1.5rem;
+    --line-height-body-sm: 1.25rem;
+    --line-height-label: 1rem;
+    --line-height-caption: 1rem;
+    --line-height-mono: 1rem;
+
+    /* Spacing: Tailwind's 4px scale is kept as is. The steps a layout uses are
+     * 4, 8, 12, 16, 24, 32 and 48px (p-1, p-2, p-3, p-4, p-6, p-8, p-12): 4 and 8
+     * inside a control, 12 between a label and its field, 16 inside a card, 24
+     * between cards, 32 and 48 around a page section. Half steps (0.5, 1.5, 2.5)
+     * are for icon and badge padding only. Table rows are 32px (dense) or 40px
+     * (regular). Nothing enforces this: it is a convention, not a lint rule. */
 
     --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.04);
     --shadow-md: 0 2px 8px -2px rgb(0 0 0 / 0.08), 0 1px 2px 0 rgb(0 0 0 / 0.04);
@@ -94,135 +138,279 @@
     --duration-slow: 250ms;
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-    /* Risk severity — domain meaning fixed (shared with portal). */
-    --risk-critical: 220 38 38;
-    --risk-high: 234 88 12;
-    --risk-medium: 202 138 4;
-    --risk-low: 37 99 235;
-    --risk-info: 113 113 122;
-
-    /* Success and warning — the two state colours that were spelled out as
-     * palette literals in components. Channels, like the risk tokens, so that
-     * the existing alpha modifiers (`/10`, `/60`) keep working.
+    /* Colour roles. Seven meanings, four shades each, one scheme for the whole UI:
+     *   fg        the colour a label is written in (>= 4.5:1, AA, on its own
+     *             muted surface, on the card and on the page; ratios below)
+     *   muted     the pale opaque surface a badge or callout sits on
+     *   emphasis  the saturated fill of a bar, dot or marker (not for text)
+     *   border    the outline of a callout or chip
+     * danger = critical, severe = high, attention = medium and caution,
+     * low = low severity, info = informational, success = resolved or passing,
+     * neutral = unknown or not applicable.
      *
-     * Three shades each because the components need three distinct jobs, not
-     * one: the foreground a label is written in, the solid a bar or dot is
-     * filled with, and the tinted surface a badge or card sits on. Collapsing
-     * them would change the rendering. */
-    --success: 4 120 87; /* emerald-700 */
-    --success-solid: 16 185 129; /* emerald-500 */
-    --success-surface: 209 250 229; /* emerald-100 */
+     * Low is cyan (#0891b2, the value BomLens Portal uses), not blue: a blue
+     * Low sat next to the navy accent and read as a link or the primary action.
+     *
+     * Channels ("234 88 12"), not colours, so rgb(var(--x) / <alpha>) composes
+     * and DependencyGraph can convert them for the canvas. Keep that form.
+     *
+     * The brand colour is deliberately NOT a role. It marks the primary action,
+     * links, the logo and the keyboard focus ring only, so it is never read as
+     * data. token-lint enforces that for the graph and for badges.
+     *
+     * Ratios come from the WCAG relative-luminance formula. muted is the
+     * emphasis colour at 12% over the white card (16% over the dark card in the
+     * .dark block). */
+    --role-danger-fg: 185 28 28; /* 5.4:1 on muted, 6.5:1 on card, 6.2:1 on page */
+    --role-danger-muted: 251 229 229; /* emphasis at 12% over the card */
+    --role-danger-emphasis: 220 38 38; /* 4.8:1 on card (fills, bars) */
+    --role-danger-border: 239 157 157;
 
-    --warning: 120 53 15; /* amber-900 */
-    --warning-solid: 245 158 11; /* amber-500 */
-    --warning-border: 252 211 77; /* amber-300 */
-    --warning-surface: 255 251 235; /* amber-50 */
+    --role-severe-fg: 154 52 18; /* 6.3:1 on muted, 7.3:1 on card, 7.0:1 on page */
+    --role-severe-muted: 252 235 226; /* emphasis at 12% over the card */
+    --role-severe-emphasis: 234 88 12; /* 3.6:1 on card (fills, bars) */
+    --role-severe-border: 246 180 146;
 
-    /* Severity label colours. The risk tokens above are the hue a bar or a tint
-     * is filled with; these are the darker cut of the same hue that a label can
-     * be written in and still meet contrast on the tint. Two tokens per severity
-     * rather than one because a fill and a label have different jobs: the fill
-     * at label darkness is a heavy block, and the label at fill lightness fails
-     * contrast. */
-    --risk-critical-fg: 185 28 28; /* red-700 */
-    --risk-high-fg: 154 52 18; /* orange-800 */
-    --risk-medium-fg: 133 77 14; /* yellow-800 */
-    --risk-low-fg: 29 78 216; /* blue-700 */
-    --risk-info-fg: 71 85 105; /* slate-600 */
+    --role-attention-fg: 133 77 14; /* 6.1:1 on muted, 6.9:1 on card, 6.6:1 on page */
+    --role-attention-muted: 247 240 225; /* emphasis at 12% over the card */
+    --role-attention-emphasis: 190 129 3; /* 3.3:1 on card, 3.2:1 on page, 3.0:1 on muted (fills, bars) */
+    --role-attention-border: 231 202 142;
+
+    --role-low-fg: 21 94 117; /* #155e75; 6.3:1 on muted, 7.3:1 on card, 7.3:1 on page */
+    --role-low-muted: 225 242 246; /* emphasis at 12% over the card */
+    --role-low-emphasis: 8 145 178; /* #0891b2; 3.7:1 on card, 3.4:1 on the muted layer (fills, bars) */
+    --role-low-border: 144 205 220;
+
+    --role-info-fg: 29 78 216; /* 5.7:1 on muted, 6.7:1 on card, 6.4:1 on page */
+    --role-info-muted: 229 236 253; /* emphasis at 12% over the card */
+    --role-info-emphasis: 37 99 235; /* 5.2:1 on card (fills, bars) */
+    --role-info-border: 157 185 246;
+
+    --role-success-fg: 6 95 70; /* 6.9:1 on muted, 7.7:1 on card, 7.4:1 on page */
+    --role-success-muted: 226 243 238; /* emphasis at 12% over the card */
+    --role-success-emphasis: 10 155 110; /* 3.5:1 on card, 3.4:1 on page, 3.2:1 on muted (fills, bars) */
+    --role-success-border: 147 224 198;
+
+    --role-neutral-fg: 63 63 70; /* 9.0:1 on muted, 10.4:1 on card, 10.0:1 on page */
+    --role-neutral-muted: 238 238 239; /* emphasis at 12% over the card */
+    --role-neutral-emphasis: 113 113 122; /* 4.8:1 on card (fills, bars) */
+    --role-neutral-border: 191 191 195;
+
+    /* Category palette for classifications that are not severities (the licence
+     * tiers), kept muted:
+     *   weak-copyleft olive 65, strong-copyleft violet 280, network-copyleft
+     *   magenta 328, review-needed brown 28; permissive and uncategorized take
+     *   the neutral grey of role-neutral, as a tier that needs no attention
+     *   draws none, and permissive's fill is the quieter grey so the two stay
+     *   apart in a bar (which also leaves a gap between segments). Weak copyleft moved off indigo, which read as the navy
+     *   accent (--brand).
+     * The three copyleft tiers used to sit 25 to 30 degrees apart (265, 290,
+     * 320) and read as one purple; they are now 48 to 50 degrees apart. They
+     * stay off the alarm hues (red, orange, yellow), the low cyan and the info blue, so a
+     * licence row never reads as a finding, and the tier is also carried by a
+     * marker shape and its name, so colour is never the only signal. Same four
+     * shades and the same contrast rules as the roles. Ratios (WCAG relative
+     * luminance): every fg is at least 4.5:1 and every emphasis fill at least
+     * 3:1 on the card, the page and the muted surface in both themes, as
+     * npm run token:contrast checks. */
+    --cat-permissive-fg: 63 63 70; /* the role-neutral shades, a lighter fill */
+    --cat-permissive-muted: 238 238 239;
+    --cat-permissive-emphasis: 136 136 144; /* lighter than uncategorized (role-neutral) */
+    --cat-permissive-border: 191 191 195;
+
+    --cat-weak-fg: 74 80 20; /* olive */
+    --cat-weak-muted: 240 242 226; /* emphasis at 12% over the card */
+    --cat-weak-emphasis: 112 121 28; /* fills, bars */
+    --cat-weak-border: 196 202 146;
+
+    --cat-strong-fg: 82 40 103; /* 9.6:1 on muted, 11.3:1 on card, 10.8:1 on page */
+    --cat-strong-muted: 241 234 244; /* emphasis at 12% over the card */
+    --cat-strong-emphasis: 137 78 166; /* 5.7:1 on card (fills, bars) */
+    --cat-strong-border: 202 175 215;
+
+    --cat-network-fg: 107 36 74; /* 9.0:1 on muted, 10.6:1 on card, 10.2:1 on page */
+    --cat-network-muted: 244 233 239; /* emphasis at 12% over the card */
+    --cat-network-emphasis: 167 68 121; /* 5.6:1 on card (fills, bars) */
+    --cat-network-border: 215 171 195;
+
+    --cat-review-fg: 80 60 43; /* 8.9:1 on muted, 10.4:1 on card, 9.9:1 on page */
+    --cat-review-muted: 240 237 234; /* emphasis at 12% over the card */
+    --cat-review-emphasis: 131 106 84; /* 5.1:1 on card (fills, bars) */
+    --cat-review-border: 199 188 178;
+
+    /* Legacy names, kept as aliases of the roles so existing call sites keep
+     * working. New code should name the role directly. The alias lives in :root
+     * only: the roles change under .dark and the alias follows them. */
+    --risk-critical: var(--role-danger-emphasis);
+    --risk-high: var(--role-severe-emphasis);
+    --risk-medium: var(--role-attention-emphasis);
+    --risk-low: var(--role-low-emphasis);
+    --risk-info: var(--role-neutral-emphasis);
+    --risk-critical-fg: var(--role-danger-fg);
+    --risk-high-fg: var(--role-severe-fg);
+    --risk-medium-fg: var(--role-attention-fg);
+    --risk-low-fg: var(--role-low-fg);
+    --risk-info-fg: var(--role-neutral-fg);
+
+    --success: var(--role-success-fg);
+    --success-solid: var(--role-success-emphasis);
+    --success-surface: var(--role-success-muted);
+
+    --warning: var(--role-attention-fg);
+    --warning-solid: var(--role-attention-emphasis);
+    --warning-border: var(--role-attention-border);
+    --warning-surface: var(--role-attention-muted);
 
     /* Syntax colours for the source viewer. Its own small palette rather than
-     * borrowed severity hues: a keyword is not a warning, and reusing the risk
-     * colours here would make a Python file look like a findings list. Each is
+     * borrowed severity hues: a keyword is not a warning. Red is kept for danger, so
+     * keywords take the accent navy and no code colour is red. Each is
      * checked against the surface it is read on (ratios in the comments). */
-    --code-keyword: 207 34 46; /* 5.36:1 on white */
-    --code-string: 10 48 105; /* 12.81:1 */
+    --code-keyword: 29 78 216; /* #1d4ed8, the accent navy; 6.4:1 on white */
+    --code-string: 6 95 70; /* the success foreground; 7.4:1 */
     --code-comment: 110 119 129; /* 4.55:1 */
-    --code-number: 5 80 174; /* 7.59:1 */
-    --code-title: 102 57 186; /* 7.34:1 */
+    --code-number: 133 77 14; /* the attention foreground; 6.6:1 */
+    --code-title: 36 41 47; /* near-black, the neutral foreground; 14:1 */
   }
 
   /* Dark theme — populated (mirrors the portal's reserved token names). */
   .dark {
-    --background: 240 6% 6%; /* #0a0a0c */
+    /* Primer's dark layers: page and card --bgColor-default #0d1117, muted
+     * and popover --bgColor-muted #151b23 (a popover is never darker than
+     * the box under it; primer.css lifts Primer's overlay the same way). */
+    --background: 216 28% 7%; /* #0d1117, Primer --bgColor-default */
     --foreground: 0 0% 98%; /* #fafafa */
 
-    --card: 240 4% 11%; /* #18181b */
+    --card: 216 28% 7%; /* #0d1117 */
     --card-foreground: 0 0% 98%;
-    --popover: 240 4% 11%;
+    --popover: 214 25% 11%; /* #151b23 */
     --popover-foreground: 0 0% 98%;
 
-    --muted: 240 4% 16%; /* #27272a */
+    --muted: 214 25% 11%; /* #151b23, Primer --bgColor-muted */
     --muted-foreground: 240 5% 65%;
 
-    --border: 240 4% 16%;
-    --input: 240 4% 16%;
+    /* Kept clearly above --muted: when the two were equal an outline on a muted
+     * surface vanished. --radius is a brand decision and stays as in :root. */
+    --border: 240 4% 24%; /* #3b3b40 */
+    --input: 240 4% 24%;
 
     --primary: 0 0% 98%;
     --primary-foreground: 240 6% 10%;
 
-    --secondary: 240 4% 16%;
+    --selected: 240 5% 30%; /* #494950, 8.5:1 under the foreground label */
+    --selected-foreground: 0 0% 98%;
+
+    /* One step above muted and popover (#151b23), in the same blue-grey, so a
+     * hover fill on either still shows. */
+    --secondary: 215 18% 13%; /* #1c2128 */
     --secondary-foreground: 0 0% 98%;
-    --accent: 240 4% 16%;
+    --accent: 215 18% 13%; /* #1c2128 */
     --accent-foreground: 0 0% 98%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 98%;
 
-    --ring: 240 5% 65%;
+    --ring: 213.1 93.9% 67.8%; /* #60a5fa, 7.4:1 on the page and the card, 6.8:1 on the muted layer */
 
-    /* Brand — SK Red/Orange against the near-black canvas. Kept at a lightness
-     * where white text on a solid brand fill (the New scan CTA pill) still meets
-     * WCAG AA (4.5:1); a lighter red here drops the pill to ~3.8:1. */
-    --brand: 349 100% 46%;
+    /* Brand on the near-black canvas. The fill stays the light-theme navy so
+     * the white label on the primary button keeps 6.7:1 (a lighter blue fill
+     * would drop it under 4.5:1); text and focus use the lighter blue. */
+    --brand: 224.3 76.3% 48%;
     --brand-foreground: 0 0% 100%;
-    /* Lightened so brand-coloured text clears AA against the dark surface. */
-    --brand-strong: 349 100% 68%;
-    --brand-accent: 24 90% 60%;
+    --brand-strong: 213.1 93.9% 67.8%; /* #60a5fa */
+    --brand-hover: 225.9 70.7% 40.2%;
 
-    --sidebar: 240 5% 9%; /* one step above --background (6%) */
+    --sidebar: 216 28% 7%; /* the page colour: the navigation is not a separate layer */
     --sidebar-foreground: 0 0% 98%;
-    --sidebar-border: 240 4% 16%;
+    --sidebar-border: 240 4% 24%;
 
     --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
     --shadow-md: 0 2px 8px -2px rgb(0 0 0 / 0.5), 0 1px 2px 0 rgb(0 0 0 / 0.3);
     --shadow-lg: 0 10px 28px -8px rgb(0 0 0 / 0.6), 0 3px 8px -3px rgb(0 0 0 / 0.4);
 
-    /* Slightly brighter risk hues read better on the dark canvas. */
-    --risk-critical: 248 113 113;
-    --risk-high: 251 146 60;
-    --risk-medium: 250 204 21;
-    --risk-low: 96 165 250;
-    --risk-info: 161 161 170;
+    /* Roles lift on the dark canvas: the label goes lighter so it stays legible,
+     * the surface becomes a low wash of the emphasis colour. The legacy aliases
+     * in :root follow these. Attention is deliberately desaturated here (a dull
+     * gold, not the bright yellow of the light theme): medium is the commonest
+     * severity, and a bright yellow made it the loudest band in every chart. */
+    --role-danger-fg: 252 165 165; /* 7.4:1 on muted, 9.3:1 on card, 10.4:1 on page */
+    --role-danger-muted: 60 38 41; /* emphasis at 16% over the card */
+    --role-danger-emphasis: 248 113 113; /* 6.4:1 on card */
+    --role-danger-border: 125 64 66;
 
-    /* Success and warning lift the same way the risk hues do: the foreground
-     * goes lighter so it stays legible on the near-black canvas, the surface
-     * goes darker so the tint stays a tint.
-     *
-     * The dark success surface is the solid hue, not a pale one, because on
-     * this canvas the badge renders it at `/15` — a low-alpha wash of the
-     * saturated green rather than a light fill. */
-    --success: 110 231 183; /* emerald-300 */
-    --success-solid: 16 185 129; /* emerald-500 */
-    --success-surface: 16 185 129; /* emerald-500, used at /15 */
+    --role-severe-fg: 253 186 116; /* 7.9:1 on muted, 10.5:1 on card, 11.7:1 on page */
+    --role-severe-muted: 60 44 32; /* emphasis at 16% over the card */
+    --role-severe-emphasis: 251 146 60; /* 7.8:1 on card */
+    --role-severe-border: 126 79 42;
 
-    --warning: 253 230 138; /* amber-200 */
-    --warning-solid: 245 158 11; /* amber-500 */
-    --warning-border: 251 191 36; /* amber-400 */
-    --warning-surface: 69 26 3; /* amber-950 */
+    --role-attention-fg: 232 200 110; /* 8.2:1 on muted, 10.9:1 on card, 12.2:1 on page */
+    --role-attention-muted: 53 47 34; /* emphasis at 16% over the card */
+    --role-attention-emphasis: 205 170 70; /* 8.0:1 on card */
+    --role-attention-border: 105 90 46;
 
-    /* Severity labels lift on the dark canvas the same way the fills do. */
-    --risk-critical-fg: 252 165 165; /* red-300 */
-    --risk-high-fg: 253 186 116; /* orange-300 */
-    --risk-medium-fg: 253 224 71; /* yellow-300 */
-    --risk-low-fg: 147 197 253; /* blue-300 */
-    --risk-info-fg: 203 213 225; /* slate-300 */
+    /* Low keeps the light-theme fill (#0891b2, as in BomLens Portal) and lifts
+     * only the label, to #22d3ee. */
+    --role-low-fg: 34 211 238; /* #22d3ee; 8.1:1 on muted, 10.5:1 on card, 10.5:1 on page */
+    --role-low-muted: 21 43 51; /* emphasis at 16% over the card */
+    --role-low-emphasis: 8 145 178; /* #0891b2; 5.1:1 on card, 4.7:1 on the muted layer */
+    --role-low-border: 17 79 95;
+
+    --role-info-fg: 147 197 253; /* 7.5:1 on muted, 9.8:1 on card, 11.0:1 on page */
+    --role-info-muted: 36 47 63; /* emphasis at 16% over the card */
+    --role-info-emphasis: 96 165 250; /* 7.0:1 on card */
+    --role-info-border: 56 87 127;
+
+    --role-success-fg: 110 231 183; /* 8.5:1 on muted, 11.6:1 on card, 13.0:1 on page */
+    --role-success-muted: 28 54 47; /* emphasis at 16% over the card */
+    --role-success-emphasis: 52 211 153; /* 9.2:1 on card */
+    --role-success-border: 37 108 84;
+
+    --role-neutral-fg: 212 212 216; /* 9.1:1 on muted, 12.0:1 on card, 13.4:1 on page */
+    --role-neutral-muted: 46 46 50; /* emphasis at 16% over the card */
+    --role-neutral-emphasis: 161 161 170; /* 6.9:1 on card */
+    --role-neutral-border: 86 86 91;
+
+    --cat-permissive-fg: 212 212 216; /* the role-neutral shades, a quieter fill */
+    --cat-permissive-muted: 46 46 50;
+    --cat-permissive-emphasis: 118 118 126; /* quieter than uncategorized (role-neutral) */
+    --cat-permissive-border: 86 86 91;
+
+    --cat-weak-fg: 208 214 140; /* olive */
+    --cat-weak-muted: 47 49 33; /* emphasis at 16% over the card */
+    --cat-weak-emphasis: 168 178 72;
+    --cat-weak-border: 92 97 50;
+
+    --cat-strong-fg: 223 198 235; /* 8.6:1 on muted, 11.0:1 on card, 12.3:1 on page */
+    --cat-strong-muted: 52 44 58; /* emphasis at 16% over the card */
+    --cat-strong-emphasis: 183 134 208; /* 6.0:1 on card */
+    --cat-strong-border: 97 75 110;
+
+    --cat-network-fg: 237 196 218; /* 8.6:1 on muted, 11.1:1 on card, 12.4:1 on page */
+    --cat-network-muted: 57 43 52; /* emphasis at 16% over the card */
+    --cat-network-emphasis: 213 129 174; /* 6.2:1 on card */
+    --cat-network-border: 111 73 94;
+
+    --cat-review-fg: 230 216 204; /* 9.1:1 on muted, 12.3:1 on card, 13.8:1 on page */
+    --cat-review-muted: 54 50 48; /* emphasis at 16% over the card */
+    --cat-review-emphasis: 196 169 146; /* 7.7:1 on card */
+    --cat-review-border: 103 91 82;
 
     /* Syntax colours lift for the dark card (#18181b); ratios against it. */
-    --code-keyword: 255 123 114; /* 7.03:1 */
-    --code-string: 165 214 255; /* 11.53:1 */
+    --code-keyword: 96 165 250; /* #60a5fa, the accent navy lifted; 7.2:1 */
+    --code-string: 110 231 183; /* the success foreground; 11.6:1 */
     --code-comment: 145 152 161; /* 6.08:1 */
-    --code-number: 121 192 255; /* 9.11:1 */
-    --code-title: 210 168 255; /* 9.10:1 */
+    --code-number: 232 200 110; /* the attention foreground; 10.9:1 */
+    --code-title: 230 237 243; /* the neutral foreground; 14:1 */
+  }
+
+  /* The CJK member of the sans stack (tailwind.config.ts). Korean keeps
+   * Pretendard; Traditional Chinese swaps in Noto Sans TC so ideographs do
+   * not render with Pretendard's Korean-style Hanja forms. i18n.ts keeps
+   * <html lang> in sync with the active language. */
+  :root {
+    --font-cjk: "Pretendard Variable";
+  }
+  html[lang="zh-TW"] {
+    --font-cjk: "Noto Sans TC";
   }
 
   * {
@@ -260,6 +448,23 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Row density of the result tables (see lib/tableDensity.ts). A data row is
+   at least 32px (compact) or 40px (comfortable) tall; a row whose content
+   wraps, such as a CVE title, grows past that. Cells that span columns (the
+   expanded detail, a package header, a recycled-chunk spacer) keep their own
+   padding. */
+.table-density-compact td:not([colspan]) {
+  height: 2rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+.table-density-comfortable td:not([colspan]) {
+  height: 2.5rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
 }
 
 /* Syntax highlighting for the source viewer.

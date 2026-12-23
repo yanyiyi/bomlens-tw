@@ -14,7 +14,7 @@
 #
 #     <!-- runnable -->
 #     ```bash
-#     ./scripts/scan-sbom.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
+#     ./scripts/bomlens.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
 #     ```
 #
 # Blocks without the marker (placeholder URLs, `--ui` server, OS install steps)
@@ -44,7 +44,7 @@ PUBLISHED_IMG="ghcr.io/sktelecom/bomlens:latest"
 #     prep-key    'root' = no prep, run from the repo root (the page's commands
 #                 reference repo-relative paths); anything else = a fresh workdir
 #                 under tests/test-workspace/docs/ plus that prep_page() case.
-#     image-kind  'test'      the page runs scan-sbom.sh, honoring $SCANNER_IMG
+#     image-kind  'test'      the page runs bomlens.sh, honoring $SCANNER_IMG
 #                 'published' the page's blocks name $PUBLISHED_IMG verbatim;
 #                             executed only when that exact tag is present.
 TARGETS=$(cat <<'EOF'
@@ -67,6 +67,11 @@ docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_security.md     ::
 docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_security.html   ::
 docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_risk-report.md  ::
 docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_risk-report.html ::
+docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_completeness.json :: .grade=="complete"
+docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_bom.spdx.json   :: .spdxVersion=="SPDX-2.3"
+docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_conformance.json ::
+docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_conformance.md   ::
+docs/start/first-scan.md :: MyApp_1.0.0/MyApp_1.0.0_conformance.html ::
 docs/reference/ecosystems.md :: NodeExample_1.0.0/NodeExample_1.0.0_bom.json :: .bomFormat=="CycloneDX" and .specVersion=="1.6"
 docs/guides/by-input.md :: team1-app_1.0.0/team1-app_1.0.0_bom.json          :: .bomFormat=="CycloneDX"
 docs/guides/by-input.md :: team1-app_1.0.0/team1-app_1.0.0_NOTICE.txt        ::
@@ -123,7 +128,7 @@ runnable_blocks() {
 prep_page() {
     case "$1" in
         by-input)
-            export SBOM="$ROOT/scripts/scan-sbom.sh"
+            export SBOM="$ROOT/scripts/bomlens.sh"
             # Scenario 2: "a team handed you the source as a ZIP". Three
             # fallbacks in order: zip, python3's zipfile module, and — for a
             # Windows dev box with neither on PATH (Git Bash ships no zip, and
@@ -146,15 +151,39 @@ prep_page() {
             cp "$ROOT/tests/fixtures/good-spdx.json" "$2/team4-sbom.json"
             ;;
         merge)
-            export SBOM="$ROOT/scripts/scan-sbom.sh"
-            # The three per-layer SBOMs the server guide's earlier steps produce.
-            cp "$ROOT/tests/fixtures/good-cyclonedx.json"      "$2/mms-relay-os_6.10_bom.json"
-            cp "$ROOT/tests/fixtures/cdxgen-node-managed.json" "$2/mms-relay-app_2.0.0_bom.json"
-            cp "$ROOT/tests/fixtures/good-cyclonedx.json"      "$2/mms-relay-bin_2.0.0_bom.json"
+            export SBOM="$ROOT/scripts/bomlens.sh"
+            # The page's Common setup block (not itself <!-- runnable -->, so the
+            # harness never sees its `OUT=...` line) declares OUT as the shared
+            # output directory every layer's --output-dir points at; inject it
+            # here the same way SBOM is injected above.
+            export OUT="$2"
+            # The three per-layer SBOMs the server guide's earlier steps produce,
+            # each in its own {project}_{version}/ subfolder like a real scan.
+            mkdir -p "$2/mms-relay-os_6.10" "$2/mms-relay-app_2.0.0" "$2/mms-relay-bin_2.0.0"
+            cp "$ROOT/tests/fixtures/good-cyclonedx.json"      "$2/mms-relay-os_6.10/mms-relay-os_6.10_bom.json"
+            cp "$ROOT/tests/fixtures/cdxgen-node-managed.json" "$2/mms-relay-app_2.0.0/mms-relay-app_2.0.0_bom.json"
+            cp "$ROOT/tests/fixtures/good-cyclonedx.json"      "$2/mms-relay-bin_2.0.0/mms-relay-bin_2.0.0_bom.json"
             ;;
         dockerimg)
-            # "Analyze a source directory" mounts $(pwd) as /src.
-            cp -R "$ROOT/examples/nodejs/." "$2/"
+            # "Analyze a source directory" mounts $(pwd) as /src. This runs the
+            # image directly with no docker.sock, so SOURCE mode takes syft's
+            # manifest-only path (entrypoint.sh's "else" branch): a project
+            # with no committed lockfile now fails that path on purpose (see
+            # docker/lib/source-detect.sh and test-e2e.sh's 3h), so the walkthrough
+            # needs a package.json with a matching lockfile (tests/fixtures/node-no-lock
+            # is the lockfile-less input that exercises that failure path).
+            cat > "$2/package.json" <<'JSON'
+{"name":"demo-app","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}
+JSON
+            cat > "$2/package-lock.json" <<'JSON'
+{"name":"demo-app","version":"1.0.0","lockfileVersion":3,"requires":true,
+ "packages":{
+   "":{"name":"demo-app","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}},
+   "node_modules/left-pad":{"version":"1.3.0",
+     "resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+     "integrity":"sha512-Xs8ynn5gmSFuvHtqQxflWCPa9AbEWZjOI6mSpQXo/PLdTQEA5MPPCf9dSXZ7NsCCz4pWzD/qxb4CJHrahOTgFA=="}
+ }}
+JSON
             ;;
     esac
 }
@@ -184,6 +213,16 @@ while IFS= read -r entry; do
         continue
     fi
     pass "$page: $(printf '%s\n' "$script" | grep -c .) runnable command line(s) extracted"
+
+    # The install step (download and extract the release archive, or a clone)
+    # stays outside the runnable blocks. The archive has the checkout's layout
+    # (scripts/, docker/lib/, examples/nodejs/), so a 'root' page runs its
+    # commands against this checkout as if it were the extracted folder; a
+    # runnable download would test the published release, not this change.
+    if printf '%s\n' "$script" | grep -qE 'releases/(latest/)?download/|git clone[^|]*sktelecom/bomlens'; then
+        fail "$page: a runnable block downloads BomLens; keep the install step outside <!-- runnable --> blocks"
+        continue
+    fi
 
     if [ "$kind" = "published" ]; then
         if [ "$have_published" != 1 ]; then

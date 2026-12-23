@@ -28,6 +28,7 @@ export const COMPONENT_COLUMNS: ColumnDef[] = [
   { id: "version", labelKey: "result.colVersion" },
   { id: "type", labelKey: "result.colType" },
   { id: "scope", labelKey: "result.colScope" },
+  { id: "dependents", labelKey: "result.colDependents" },
   { id: "risk", labelKey: "result.colRisk" },
   { id: "license", labelKey: "result.colLicense" },
 ];
@@ -70,7 +71,7 @@ export function toggleHidden(hidden: string[], id: string): string[] {
 }
 
 /** Default store: the browser's localStorage when there is one. */
-function defaultStore(): ViewStore | null {
+export function defaultStore(): ViewStore | null {
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
   } catch {

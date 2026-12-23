@@ -15,8 +15,8 @@ permissions:
 jobs:
   # Full heavy-suite run (web UI E2E, comprehensive CLI E2E over ALL bundled
   # examples, docs walkthrough) via the same reusable workflow ci.yml uses on
-  # main pushes. On quiet days (no push to main) this bounds drift in the
-  # user-facing scan paths to 24 hours instead of "until the next merge".
+  # pull requests. The nightly run bounds drift in the user-facing scan
+  # paths to 24 hours instead of "until the next pull request".
   heavy-e2e:
     name: Heavy E2E (full)
     uses: ./.github/workflows/heavy-e2e.yml
@@ -39,6 +39,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Pull the published scanner image
         run: docker pull ghcr.io/sktelecom/bomlens:latest
@@ -72,6 +74,30 @@ jobs:
           done <<< "$pins"
           exit "$rc"
 
+  # The input matrix with real scans: small synthetic projects and a received
+  # empty SBOM go through the CLI in the published image, and only the report
+  # files are judged (an incomplete result never reads "No known vulnerabilities
+  # found"; grade and reasons agree in every report). The no-Docker half runs
+  # on every pull request.
+  input-matrix:
+    name: Input matrix (CLI scans)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Pull the published scanner image
+        run: docker pull ghcr.io/sktelecom/bomlens:latest
+
+      - name: Input matrix against the published image
+        env:
+          BOMLENS_MATRIX_DOCKER: "1"
+          SBOM_SCANNER_IMAGE: ghcr.io/sktelecom/bomlens:latest
+        run: bash tests/test-journey-matrix.sh
+
   # Android (AGP) release-scope regression. Resolves the full androidx graph from
   # Google Maven through the published android-sdk image, so it is slow and
   # network-dependent — hence nightly, not per-PR. Guards the build-prep filter
@@ -83,6 +109,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Pull the published android-sdk image
         run: docker pull ghcr.io/sktelecom/bomlens-android-sdk34:latest
@@ -91,6 +119,47 @@ jobs:
         env:
           SBOM_ANDROID_IMAGE: ghcr.io/sktelecom/bomlens-android-sdk34:latest
         run: bash tests/test-android-scope.sh
+
+  # The SPDX 3.0.1 AI documents against the official validator (SHACL model and
+  # JSON schema). It is a third-party package from PyPI, so it runs here with
+  # hash-pinned dependencies rather than in every PR; the PR tests check the
+  # same documents against the JSON schema.
+  spdx3-official:
+    name: SPDX 3.0.1 official validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the validator (hash-pinned)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/spdx3"
+          "$RUNNER_TEMP/spdx3/bin/pip" install --quiet --require-hashes -r tests/spdx3-validate-requirements.txt
+
+      - name: Validate the documents
+        run: SPDX3_VALIDATE="$RUNNER_TEMP/spdx3/bin/spdx3-validate" bash tests/test-spdx3-official.sh
+
+  # Pull requests run test-postprocess.sh and test-windows.sh in shards
+  # (TEST_SHARD). Run each once whole here, so a section that silently
+  # depends on an earlier one in another shard still fails within a day.
+  unsharded-suites:
+    name: Unsharded suites (post-process, no-Docker contract)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Post-process unit tests (whole)
+        run: bash tests/test-postprocess.sh
+
+      - name: No-Docker orchestration tests (whole)
+        run: bash tests/test-windows.sh
 
   # External links rot on their own schedule, so they are checked here (with
   # retries and a cache) rather than on PRs — matching the split anticipated in
@@ -102,6 +171,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install lychee
         env:
@@ -180,6 +251,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Trivy (pinned release tarball)
         run: |
@@ -202,7 +275,7 @@ jobs:
             "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest"
 
       - name: Upload results
-        uses: github/codeql-action/upload-sarif@6f5948dfacef28e207b48d0905cf90c03365536d # v3
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           sarif_file: "trivy-${{ matrix.image }}.sarif"
           category: "nightly-image-${{ matrix.image }}"
@@ -217,6 +290,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Trivy (pinned release tarball)
         run: |
@@ -226,18 +301,22 @@ jobs:
           sudo tar -C /usr/local/bin -xzf /tmp/trivy.tgz trivy
           trivy --version
 
-      # examples/ is skipped on purpose. Those fixtures pin old versions so the
-      # scanner has something to find, and new advisories keep landing on them;
-      # reporting that every night would drown the entries that can be acted on.
+      # examples/, tests/fixtures/ and docs/demo/inputs/ are skipped on purpose.
+      # Those inputs pin old versions so the scanner has something to find, and
+      # new advisories keep landing on them; reporting that every night would
+      # drown the entries that can be acted on. Their Maven POMs would also make
+      # Trivy fetch parent POMs from Maven Central, which rate-limits the shared
+      # runner IPs (429) and fails the sweep.
       - name: Scan the shipped dependency manifests
         run: |
           set -euo pipefail
           trivy fs --quiet --format sarif --output trivy-deps.sarif \
             --exit-code 0 --scanners vuln \
-            --skip-dirs examples --skip-dirs tests/test-workspace .
+            --skip-dirs examples --skip-dirs tests/test-workspace \
+            --skip-dirs tests/fixtures --skip-dirs docs/demo/inputs .
 
       - name: Upload results
-        uses: github/codeql-action/upload-sarif@6f5948dfacef28e207b48d0905cf90c03365536d # v3
+        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           sarif_file: trivy-deps.sarif
           category: nightly-deps
@@ -266,6 +345,7 @@ jobs:
         if: steps.due.outputs.run == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install gitleaks
@@ -373,7 +453,7 @@ jobs:
   report-failure:
     name: Open issue on failure
     runs-on: ubuntu-latest
-    needs: [heavy-e2e, published-user-journey, android-scope, doc-links, desktop]
+    needs: [heavy-e2e, published-user-journey, input-matrix, android-scope, doc-links, desktop, spdx3-official, unsharded-suites]
     if: failure()
     permissions:
       contents: read
@@ -386,17 +466,23 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HEAVY: ${{ needs.heavy-e2e.result }}
           JOURNEY: ${{ needs.published-user-journey.result }}
+          MATRIX: ${{ needs.input-matrix.result }}
           ANDROID: ${{ needs.android-scope.result }}
           LINKS: ${{ needs.doc-links.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          SPDX3: ${{ needs.spdx3-official.result }}
+          UNSHARDED: ${{ needs.unsharded-suites.result }}
         run: |
           title="Nightly checks are failing"
           body="Nightly run failed: ${RUN_URL}
           - Heavy E2E: ${HEAVY}
           - Published-image user journey: ${JOURNEY}
+          - Input matrix (CLI scans): ${MATRIX}
           - Android release scope: ${ANDROID}
           - External doc links: ${LINKS}
           - Desktop: ${DESKTOP}
+          - SPDX 3.0.1 official validation: ${SPDX3}
+          - Unsharded post-process and contract suites: ${UNSHARDED}
           (macOS real scan is best-effort and excluded from this alarm.)"
           num=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" \
                 --json number --jq '.[0].number // empty')

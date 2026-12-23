@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 # build-demo-bundle.sh — build the web UI as the read-only demo and place it
-# where MkDocs will pick it up (docs/demo/).
+# where the docs site build picks it up (docs/demo/).
 #
 # The demo is the same SPA as the app, built with two settings: a base path,
 # because the site lives under /bomlens/, and a data base, which switches the
@@ -18,8 +18,8 @@
 # The captured JSON itself is committed under docs/demo/data/ and produced by
 # scripts/capture-demo-data.sh — this script never touches it.
 #
-# The bundle is deliberately NOT committed: CI runs this before `mkdocs build`,
-# and mkdocs copies docs/demo/ into the site as-is.
+# The bundle is deliberately NOT committed: CI runs this before the docs site build,
+# and docs-site/scripts/prepare-content.mjs copies docs/demo/ into the site as-is.
 #
 # Usage: scripts/build-demo-bundle.sh
 #   DEMO_BASE_PATH   URL path the site is served from (default /bomlens/demo/)
@@ -45,10 +45,8 @@ cd "$FRONTEND"
 npm ci --no-audit --no-fund
 BASE_PATH="$BASE_PATH" VITE_DEMO_DATA_BASE="$DATA_BASE" npm run build
 
-# Replace the previous bundle but keep data/ and inputs/ — both are committed
+# Replace the previous bundle but keep data/ and inputs/ — they are committed
 # inputs, not outputs, and rebuilding must never be able to delete them.
-# inputs/ holds the uploaded supplier SBOM the demo analyzes, the one scan input
-# that no identifier can reproduce.
 find "$DEST" -mindepth 1 -maxdepth 1 ! -name data ! -name inputs ! -name '.gitignore' \
     -exec rm -rf {} +
 cp -R "$FRONTEND/dist/." "$DEST/"

@@ -55,7 +55,7 @@ msgstr "%s 기준으로 판정했으며, 해당 사용 형태에 적용되지 �
 #, c-format
 msgctxt "aiprofile.close_intro"
 msgid "These G7 elements have an automated source but are absent from the SBOM. The conformance report (\\`%s_conformance.md\\`) carries the CycloneDX fragment that would satisfy each one."
-msgstr "다음 G7 요소는 자동 확인 대상이지만 SBOM에 없습니다. 적합성 보고서(`%s_conformance.md`)에 각 항목을 충족하는 CycloneDX 조각이 있습니다."
+msgstr "다음 G7 요소는 자동 확인 대상이지만 SBOM에 없습니다. 적합성 검사 보고서(`%s_conformance.md`)에 각 항목을 충족하는 CycloneDX 조각이 있습니다."
 
 #. [aiprofile.crosswalk_full]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -64,7 +64,7 @@ msgstr "다음 G7 요소는 자동 확인 대상이지만 SBOM에 없습니다. 
 #, c-format
 msgctxt "aiprofile.crosswalk_full"
 msgid "The full element-by-element mapping is in the conformance report (\\`%s_conformance.*\\`)."
-msgstr "요소별 전체 대응은 적합성 보고서(`%s_conformance.*`)에 있습니다."
+msgstr "요소별 전체 대응은 적합성 검사 보고서(`%s_conformance.*`)에 있습니다."
 
 #. [aiprofile.flag_behavioral]
 #: generate-ai-profile.sh:193
@@ -133,13 +133,13 @@ msgstr "_… 외 %s개 더 있음 (JSON 파일 참고)._"
 #: generate-ai-profile.sh:238
 msgctxt "aiprofile.lic_none"
 msgid "_No components carry an AI behavioral-use or non-commercial license flag._"
-msgstr "_AI 행위 사용 제한 또는 비상업 라이선스 표시가 붙은 구성요소가 없습니다._"
+msgstr "_AI 행위 사용 제한, 비상업, 변경 금지, 상용 또는 독점 라이선스 표시가 붙은 구성요소가 없습니다._"
 
 #. [aiprofile.lic_none_html]
 #: validate-sbom.sh:939
 msgctxt "aiprofile.lic_none_html"
 msgid "No components carry an AI behavioral-use or non-commercial license flag."
-msgstr "AI 행위 사용 제한 또는 비상업 라이선스 표시가 붙은 구성요소가 없습니다."
+msgstr "AI 행위 사용 제한, 비상업, 변경 금지, 상용 또는 독점 라이선스 표시가 붙은 구성요소가 없습니다."
 
 #. [aiprofile.md_generated]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -154,7 +154,7 @@ msgstr "- 생성 시각: %s"
 #: generate-ai-profile.sh:230
 msgctxt "aiprofile.md_intro"
 msgid "- This profile re-aggregates the conformance and SBOM artifacts already produced."
-msgstr "- 이 개요는 앞서 만든 적합성 보고서와 SBOM 결과를 한데 모아 보여 줍니다."
+msgstr "- 이 개요는 앞서 만든 적합성 검사 보고서와 SBOM 결과를 한데 모아 보여 줍니다."
 
 #. [aiprofile.md_title]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -197,15 +197,6 @@ msgstr "- 기본 적합성 결과: **%s** (전체 통과/실패는 필수 형식
 msgctxt "aiprofile.sum_g7"
 msgid "- G7 minimum elements: **%s / %s present** (of the automatically checkable), %s gap, %s need human review."
 msgstr "- G7 최소 요소: **%s / %s 충족** (자동 확인 가능 항목 중), 미충족 %s개, 사람 검토 필요 %s개."
-
-#. [aiprofile.sum_lic]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-ai-profile.sh:233
-#, c-format
-msgctxt "aiprofile.sum_lic"
-msgid "- Licenses flagged for review: **%s** (%s behavioral-use, %s non-commercial)."
-msgstr "- 검토 대상 라이선스: **%s** (행위 사용 제한 %s, 비상업 %s)."
 
 #. [aiprofile.th_cluster]
 #: generate-ai-profile.sh:240
@@ -583,7 +574,7 @@ msgstr "G7 「Software Bill of Materials for AI — Minimum Elements」의 권�
 #: validate-sbom.sh:948
 msgctxt "conformance.h1"
 msgid "SBOM Conformance Report"
-msgstr "SBOM 적합성 보고서"
+msgstr "적합성 검사 보고서"
 
 #. [conformance.h2_crosswalk]
 #: validate-sbom.sh:943
@@ -628,13 +619,7 @@ msgstr "SBOM 형식 요건"
 #, c-format
 msgctxt "conformance.html_title"
 msgid "SBOM Conformance — %s"
-msgstr "SBOM 적합성 — %s"
-
-#. [conformance.kind]
-#: validate-sbom.sh:948
-msgctxt "conformance.kind"
-msgid "Conformance"
-msgstr "적합성"
+msgstr "SBOM 적합성 검사 — %s"
 
 #. [conformance.label.artifact_uri]
 #. Substituted by jq gsub(). The %x% placeholders are named, so order is
@@ -936,7 +921,7 @@ msgstr "- 결과: **%s** (필수 실패: %s개, 경고: %s개, 검토 필요: %s
 #, c-format
 msgctxt "conformance.md_title"
 msgid "SBOM Conformance — %s"
-msgstr "SBOM 적합성 — %s"
+msgstr "SBOM 적합성 검사 — %s"
 
 #. [conformance.md_untraceable]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -952,18 +937,6 @@ msgstr "- 추적 불가 구성요소 (pkg:generic / 사용자 지정 PURL): %s�
 msgctxt "conformance.meta_format"
 msgid "Format"
 msgstr "형식"
-
-#. [conformance.meta_generated]
-#: validate-sbom.sh (jq)
-msgctxt "conformance.meta_generated"
-msgid "Generated"
-msgstr "생성 시각"
-
-#. [conformance.meta_project]
-#: validate-sbom.sh (jq)
-msgctxt "conformance.meta_project"
-msgid "Project"
-msgstr "프로젝트"
 
 #. [conformance.pill_failures]
 #: validate-sbom.sh:951
@@ -1082,19 +1055,19 @@ msgstr "모델별 판정 근거와 조건은 `%s_ai-profile.md`에 있습니다.
 #: generate-risk-report.sh:247
 msgctxt "risk.conf_fail_b"
 msgid "Unmet format-validation items"
-msgstr "포맷 검증 미충족 항목"
+msgstr "적합성 검사 미충족 항목"
 
 #. [risk.conf_fail_txt]
 #: generate-risk-report.sh:248
 msgctxt "risk.conf_fail_txt"
 msgid " — the required items below are missing. We recommend fixing them and re-validating."
-msgstr " — 아래 필수 항목이 빠져 있습니다. 보완 후 재검증을 권장합니다."
+msgstr " — 아래 필수 항목이 빠져 있습니다. 보완 후 다시 검사하기를 권장합니다."
 
 #. [risk.conf_result_label]
 #: generate-risk-report.sh:246
 msgctxt "risk.conf_result_label"
 msgid "Validation result:"
-msgstr "검증 결과:"
+msgstr "검사 결과:"
 
 #. [risk.copyleft_drivers]
 #: generate-risk-report.sh:267
@@ -1183,23 +1156,11 @@ msgctxt "risk.deadline_policy"
 msgid "Per policy"
 msgstr "정책에 따름"
 
-#. [risk.h1_self]
-#: generate-risk-report.sh:238
-msgctxt "risk.h1_self"
-msgid "Open-source risk analysis report"
-msgstr "오픈소스 위험 분석 보고서"
-
-#. [risk.h1_supplier]
-#: generate-risk-report.sh:236
-msgctxt "risk.h1_supplier"
-msgid "Supplier SBOM risk report"
-msgstr "공급사 SBOM 위험 보고서"
-
 #. [risk.h2_conf]
 #: generate-risk-report.sh:242
 msgctxt "risk.h2_conf"
 msgid "Requirements met (format validation)"
-msgstr "요구사항 충족 (포맷 검증)"
+msgstr "요구사항 충족 (적합성 검사)"
 
 #. [risk.h2_lic]
 #: generate-risk-report.sh:260
@@ -1247,7 +1208,7 @@ msgstr "악성 패키지"
 #: generate-risk-report.sh:288
 msgctxt "risk.kind"
 msgid "Risk Report"
-msgstr "위험 보고서"
+msgstr "오픈소스 위험 보고서"
 
 #. [risk.lic_html_post]
 #: generate-risk-report.sh:263
@@ -1319,7 +1280,7 @@ msgstr "번들된 OSV 스냅샷과 대조해 확인된 패키지:"
 #: generate-risk-report.sh:245
 msgctxt "risk.md_conf_fail"
 msgid "> ⚠️ **Unmet format-validation items** — the required items below are missing. We recommend fixing them and re-validating."
-msgstr "> ⚠️ **포맷 검증 미충족 항목** — 아래 필수 항목이 빠져 있습니다. 보완 후 재검증을 권장합니다."
+msgstr "> ⚠️ **적합성 검사 미충족 항목** — 아래 필수 항목이 빠져 있습니다. 보완 후 다시 검사하기를 권장합니다."
 
 #. [risk.md_conf_format]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -1337,7 +1298,7 @@ msgstr "- 입력 포맷: %s"
 #, c-format
 msgctxt "risk.md_conf_result"
 msgid "- Validation result: **%s**"
-msgstr "- 검증 결과: **%s**"
+msgstr "- 검사 결과: **%s**"
 
 #. [risk.md_generated]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -1363,41 +1324,11 @@ msgctxt "risk.md_lic_count"
 msgid "- Distinct licenses identified: %s (see \\`%s_NOTICE.{txt,html}\\` for details)"
 msgstr "- 식별된 distinct 라이선스: %s건 (상세는 `%s_NOTICE.{txt,html}` 참조)"
 
-#. [risk.md_title_self]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-risk-report.sh:238
-#, c-format
-msgctxt "risk.md_title_self"
-msgid "Open-source risk analysis report — %s"
-msgstr "오픈소스 위험 분석 보고서 — %s"
-
-#. [risk.md_title_supplier]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-risk-report.sh:236
-#, c-format
-msgctxt "risk.md_title_supplier"
-msgid "Supplier SBOM risk report — %s"
-msgstr "공급사 SBOM 위험 보고서 — %s"
-
 #. [risk.meta_format]
 #: generate-risk-report.sh:289
 msgctxt "risk.meta_format"
 msgid "Input format:"
 msgstr "입력 포맷:"
-
-#. [risk.meta_generated]
-#: generate-risk-report.sh:289
-msgctxt "risk.meta_generated"
-msgid "Generated:"
-msgstr "생성:"
-
-#. [risk.meta_project]
-#: generate-risk-report.sh:289
-msgctxt "risk.meta_project"
-msgid "Project:"
-msgstr "프로젝트:"
 
 #. [risk.next1_bold]
 #: generate-risk-report.sh:284
@@ -1421,7 +1352,7 @@ msgstr "위 권고 대응 기한 내 "
 #: generate-risk-report.sh:285
 msgctxt "risk.next2_conf"
 msgid "If format validation failed, fill the missing items and regenerate the SBOM."
-msgstr "포맷 검증에 실패한 경우 누락 항목을 보완하여 SBOM을 재생성."
+msgstr "적합성 검사에 실패한 경우 누락 항목을 보완하여 SBOM을 다시 생성."
 
 #. [risk.next2_self_html]
 #: generate-risk-report.sh:287
@@ -1446,7 +1377,7 @@ msgstr "고지문(`%s_NOTICE.{txt,html}`)과 SBOM(`%s_bom.json`)을 함께 보�
 #: generate-risk-report.sh:259
 msgctxt "risk.presence_only_html"
 msgid "<b>%s component(s)</b> were proved present but no version could be recovered. With no version there is nothing to ask a vulnerability database about, so the counts above do not cover them. The licence obligations still apply."
-msgstr "컴포넌트 <b>%s개</b>는 존재만 확인되고 버전을 알아내지 못했습니다. 버전이 없으면 취약점 데이터베이스에 물어볼 수 없으므로, 위 집계는 이 %s개를 다루지 않습니다. 라이선스 고지 의무는 그대로 발생합니다."
+msgstr "컴포넌트 <b>%s개</b>는 존재만 확인되고 버전을 알아내지 못했습니다. 버전이 없으면 취약점 데이터베이스에 물어볼 수 없으므로, 아래 집계는 이 %s개를 다루지 않습니다. 라이선스 고지 의무는 그대로 발생합니다."
 
 #. [risk.presence_only_md]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -1481,3 +1412,12 @@ msgstr "알려진 취약점이 없거나 security 산출물이 없습니다."
 msgctxt "risk.vuln_none_md"
 msgid "_No known vulnerabilities, or no security artifact was produced._"
 msgstr "_알려진 취약점이 없거나 security 산출물이 없습니다._"
+
+#. [aiprofile.sum_lic]
+#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
+#. so %s placeholders must stay in this exact order.
+#: generate-ai-profile.sh:242
+#, c-format
+msgctxt "aiprofile.sum_lic"
+msgid "- Licenses flagged for review: **%s** (%s behavioral-use, %s non-commercial, %s no-derivatives, %s proprietary)."
+msgstr "- 검토 대상 라이선스: **%s** (행위 사용 제한 %s, 비상업 %s, 변경 금지 %s, 상용 또는 독점 %s)."

@@ -1,6 +1,6 @@
 # Swift Example
 
-> **English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](../../docs/start/first-scan.md) and the [usage guide](../../docs/reference/cli.md).
+**English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/) and the [usage guide](https://sktelecom.github.io/bomlens/reference/cli/).
 
 This example demonstrates SBOM generation for a Swift Package Manager (SPM) project. The dependencies are pure-Swift, so they resolve on Linux with no iOS platform or UIKit requirement.
 
@@ -17,17 +17,17 @@ This example demonstrates SBOM generation for a Swift Package Manager (SPM) proj
 
 ## Generate SBOM
 
-> **Windows**: run `..\..\scripts\scan-sbom.bat` instead of `scan-sbom.sh` (Git Bash required). For no command line, double-click `scripts\sbom-ui.bat` — see [getting started](../../docs/start/first-scan.md).
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/swift
-../../scripts/scan-sbom.sh --project "SwiftExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "SwiftExample" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output
 
-The scan writes its outputs into a `SwiftExample_1.0.0/` folder (`SwiftExample_1.0.0_bom.json` and related files). The SBOM lists roughly 14–30 packages: swift-argument-parser, swift-log, and the transitive packages they pull in.
-<!-- expected-components: 14-30 -->
+The scan writes its outputs into a `SwiftExample_1.0.0/` folder (`SwiftExample_1.0.0_bom.json` and related files). The SBOM lists roughly 3-6 entries: swift-argument-parser and swift-log and the package itself. The platform modules it imports (Foundation and others) are part of the Swift toolchain and are not listed.
+<!-- expected-components: 3-6 -->
 
 ### Sample Components
 

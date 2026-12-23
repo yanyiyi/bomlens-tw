@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DoneEvent } from "./api";
-import { parseModelCards } from "./models";
+import { datasetTreeRows, parseDeclaredServices, parseModelCards } from "./models";
 import { isAiScan } from "./results";
 
 // Mirrors the verified OWASP AIBOM Generator 1.7 shape
@@ -358,6 +358,102 @@ describe("parseModelCards", () => {
   });
 });
 
+// The shape enrich-aibom.sh writes when it traces a dataset's sources: each
+// source is a top-level data component, the dataset names it in
+// bomlens:dataset:derivedFrom ("<relation> <bom-ref>"), and depth says how far
+// below the model card it was reached.
+const ds = (name: string, depth: number, props: [string, string][] = []) => ({
+  type: "data",
+  "bom-ref": `dataset:huggingface/${name}`,
+  name,
+  properties: [["bomlens:dataset:depth", String(depth)], ...props].map(([n, v]) => ({
+    name: n,
+    value: v,
+  })),
+});
+
+describe("dataset source tree", () => {
+  it("reads the traced-source fields", () => {
+    const { datasets } = parseModelCards({
+      components: [
+        ds("org/mix", 0, [
+          ["bomlens:dataset:derivedFrom", "extended dataset:huggingface/org/nc"],
+          ["bomlens:dataset:sourceDataset:unverified", "Wikipedia dump 2023-01"],
+          ["bomlens:dataset:sourceTrace", "depth-limit"],
+        ]),
+      ],
+    });
+    expect(datasets[0]).toMatchObject({
+      ref: "dataset:huggingface/org/mix",
+      depth: 0,
+      derivedFrom: [{ relation: "extended", ref: "dataset:huggingface/org/nc" }],
+      unverifiedSources: ["Wikipedia dump 2023-01"],
+      trace: "depth-limit",
+    });
+  });
+
+  it("indents each source under the dataset it was traced from", () => {
+    const { datasets } = parseModelCards({
+      components: [
+        ds("org/nc", 1),
+        ds("org/mix", 0, [["bomlens:dataset:derivedFrom", "extended dataset:huggingface/org/nc"]]),
+        ds("org/other", 0),
+      ],
+    });
+    const rows = datasetTreeRows(datasets).map((r) => [r.dataset.name, r.level, r.relation]);
+    expect(rows).toEqual([
+      ["org/mix", 0, undefined],
+      ["org/nc", 1, "extended"],
+      ["org/other", 0, undefined],
+    ]);
+  });
+
+  it("gives a shared source one full row and a repeat row, and survives a cycle", () => {
+    const { datasets } = parseModelCards({
+      components: [
+        ds("org/a", 0, [["bomlens:dataset:derivedFrom", "listed dataset:huggingface/org/c"]]),
+        ds("org/b", 0, [["bomlens:dataset:derivedFrom", "listed dataset:huggingface/org/c"]]),
+        ds("org/c", 1, [["bomlens:dataset:derivedFrom", "extended dataset:huggingface/org/a"]]),
+      ],
+    });
+    const rows = datasetTreeRows(datasets).map((r) => [r.dataset.name, r.level, Boolean(r.repeat)]);
+    expect(rows).toEqual([
+      ["org/a", 0, false],
+      ["org/c", 1, false],
+      ["org/a", 2, true],
+      ["org/b", 0, false],
+      ["org/c", 1, true],
+    ]);
+  });
+
+  it("keeps the old flat order when nothing was traced", () => {
+    const { datasets } = parseModelCards(ML_BOM);
+    const rows = datasetTreeRows(datasets);
+    expect(rows.map((r) => r.dataset.name)).toEqual(datasets.map((d) => d.name));
+    expect(rows.every((r) => r.level === 0)).toBe(true);
+  });
+
+  it("stays as long as the links on a densely connected graph", () => {
+    const names = Array.from({ length: 12 }, (_, i) => `org/d${i}`);
+    const comps = names.map((n, i) =>
+      ds(
+        n,
+        i === 0 ? 0 : 1,
+        names.filter((m) => m !== n).map((m) => ["bomlens:dataset:derivedFrom", `listed dataset:huggingface/${m}`] as [string, string]),
+      ),
+    );
+    const rows = datasetTreeRows(parseModelCards({ components: comps }).datasets);
+    expect(rows.filter((r) => !r.repeat)).toHaveLength(12);
+    expect(rows.length).toBeLessThanOrEqual(12 + 12 * 11);
+  });
+
+  it("shows a source whose parent link is missing as a root", () => {
+    const rows = datasetTreeRows(parseModelCards({ components: [ds("org/orphan", 2)] }).datasets);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].level).toBe(0);
+  });
+});
+
 describe("isAiScan", () => {
   const base: DoneEvent = {
     ok: true, mode: "ANALYZE", results: [], sbom: { components: 0, componentList: [] }, security: null, conformance: null,
@@ -372,5 +468,76 @@ describe("isAiScan", () => {
       { name: "openssl", version: "3", group: "", purl: "", type: "library", licenses: [] },
     ] } })).toBe(false);
     expect(isAiScan(base)).toBe(false);
+  });
+});
+
+describe("parseDeclaredServices", () => {
+  const prop = (name: string, value: string) => ({ name, value });
+  const declared = (kind: string) => [prop("bomlens:origin", "declared-input"), prop("bomlens:service:kind", kind)];
+  // The shape docker/lib/apply-declared-service.py writes.
+  const BOM = {
+    metadata: { component: { type: "machine-learning-model", "bom-ref": "pkg:huggingface/acme/m", group: "acme", name: "m" } },
+    components: [{ type: "data", "bom-ref": "d", name: "ds" }],
+    services: [
+      {
+        "bom-ref": "service:declared/acme-support-assistant",
+        name: "Acme Support Assistant",
+        version: "2.3.0",
+        provider: { name: "Acme Corp" },
+        endpoints: ["https://support.acme.example/assistant"],
+        description: "Answers customer questions.",
+        data: [
+          { flow: "inbound", classification: "personal data" },
+          { flow: "outbound", classification: "personal data" },
+        ],
+        properties: declared("application"),
+      },
+      {
+        "bom-ref": "service:declared-external/translate",
+        name: "Example Translate",
+        version: "2025-05",
+        provider: { name: "Example Inc" },
+        endpoints: ["https://api.translate.example/v1"],
+        properties: declared("external-model"),
+      },
+      // A service the scan found itself is not the publisher's declaration.
+      { "bom-ref": "svc-scanned", name: "billing-api" },
+    ],
+    dependencies: [
+      {
+        ref: "service:declared/acme-support-assistant",
+        dependsOn: ["pkg:huggingface/acme/m", "service:declared-external/translate"],
+      },
+    ],
+  };
+
+  it("reads the declared service, the model it runs and the external models it calls", () => {
+    expect(parseDeclaredServices(BOM)).toEqual([
+      {
+        ref: "service:declared/acme-support-assistant",
+        name: "Acme Support Assistant",
+        version: "2.3.0",
+        provider: "Acme Corp",
+        endpoint: "https://support.acme.example/assistant",
+        description: "Answers customer questions.",
+        models: ["acme/m"],
+        externalModels: [
+          { name: "Example Translate", provider: "Example Inc", version: "2025-05", endpoint: "https://api.translate.example/v1" },
+        ],
+        dataFlows: 2,
+      },
+    ]);
+  });
+
+  it("without a dependency list, keeps the external models and names no model", () => {
+    const [s] = parseDeclaredServices({ ...BOM, dependencies: [] });
+    expect(s.models).toEqual([]);
+    expect(s.externalModels.map((m) => m.name)).toEqual(["Example Translate"]);
+  });
+
+  it("is empty for an SBOM with no declared service", () => {
+    expect(parseDeclaredServices({ services: [{ name: "billing-api" }] })).toEqual([]);
+    expect(parseDeclaredServices(null)).toEqual([]);
+    expect(parseDeclaredServices({ services: "x" })).toEqual([]);
   });
 });

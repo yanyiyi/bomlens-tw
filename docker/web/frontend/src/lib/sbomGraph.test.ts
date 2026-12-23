@@ -1,10 +1,18 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Severity } from "./api";
-import { parseSbomGraph, type RawSbom, type TreeNode } from "./sbomGraph";
+import {
+  findFirstMatch,
+  findPathToRef,
+  parseSbomGraph,
+  scanTargetOf,
+  scanTargetsOf,
+  type RawSbom,
+  type TreeNode, loadSbomCached
+} from "./sbomGraph";
 
 // A small CycloneDX SBOM with a metadata root, a dependency graph and licenses.
 // app → libA → libB; app → libC. cdxgen sets bom-ref = purl, so each component
@@ -247,5 +255,241 @@ describe("the document's own component", () => {
     const dataset = g.nodes.find((n) => n.id === "dataset:one")!;
     expect(dataset.root).toBe(false);
     expect(dataset.direct).toBe(true);
+  });
+});
+
+// An IMAGE, BINARY or FIRMWARE scan after stamp-metadata.sh --keep-target:
+// the product root depends on the scanned artifact, which depends on what the
+// artifact holds.
+const TARGET_PROPS = [{ name: "bomlens:scan-target", value: "true" }];
+const MARKED: RawSbom = {
+  metadata: { component: { "bom-ref": "bomlens-root:shop@2.0", name: "shop", version: "2.0", type: "container" } },
+  components: [
+    { "bom-ref": "img", name: "alpine", version: "3.18", type: "container", properties: TARGET_PROPS },
+    { "bom-ref": "pkg:apk/musl@1.2", name: "musl", version: "1.2", type: "library" },
+    { "bom-ref": "pkg:apk/busybox@1.36", name: "busybox", version: "1.36", type: "library" },
+    { "bom-ref": "pkg:apk/zlib@1.3", name: "zlib", version: "1.3", type: "library" },
+  ],
+  dependencies: [
+    { ref: "bomlens-root:shop@2.0", dependsOn: ["img"] },
+    { ref: "img", dependsOn: ["pkg:apk/busybox@1.36", "pkg:apk/zlib@1.3"] },
+    { ref: "pkg:apk/busybox@1.36", dependsOn: ["pkg:apk/musl@1.2"] },
+    { ref: "pkg:apk/zlib@1.3", dependsOn: ["pkg:apk/musl@1.2"] },
+  ],
+};
+
+/** The panel's counts, as DependenciesPanel derives them. */
+function counts(g: ReturnType<typeof parseSbomGraph>) {
+  return {
+    direct: g.nodes.filter((n) => n.direct && !n.root).length,
+    transitive: g.nodes.filter((n) => !n.direct && !n.root).length,
+  };
+}
+
+describe("the scan target under a product root", () => {
+  it("finds the marked component", () => {
+    expect(scanTargetOf(MARKED.components!)?.name).toBe("alpine");
+    expect(scanTargetOf(BOM.components!)).toBeUndefined();
+  });
+
+  it("reads the target's children as the direct dependencies", () => {
+    const g = parseSbomGraph(MARKED);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.tree.map((n) => n.name)).toEqual(["busybox", "zlib"]);
+    expect(g.tree[0].depth).toBe(0);
+    expect(g.tree[0].children.map((c) => c.name)).toEqual(["musl"]);
+    // Two direct (busybox, zlib), one transitive (musl); neither the root nor
+    // the target counts, as the server's directCount/transitiveCount.
+    expect(counts(g)).toEqual({ direct: 2, transitive: 1 });
+    expect(g.nodes.find((n) => n.id === "img")).toMatchObject({ root: true, direct: false });
+  });
+
+  it("leaves the target out of the component count", () => {
+    expect(parseSbomGraph(MARKED).componentCount).toBe(3);
+  });
+
+  it("honours the marker on artifact types only", () => {
+    // A library cannot be taken out of the count by marking it.
+    const lib: RawSbom = {
+      ...MARKED,
+      components: MARKED.components!.map((c) =>
+        c["bom-ref"] === "pkg:apk/zlib@1.3" ? { ...c, properties: TARGET_PROPS } : c,
+      ),
+    };
+    expect(scanTargetsOf(lib.components!).map((c) => c.name)).toEqual(["alpine"]);
+    expect(parseSbomGraph(lib).componentCount).toBe(3);
+  });
+
+  it("leaves every target of a merge out, with no single target to read through", () => {
+    const merged: RawSbom = {
+      metadata: { component: { "bom-ref": "srv", name: "srv", version: "1", type: "application" } },
+      components: [
+        ...MARKED.components!,
+        { "bom-ref": "bin", name: "app", version: "1", type: "file", properties: TARGET_PROPS },
+      ],
+      dependencies: MARKED.dependencies,
+    };
+    expect(scanTargetsOf(merged.components!)).toHaveLength(2);
+    expect(scanTargetOf(merged.components!)).toBeUndefined();
+    expect(parseSbomGraph(merged).componentCount).toBe(3);
+  });
+
+  it("treats root -> target -> every component as no graph", () => {
+    // The stamp's stand-in when the scanner wrote no graph: the target depends
+    // on every component nothing depends on, and no other edge exists.
+    const flat: RawSbom = {
+      ...MARKED,
+      dependencies: [
+        { ref: "bomlens-root:shop@2.0", dependsOn: ["img"] },
+        { ref: "img", dependsOn: ["pkg:apk/musl@1.2", "pkg:apk/busybox@1.36", "pkg:apk/zlib@1.3"] },
+      ],
+    };
+    const g = parseSbomGraph(flat);
+    expect(g.hasDependencies).toBe(false);
+    expect(g.componentCount).toBe(3);
+    // The flat list holds the packages, not the scanned image.
+    expect(g.tree.map((n) => n.name)).toEqual(["musl", "busybox", "zlib"]);
+    expect(g.tree.every((n) => n.depth === 0 && n.children.length === 0)).toBe(true);
+    expect(g.nodes.some((n) => n.direct)).toBe(false);
+  });
+
+  it("keeps a graph when the target lists only some components", () => {
+    const partial: RawSbom = {
+      ...MARKED,
+      dependencies: [
+        { ref: "bomlens-root:shop@2.0", dependsOn: ["img"] },
+        { ref: "img", dependsOn: ["pkg:apk/busybox@1.36"] },
+      ],
+    };
+    const g = parseSbomGraph(partial);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.tree.map((n) => n.name)).toEqual(["busybox"]);
+  });
+
+  it("leaves an unmarked SBOM as before", () => {
+    // Same shape, no marker: the image is an ordinary component under the root.
+    const unmarked: RawSbom = {
+      ...MARKED,
+      components: MARKED.components!.map((c) => (c["bom-ref"] === "img" ? { ...c, properties: [] } : c)),
+    };
+    const g = parseSbomGraph(unmarked);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.componentCount).toBe(4);
+    expect(g.tree.map((n) => n.name)).toEqual(["alpine"]);
+    expect(counts(g)).toEqual({ direct: 1, transitive: 3 });
+  });
+});
+
+describe("findPathToRef", () => {
+  it("finds a direct dependency", () => {
+    const g = parseSbomGraph(BOM);
+    // app -> libA, libC: libA is tree[0], libC is tree[1].
+    const found = findPathToRef(g.tree, { name: "libC", version: "3.0" });
+    expect(found).toEqual({ target: "1", ancestors: [] });
+  });
+
+  it("finds a nested transitive dependency and lists every ancestor's path", () => {
+    const g = parseSbomGraph(BOM);
+    // app -> libA -> libB: libB sits under tree[0].children[0].
+    const found = findPathToRef(g.tree, { name: "libB", version: "2.0" });
+    expect(found).toEqual({ target: "0.0", ancestors: ["0"] });
+  });
+
+  it("returns null when nothing matches", () => {
+    const g = parseSbomGraph(BOM);
+    expect(findPathToRef(g.tree, { name: "does-not-exist" })).toBeNull();
+  });
+
+  it("prefers the exact version over a same-named sibling elsewhere in the tree", () => {
+    // A dependency-conflict shape: two branches pull different versions of the
+    // same package (measured for real on a qs@6.15.3 / qs@6.16.0 pair). Search
+    // must land on the one that was actually asked for, not just the first
+    // name match a naive walk would hit.
+    const bom: RawSbom = {
+      metadata: { component: { "bom-ref": "app" } },
+      components: [
+        { "bom-ref": "a", name: "a", version: "1" },
+        { "bom-ref": "b", name: "b", version: "1" },
+        { "bom-ref": "qs-old", name: "qs", version: "6.15.3" },
+        { "bom-ref": "qs-new", name: "qs", version: "6.16.0" },
+      ],
+      dependencies: [
+        { ref: "app", dependsOn: ["a", "b"] },
+        { ref: "a", dependsOn: ["qs-old"] }, // a pulls the vulnerable version
+        { ref: "b", dependsOn: ["qs-new"] }, // b already resolved to the fix
+        { ref: "qs-old", dependsOn: [] },
+        { ref: "qs-new", dependsOn: [] },
+      ],
+    };
+    const g = parseSbomGraph(bom);
+    const vulnerable = findPathToRef(g.tree, { name: "qs", version: "6.15.3" });
+    expect(vulnerable).toEqual({ target: "0.0", ancestors: ["0"] }); // under a
+    const fixed = findPathToRef(g.tree, { name: "qs", version: "6.16.0" });
+    expect(fixed).toEqual({ target: "1.0", ancestors: ["1"] }); // under b
+  });
+
+  it("falls back to a name-only match when no version is given", () => {
+    const g = parseSbomGraph(BOM);
+    const found = findPathToRef(g.tree, { name: "libB" });
+    expect(found).toEqual({ target: "0.0", ancestors: ["0"] });
+  });
+
+  it("falls back to a name-only match when the given version matches nothing", () => {
+    const g = parseSbomGraph(BOM);
+    const found = findPathToRef(g.tree, { name: "libB", version: "9.9.9-nope" });
+    expect(found).toEqual({ target: "0.0", ancestors: ["0"] });
+  });
+
+  it("does not recurse into a cycle placeholder (stays terminating)", () => {
+    const bom: RawSbom = {
+      metadata: { component: { "bom-ref": "root" } },
+      components: [
+        { "bom-ref": "a", name: "a", version: "1" },
+        { "bom-ref": "b", name: "b", version: "1" },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["a"] },
+        { ref: "a", dependsOn: ["b"] },
+        { ref: "b", dependsOn: ["a"] }, // cycle back to a
+      ],
+    };
+    const g = parseSbomGraph(bom);
+    // "a" is findable at its real position (tree[0]), not just the cycle echo.
+    expect(findPathToRef(g.tree, { name: "a", version: "1" })).toEqual({
+      target: "0",
+      ancestors: [],
+    });
+  });
+});
+
+describe("findFirstMatch", () => {
+  it("drives a substring search (the Dependencies tree's own search box)", () => {
+    const g = parseSbomGraph(BOM);
+    const found = findFirstMatch(g.tree, (n) => n.name.toLowerCase().includes("lib"));
+    // Depth-first, so the first match is libA (tree[0]), not the deeper libB.
+    expect(found).toEqual({ target: "0", ancestors: [] });
+  });
+
+  it("returns null when the predicate matches nothing", () => {
+    const g = parseSbomGraph(BOM);
+    expect(findFirstMatch(g.tree, (n) => n.name === "nope")).toBeNull();
+  });
+});
+
+describe("loadSbomCached", () => {
+  it("fetches once per result, again for a new one and after a failure", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ components: [] }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const owner: object[] = [];
+    await Promise.all([loadSbomCached("s", "a_bom.json", owner), loadSbomCached("s", "a_bom.json", owner)]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await loadSbomCached("s", "a_bom.json", []);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500 } as never);
+    const other: object[] = [];
+    await expect(loadSbomCached("s", "a_bom.json", other)).rejects.toThrow("500");
+    await loadSbomCached("s", "a_bom.json", other);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    vi.unstubAllGlobals();
   });
 });

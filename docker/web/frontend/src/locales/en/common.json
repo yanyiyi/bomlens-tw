@@ -1,6 +1,418 @@
 {
+  "matchReview": {
+    "title": "Source match review",
+    "screenTitle": "Matches and decisions",
+    "body": "Decide the partial matches on the review page, then send back the decisions file it downloads. A copy of the SBOM with the decisions applied is written; the SBOM and reports of this scan stay as they are. Download your decisions before closing the page.",
+    "waiting_one": "{{n}} source match is waiting for a decision",
+    "waiting_other": "{{n}} source matches are waiting for a decision",
+    "start": "Start review",
+    "tier": {
+      "decide": "To decide",
+      "auto": "Confirmed by evidence",
+      "reference": "For information"
+    },
+    "reason": {
+      "contest": "Several sources",
+      "partial": "Partial copy",
+      "versions": "Versions differ",
+      "license": "No license found",
+      "copyleft": "Copyleft license"
+    },
+    "open": "Open the review page",
+    "upload": "Apply a decisions file",
+    "applied": "Applied {{matched}} decision(s): {{leftOut}} component(s) left out.",
+    "noMatch": "No decision in this file applies to this scan.",
+    "invalid": "This is not a decisions file from the review page.",
+    "failed": "The decisions could not be applied.",
+    "progress": "{{done}} of {{total}} that needed a decision are decided",
+    "progressLabel": "Match progress",
+    "reviewedLabel": "Reviewed SBOM:",
+    "reviewedNone": "not made yet",
+    "none": "No source matches were found. This does not prove there is no copied code: it may not be in the database.",
+    "partialOff": "The search for partial matches was off.",
+    "stillToDecide": "Source matches still to decide: {{n}}.",
+    "replaces": "A file you apply replaces the one applied before.",
+    "resume": "Continue review",
+    "openScreen": "Open the review",
+    "bodyInApp": "Decide the copied-in sources that could not be settled from evidence. Decisions are saved as you make them, and a copy of the SBOM with them applied is made from the review."
+  },
+  "matches": {
+    "loading": "Opening the review…",
+    "unknown": "unknown",
+    "addReason": "Checked in the review: the code is third-party",
+    "checkAgainByOther": "Needs a second check",
+    "tab": {
+      "label": "Item lists",
+      "decide": "To decide",
+      "recheck": "Check again",
+      "decided": "Decided",
+      "auto": "Confirmed by evidence",
+      "reference": "For information"
+    },
+    "state": {
+      "decide": "to decide",
+      "recheck": "check again",
+      "decided": "decided",
+      "later": "marked later",
+      "auto": "confirmed by evidence",
+      "reference": "for information"
+    },
+    "class": {
+      "strong": "Strong copyleft",
+      "weak": "Weak copyleft",
+      "permissive": "Permissive",
+      "unknown": "Class unknown"
+    },
+    "header": {
+      "items_one": "{{n}} item",
+      "items_other": "{{n}} items",
+      "files_one": "{{n}} file",
+      "files_other": "{{n}} files",
+      "reviewer": "Reviewer: {{name}}",
+      "noReviewer": "No reviewer name yet",
+      "change": "Change",
+      "set": "Enter name",
+      "saved": "Decisions are saved automatically",
+      "stale": "older than the latest decisions",
+      "savedLocal": "Decisions are saved in this browser"
+    },
+    "actions": {
+      "shortcuts": "Shortcuts",
+      "file": "Decisions file",
+      "export": "Download the decisions file",
+      "exportHint": "To go on in the command line or on another computer",
+      "import": "Load a decisions file",
+      "importHint": "Adds decisions made elsewhere",
+      "offline": "Download the offline review page",
+      "offlineHint": "Works without the web UI. It holds your source text",
+      "make": "Make reviewed SBOM"
+    },
+    "list": {
+      "label": "Matches",
+      "search": "Search by name or file",
+      "hide": "Hide list",
+      "show": "Show list",
+      "reason": "Reason",
+      "sort": "Sort: {{by}}",
+      "sortLabel": "Sort",
+      "sortBy": {
+        "lines": "matched lines",
+        "files": "files",
+        "name": "name"
+      },
+      "count": "{{n}} shown",
+      "noHit": "Nothing matches the search or filter.",
+      "emptyTab": "Nothing in this list.",
+      "versions": "{{v}} and {{n}} more",
+      "whole": "Whole file",
+      "more": "Show more ({{n}} left)",
+      "lines_one": "{{n}} line",
+      "lines_other": "{{n}} lines",
+      "files_one": "{{n}} file",
+      "files_other": "{{n}} files",
+      "candidates_one": "{{n}} candidate",
+      "candidates_other": "{{n}} candidates",
+      "hint": "Move and help:"
+    },
+    "bulk": {
+      "label": "Decide several at once",
+      "all": "Select all shown ({{n}})",
+      "pick": "Select {{name}}",
+      "selected": "{{n}} selected",
+      "hidden": "({{n}} not shown)",
+      "leftOut": "{{n}} left out: multiple sources with different obligations.",
+      "unsupported": "{{n}} left out: this decision does not apply to them.",
+      "clear": "Clear",
+      "decide": "Decide selected",
+      "progress": "Saving {{done}} of {{total}}",
+      "title_one": "{{what}}: {{n}} item",
+      "title_other": "{{what}}: {{n}} items",
+      "body_one": "This decision is saved for {{n}} item, one entry each. You can take it back with Undo.",
+      "body_other": "This decision is saved for {{n}} items, one entry each. You can take it back with Undo.",
+      "copyleft_one": "{{n}} of these items is under a copyleft license. Check that it is not code taken from that source before you go on.",
+      "copyleft_other": "{{n}} of these items are under a copyleft license. Check that they are not code taken from that source before you go on.",
+      "reasonHint": "The same text is saved with every item.",
+      "decided_one": "Decided {{n}} item",
+      "decided_other": "Decided {{n}} items",
+      "done_one": "Decided {{n}} item: {{what}}",
+      "done_other": "Decided {{n}} items: {{what}}",
+      "undone_one": "Undone: {{n}} decision",
+      "undone_other": "Undone: {{n}} decisions",
+      "partial": "Saved {{done}} of {{total}}. {{why}} The rest stay selected and the list was loaded again.",
+      "partialConflict": "Saved {{done}} of {{total}}. The decisions changed elsewhere, so the list was loaded again. The rest stay selected.",
+      "undoConflict": "Undid {{done}} of {{total}}. The decisions changed elsewhere, so the list was loaded again.",
+      "undoFailed": "Undid {{done}} of {{total}}. {{why}} The list was loaded again.",
+      "pickOf": "Select {{name}} ({{of}})",
+      "cancel": "Cancel",
+      "capped": "{{n}} are saved now. {{rest}} more stay selected for the next time.",
+      "cancelled": "Stopped after {{done}} of {{total}}. The rest stay selected.",
+      "undoAll_one": "Undo all {{n}}",
+      "undoAll_other": "Undo all {{n}}"
+    },
+    "detail": {
+      "source": "Source",
+      "versions": "Versions",
+      "best": "Best match {{n}}%",
+      "views": "Views of this item",
+      "compare": "Compare",
+      "files": "Files",
+      "tree": "Source tree",
+      "history": "History"
+    },
+    "why": {
+      "title": "Why it needs a decision",
+      "partial": "Part of a file was copied from this source.",
+      "license": "No license was found for this source.",
+      "versions": "The files match different versions: {{v}}.",
+      "copyleft": "The license carries a copyleft obligation. The scan names one best match per file and may point to a copy of the code in another project, so confirm that this is where the code was taken from.",
+      "contest": "The same lines match several sources. Pick the one the code was taken from. BomLens does not pick one by itself.",
+      "differs": "The candidates carry different license obligations, so give the reason for your choice.",
+      "auto": "Whole files match one source with a known license, so it was confirmed by evidence. You can still change it.",
+      "reference": "A small match, shown for information. It stays out of the SBOM unless you decide otherwise."
+    },
+    "previous": {
+      "title": "The earlier decision no longer applies",
+      "body": "{{who}} decided \"{{what}}\" on {{date}}. Since then the matched files changed: {{added}} newly matched, {{gone}} no longer matched.",
+      "see": "See changed files",
+      "repeat": "Apply the same decision again",
+      "missing_one": "{{n}} file of the earlier decision no longer matches.",
+      "missing_other": "{{n}} files of the earlier decision no longer match."
+    },
+    "decide": {
+      "add": "Add as third-party code",
+      "ours": "Our own code",
+      "coincidence": "Coincidence",
+      "later": "Later",
+      "declared": "Already declared under another name",
+      "version": "Correct the version",
+      "origin": "Taken from this source: {{name}}",
+      "more": "More",
+      "change": "Change decision",
+      "undo": "Undo",
+      "hint": {
+        "declared": "The SBOM already lists it under another name",
+        "version": "Set the version actually in use",
+        "later": "Skip to the next item"
+      }
+    },
+    "done": {
+      "add": "Added as third-party code",
+      "ours": "Our own code",
+      "coincidence": "Coincidence",
+      "declared": "Declared elsewhere",
+      "version": "Version corrected",
+      "origin": "Origin chosen",
+      "later": "Later"
+    },
+    "dialog": {
+      "title": "{{what}}: {{name}}",
+      "originTitle": "Taken from {{name}}",
+      "declaredAs": "Name it is declared under",
+      "declaredAsHint": "The component name already in the SBOM",
+      "version": "Version in use",
+      "versionHint": "Matched versions: {{v}}",
+      "ours": "Where the original code is",
+      "origin": "Why this source",
+      "reason": "Reason",
+      "optional": "optional",
+      "hint": {
+        "ours": "A repository address, a commit or an internal document",
+        "origin": "For example the file header, a version string, or where the supplier says it came from",
+        "coincidence": "A group of 5 files or more needs a reason"
+      },
+      "needName": "Give a name.",
+      "needVersion": "Give a version.",
+      "needReason": "Give a reason.",
+      "weaker": "This source asks less of you than another candidate. The decision will be marked for a second person to check.",
+      "reviewer": "Reviewer: {{name}}.",
+      "covers_one": "This decision covers {{n}} file. If its content changes, it returns to Check again.",
+      "covers_other": "This decision covers {{n}} files. If their content changes, it returns to Check again.",
+      "coversContest": "This decision covers the matched lines of this file. If they change, it is asked again.",
+      "save": "Save",
+      "cancel": "Cancel",
+      "close": "Close"
+    },
+    "reviewer": {
+      "title": "Reviewer name",
+      "label": "Your name",
+      "hint": "Saved with every decision and kept in this browser.",
+      "need": "Enter your name."
+    },
+    "saved": {
+      "one": "Saved: {{name}}, {{what}}",
+      "just": "Just decided: {{name}}, {{what}}",
+      "last": "Last decision: {{name}}, {{what}}",
+      "undone": "Undone: {{name}}"
+    },
+    "compare": {
+      "label": "Comparison of {{path}}",
+      "ours": "Your file",
+      "original": "Original",
+      "fileOf": "File {{i}} of {{n}}",
+      "prevFile": "Previous file",
+      "nextFile": "Next file",
+      "preview": "Comparing with the original of {{name}}",
+      "regionOf": "Region {{i}} of {{n}}",
+      "prevRegion": "Previous region",
+      "nextRegion": "Next region",
+      "showAll": "Show whole file",
+      "region": "Region {{i}}",
+      "regionOurs": "yours {{a}}, {{n}} lines",
+      "regionSame": "yours {{a}}, original {{b}}, all {{n}} lines identical",
+      "regionDiff": "yours {{a}}, original {{b}}, {{d}} of {{n}} lines differ",
+      "none": "none",
+      "differs": "differs",
+      "gap": "Show unmatched lines: yours {{a}}, original {{b}}",
+      "gapOurs": "Show {{a}} unmatched lines",
+      "gapSame_one": "Show {{n}} identical line",
+      "gapSame_other": "Show {{n}} identical lines",
+      "earlier": "Show earlier rows ({{n}} above)",
+      "wrapLabel": "Long lines",
+      "wrapOff": "Scroll sideways",
+      "wrapOn": "Wrap lines",
+      "more": "Show more rows ({{n}} left)",
+      "noOriginTitle": "The original file cannot be shown here",
+      "originFile": "Original file",
+      "originLines": "Original lines",
+      "openSource": "Open the source",
+      "originHint": "What you can do: open the source and check the original file at these lines. To see both side by side, download the release sources and build the review page on the command line with --origin from this scan's results folder (see the guide).",
+      "omitted": {
+        "no_source": "The scan kept no copy of your source files.",
+        "unreadable": "This file could not be read.",
+        "file_too_large": "This file is over the 4 MB limit, so its content was not kept.",
+        "total_limit": "The scan reached the 64 MB limit for file contents, so this one was not kept."
+      },
+      "fetching": "Downloading the original file",
+      "retry": "Try again",
+      "fetch": {
+        "stored": "The original file could not be read.",
+        "disabled": "Downloading original files is switched off (BOMLENS_FETCH_ORIGINALS or EXTERNAL_LOOKUP is false).",
+        "offline": "The server that holds the file could not be reached. Check the network connection of the computer running BomLens.",
+        "upstream": "The server that holds the file refused the request or failed.",
+        "not_found": "No known address holds this file.",
+        "too_large": "The original file or its release archive is over the size limit.",
+        "hash_mismatch": "A file was downloaded, but its content is not the matched file, so it is not shown.",
+        "blocked": "The address of this file is not a public https address, so it was not requested.",
+        "busy": "Other original files are still being downloaded. Try again in a moment.",
+        "other": "The original file could not be downloaded.",
+        "page": "This page does not download files. Build it with --origin to hold the original files, or open the review in the web UI."
+      }
+    },
+    "candidates": {
+      "title": "Candidate sources",
+      "pick": "Compare",
+      "license": "License",
+      "class": "Class",
+      "lines": "Your lines / original lines",
+      "key": "Key",
+      "differ": "The candidates carry different license obligations."
+    },
+    "files": {
+      "path": "File",
+      "match": "Match",
+      "ourLines": "Your lines",
+      "originFile": "Original file",
+      "originLines": "Original lines",
+      "version": "Version",
+      "state": "State",
+      "newly": "Newly matched",
+      "more": "Show more files ({{n}} left)"
+    },
+    "tree": {
+      "title": "Source tree",
+      "ours": "Your source",
+      "origin": "Original release",
+      "originNamed": "Original: {{name}}",
+      "none": "The source tree of the original release was not downloaded."
+    },
+    "history": {
+      "empty": "No decision yet.",
+      "emptyBody": "Decisions made for this item are listed here, newest first.",
+      "current": "Current",
+      "replaced": "Replaced",
+      "needsSecondLook": "Needs a second look",
+      "carriedFrom": "Carried over from {{from}}"
+    },
+    "apply": {
+      "title": "Make reviewed SBOM",
+      "body": "Writes a copy of the SBOM with your decisions applied. The SBOM and reports of this scan stay as they are, and the copy is not signed.",
+      "decided": "Decided items",
+      "waiting": "Items still to decide (marked pending)",
+      "file": "File",
+      "make": "Make",
+      "nothing": "Make at least one decision first.",
+      "offlineBody": "This page cannot write the SBOM. Download the decisions file from the Decisions file menu and save it as snippet-decisions.json in the scan's results folder (the folder that holds the SBOM and the _vendored_raw.json file). Then run the command for your shell in a terminal opened in that folder. It writes the reviewed SBOM there, and leaves an earlier one untouched if it fails.",
+      "offlineName": "<scan>"
+    },
+    "made": {
+      "title": "The reviewed SBOM is ready",
+      "body": "Decisions applied: {{matched}}. Components left out: {{leftOut}}. Pending: {{pending}}. Components in total: {{components}}.",
+      "download": "Download {{file}}"
+    },
+    "imported": "Decisions loaded: {{added}}. Incomplete ones skipped: {{skipped}}.",
+    "empty": {
+      "noneTitle": "This scan matched no source",
+      "noneBody": "No copied-in open source was found. By default only whole-file matches are searched. To find files that took part of another file, turn on partial matches in New scan and scan again.",
+      "newScan": "New scan",
+      "doneTitle": "Everything is decided",
+      "doneBody": "Items decided: {{n}}. Make the reviewed SBOM to use the decisions."
+    },
+    "keys": {
+      "title": "Review shortcuts",
+      "move": "Next or previous item",
+      "region": "Next or previous matched region",
+      "file": "Previous or next file",
+      "add": "Add as third-party code",
+      "ours": "Our own code",
+      "coincidence": "Coincidence",
+      "later": "Later",
+      "declared": "Already declared under another name",
+      "version": "Correct the version",
+      "pick": "Compare a candidate (several sources)",
+      "confirm": "Decide for the compared candidate",
+      "undo": "Undo the last decision. After a bulk decision, Undo all in the list's foot takes back the whole bulk",
+      "search": "Search the list",
+      "save": "Save the open form",
+      "close": "Close the open form",
+      "help": "This list",
+      "bulkNote": "The decision keys act on the open item, not on the ticked rows. Use the bar above the list to decide several."
+    },
+    "error": {
+      "load": "The review could not be loaded.",
+      "conflict": "The decisions changed elsewhere, so the list was loaded again. Check the item and decide again.",
+      "network": "The server could not be reached.",
+      "tooLarge": "Too many saved decisions.",
+      "noMatch": "No decision here applies to this scan.",
+      "save": "The decision could not be saved.",
+      "invalid": "This is not a decisions file from the review.",
+      "import": "The decisions file could not be loaded.",
+      "apply": "The reviewed SBOM could not be made.",
+      "noSbom": "This scan has no SBOM.",
+      "carry": "The decisions could not be carried over."
+    },
+    "offline": {
+      "noStorage": "This browser does not let the page keep your decisions. Download the decisions file before you close it.",
+      "scan": "Scan: {{name}}",
+      "storageFull": "The storage this browser gives the page is full, so decisions made from now on are kept only until you close it. Download the decisions file before you close it."
+    },
+    "carry": {
+      "body": "Decisions from {{name}} can be carried over: {{usable}} still hold.",
+      "apply_one": "Carry over {{n}} decision",
+      "apply_other": "Carry over {{n}} decisions",
+      "dismiss": "Not now",
+      "done_one": "Carried over {{n}} decision from {{version}}",
+      "done_other": "Carried over {{n}} decisions from {{version}}",
+      "bodyNone_one": "Decisions from {{name}} cannot be carried over: the matched files of {{recheck}} item changed since, so it needs another look here.",
+      "bodyNone_other": "Decisions from {{name}} cannot be carried over: the matched files of {{recheck}} items changed since, so they need another look here.",
+      "close": "Close note",
+      "bodyRecheck_one": "Decisions from {{name}} can be carried over: {{usable}} still hold. {{recheck}} needs another look and stays where it is.",
+      "bodyRecheck_other": "Decisions from {{name}} can be carried over: {{usable}} still hold. {{recheck}} need another look and stay where they are.",
+      "what": "carried over from {{version}}",
+      "sourceChanged": "The earlier scan to carry from has changed, so the offer was updated. Check it and try again."
+    }
+  },
   "appTitle": "BomLens",
-  "subtitle": "SBOM, open-source notices and security reports for a single project — in one run",
+  "subtitle": "SBOM, open-source notices and security reports for a single project, in one run",
   "retry": "Retry",
   "form": {
     "title": "Scan settings",
@@ -13,18 +425,19 @@
     "advanced": "Advanced",
     "run": "Run scan",
     "running": "Scanning…",
-    "demoRunDisabled": "This demo cannot run a scan — it is a static page with no machine behind it.",
-    "demoRunDisabledCta": "Run it on your own code"
+    "demoRunDisabled": "This demo cannot run a scan. It is a static page with no machine behind it.",
+    "demoRunDisabledCta": "Run it on your own code",
+    "projectHintDeclare": "With Enter model information, the project name becomes the model's name and the version its version."
   },
   "source": {
     "label": "Scan target",
     "currentDir": "Current folder",
     "currentDirPath": "Current folder",
-    "currentDirHint": "Scans the source in this folder (mounted as /src). To scan a different folder, run --ui from there.",
-    "rootfsDir": "Directory / rootfs",
+    "currentDirHint": "Scans the source in this folder (mounted as /src). To scan another folder, use the Choose folder tile, or start BomLens from that folder.",
+    "rootfsDir": "Choose folder",
     "yoctoBuildDir": "Yocto build directory",
-    "rootfsPlaceholder": "centos-rootfs/  (relative to the current folder)",
-    "rootfsHint": "Scans an OS rootfs or any subfolder under the current folder (/src) as a directory. A Yocto build directory is recognized as one, and the image SBOM the build published is analyzed instead of the build tree. Paths outside the folder are rejected — place the rootfs under the launch folder, mount it with --mount, or use a Docker image instead.",
+    "rootfsPlaceholder": "my-project/  (subfolder of the current folder)",
+    "rootfsHint": "Pick the folder to scan. A project folder is built to resolve its full dependency tree; a folder that holds several projects is merged into one SBOM.",
     "scanRoot": "Scan location",
     "scanRootCurrent": "Current folder ({{path}})",
     "scanRootCurrentNoPath": "Current folder",
@@ -36,6 +449,12 @@
     "gitUrl": "GitHub URL",
     "gitHint": "Public repos clone directly; for private repos enter a token below.",
     "gitPlaceholder": "https://github.com/org/repo",
+    "gitRef": "Branch, tag or commit (optional)",
+    "gitRefPlaceholder": "main, v1.2.0 or a commit id",
+    "exclude": "Paths to leave out (optional)",
+    "excludePlaceholder": "vendor/legacy\ntest/fixtures",
+    "excludeHint": "One path per line, relative to the scanned folder. Globs and .. are not accepted.",
+    "gitRefHint": "Leave empty to scan the default branch.",
     "gitToken": "Token (private repo, optional)",
     "gitTokenPlaceholder": "ghp_… (Personal Access Token)",
     "gitTokenHint": "Only for private repos. Used once for the clone; never stored or logged.",
@@ -47,16 +466,16 @@
     "firmwareUnavailable": "Firmware analysis needs Docker running (the firmware image runs as a sibling container).",
     "siblingPullNotice": "First run pulls the dedicated image (a large, one-time download); later runs reuse it.",
     "dockerImage": "Docker image",
-    "dockerHint": "Scans a local/remote Docker image (Docker socket required).",
+    "dockerHint": "Scans a local or remote Docker image (Docker socket required). For a private registry, run docker login and docker pull on this machine first, then enter the image name. For an image saved with docker save, run docker load -i <file>.tar first and enter the loaded name.",
     "dockerPlaceholder": "nginx:latest",
     "aiModel": "AI model or dataset",
-    "aiModelPlaceholder": "google-bert/bert-base-uncased or figshare.com/articles/.../33412285",
-    "aiModelHint": "A HuggingFace model ID as 'org/model' (e.g. Qwen/Qwen2.5-0.5B), or a Figshare item: its page URL, its DOI, or the item number. Fetched over the network to build a CycloneDX ML-BOM.",
+    "aiModelPlaceholder": "google-bert/bert-base-uncased, datasets/allenai/tulu-3-sft-mixture or figshare.com/articles/.../33412285",
+    "aiModelHint": "A HuggingFace model ID as 'org/model' (e.g. Qwen/Qwen2.5-0.5B), a HuggingFace dataset as 'datasets/org/name' or its address, or a Figshare item: its page URL, its DOI, or the item number. A dataset needs the 'datasets/' prefix; without it the id is read as a model. Fetched over the network to build a CycloneDX ML-BOM and an SPDX 3.0.1 AI document.",
     "aiModelUnavailable": "AI-model SBOMs need Docker running (the AIBOM image runs as a sibling container).",
     "modelUpload": "Model file",
-    "modelUploadHint": "Reads the model file's own header — no HuggingFace account and no network, so a model that was never published can be scanned. What can be filled depends on the format: GGUF carries a name, a license and an architecture, while safetensors usually carries only tensor shapes. Files over 8 GB: use the CLI (--model-file), which reads them in place.",
+    "modelUploadHint": "Reads the model file's own header. It needs no HuggingFace account and no network, so a model that was never published can be scanned. What can be filled depends on the format: GGUF carries a name, a license and an architecture, while safetensors usually carries only tensor shapes. Files over 8 GB: use the CLI (--model-file), which reads them in place.",
     "hfAuthOn": "Authenticated to HuggingFace: private and gated model repositories resolve.",
-    "hfAuthOff": "Running anonymously, so only public models resolve. To scan a private or gated repository — for example to review a model before you publish it — restart the UI with HF_TOKEN set.",
+    "hfAuthOff": "Running anonymously, so only public models resolve. To scan a private or gated repository (for example to review a model before you publish it), restart the UI with HF_TOKEN set.",
     "usageContext": "Usage context",
     "usageUnspecified": "Not specified",
     "usageContextHint": "How you intend to use the model. When set, the license assessment is graded against this use.",
@@ -71,12 +490,23 @@
     "browse": "Choose file",
     "replaceFile": "Replace",
     "removeFile": "Remove the chosen file",
-    "uploadingPercent": "Uploading… {{percent}}%"
+    "uploadingPercent": "Uploading… {{percent}}%",
+    "aiDeclare": "Enter model information",
+    "aiDeclareHint": "For a model that has no HuggingFace repository or file to read yet. Answer a few questions about it (its base models, the data it was trained on, its release date and the like) and BomLens builds the SBOM and the SPDX 3.0.1 AI document from them. Base models and datasets you name by their HuggingFace id are read from the hub.",
+    "aiDeclareUnavailable": "Describing a model from a declaration needs the SPDX 3.0.1 converter, which this image does not have. Use the full image, or scan the model from HuggingFace or a file.",
+    "dropRefused": "{{name}} is not a file this input takes. Accepted: {{types}}",
+    "rootfsAdvanced": "Scans an OS rootfs or any subfolder under the current folder (/src) as a directory. A Yocto build directory is recognized as one, and the image SBOM the build published is analyzed instead of the build tree. Paths outside the folder are rejected. Place the rootfs under the launch folder, mount it with --mount, or use a Docker image instead.",
+    "rootfsAdvancedTitle": "Advanced: OS root filesystems, /src, Yocto and --mount",
+    "currentDirIsOutput": "This folder is where BomLens saves results, so it is not a project to scan. Pick a folder instead.",
+    "uploadErrorSbomEmpty": "The SBOM file is empty (0 bytes). The problem is in the file, not in BomLens. Ask the supplier to send it again.",
+    "uploadErrorSbomTruncated": "The SBOM file ends before its JSON document does, so it was probably cut off when it was saved or sent. Ask the supplier to send the file again.",
+    "uploadErrorSbomNotRecognized": "The file is not valid JSON, so it cannot be read as an SBOM. Check that it is a CycloneDX or SPDX JSON file, or ask the supplier to export it again.",
+    "sbomLargeFile": "A file this size can take about {{minutes}} minutes or more to analyze. The progress screen shows the step the scan is in."
   },
   "options": {
     "notice": "Notice",
     "noticeHint": "Generate the open-source license NOTICE",
-    "aiNoticeHint": "For an AI model the notice lists the model and dataset licenses and flags use-restricted ones (RAIL, non-commercial) for review — worth keeping on.",
+    "aiNoticeHint": "For an AI model the notice lists the model and dataset licenses and flags use-restricted ones (RAIL, non-commercial) for review. Worth keeping on.",
     "security": "Security report",
     "securityHint": "Generate a Trivy vulnerability report",
     "deepSource": "Resolve transitive dependencies",
@@ -85,19 +515,49 @@
     "deepLicenseHint": "Scans your own source files with ScanCode for per-file license text and headers, in addition to the licenses each package declares (slow).",
     "scanMethodHint": "Advanced analysis for source scanned without a package manager. If your project builds with one (Maven, npm, pip, Go modules…), the SBOM is already complete and these can stay off.",
     "identifyVendored": "Detect copied-in open source",
-    "identifyVendoredHint": "Finds third-party open source copied into the source tree (mainly C/C++) with SCANOSS. Only file fingerprints — never the source — go to the OSSKB service.",
+    "identifyVendoredHint": "Finds third-party open source copied into the source tree (mainly C/C++) with SCANOSS. Only file fingerprints, never the source, go to the OSSKB service.",
+    "matchPartial": "Also find partial matches",
+    "matchPartialHint": "Finds a few lines or a function copied into your own files. Line fingerprints of the source are then sent to the match service, in addition to file hashes.",
+    "resolveModels": "Look up the AI models the code uses on Hugging Face",
+    "resolveModelsHint": "Reads each referenced model's licence, weight files and base models from the hub. Uses the network; set HF_TOKEN for private models. For the model's full SBOM, scan the model itself.",
     "scanossTokenPlaceholder": "SCANOSS token (optional)",
-    "scanossTokenHint": "The free OSSKB endpoint is rate-limited — fine for an occasional scan, but frequent runs may return nothing. For regular use, add a token from scanoss.com. Used once for this scan; never stored or logged.",
-    "includeOsv": "More vulnerability advisories",
-    "includeOsvHint": "Adds OSV.dev advisories to the firmware vulnerability match. The OSV database is not bundled in the image, so it downloads from osv.dev on this run (progress is shown below).",
+    "scanossTokenHint": "The free OSSKB endpoint is rate-limited. That is fine for an occasional scan, but frequent runs may return nothing. For regular use, add a token from scanoss.com. Used once for this scan; never stored or logged.",
     "deepCve": "Deep CVE matching (NVD CPE)",
     "deepCveHint": "Also checks against NVD-only advisories that other matching paths miss. Takes longer, and turns the security report on with it.",
+    "reachability": "Go reachability analysis",
+    "reachabilityHint": "For Go source or a Go executable, govulncheck checks whether the code each Go advisory names is reached. Findings that are not reached are listed apart and left out of the counts. Reads the Go vulnerability database online, and turns the security report on with it.",
+    "readLockFile": "Read a lock file instead of building",
+    "readLockFileHint": "When a package-lock.json, pnpm-lock.yaml, bun.lock or gradle.lockfile covers the whole project, BomLens reads it as it is: a few seconds instead of a build, with the same components and licenses. Turn it off to always resolve the dependencies by building (a project that is not covered by such a lock file is built either way).",
+    "buildTool": "Build tool for Maven and Gradle files",
+    "buildToolHint": "This folder has both a pom.xml and a build.gradle. Auto builds it with Gradle, as the command line does. Choose Maven to build from pom.xml instead.",
+    "buildToolAuto": "Auto (Gradle)",
+    "buildToolMaven": "Maven",
+    "buildToolGradle": "Gradle",
+    "readDeclared": "Read sbom-declared.cdx.json",
+    "readDeclaredHint": "Adds the components listed in sbom-declared.cdx.json at the root of the scanned folder, such as your own build outputs. Applies to source scans and to Yocto build directories, where the file declares components by recipe; any other folder is scanned the same either way. Turn it off to scan without the file, for example before the build outputs it names exist.",
+    "analyzeCpeIndex": "Match against the CPE index",
+    "analyzeCpeIndexHint": "Also matches the components of an SBOM that BomLens generated, those carrying bomlens:purlSource=upstream-map, against the bundled CPE index, as a generating scan does. Other components are not matched. Off by default.",
     "byteStable": "Reproducible output",
     "byteStableHint": "Produces a byte-for-byte identical SBOM when the same input is re-scanned, so outputs can be diffed and checksummed. Skips network license lookups, which can otherwise vary between runs.",
+    "conformanceProfile": "Conformance profile",
+    "conformanceProfileHint": "Which thresholds the conformance check is graded against.",
+    "conformanceProfileAnalyzeHint": "SKT submission is the default here because this scans a document for the submission review.",
+    "conformanceProfileDefault": "Default (90% PURL coverage, pkg:generic only warns)",
+    "conformanceProfileSktSubmission": "SKT submission (100% PURL coverage, pkg:generic not allowed)",
+    "conformanceProfileBsi": "BSI TR-03183-2 (Germany, BSI fields required on declared components)",
     "upload": "Upload to a server",
     "uploadHint": "Send the generated SBOM to a Dependency-Track or TRUSCA server after the scan. The server URL and token are used for this run only and never stored.",
     "outboundLicense": "Outbound license (optional)",
-    "outboundLicenseHint": "The SPDX id your project ships under, e.g. Apache-2.0. Dependencies whose terms clash with it are then flagged. A source scan cannot infer this, so without it the check stays off."
+    "outboundLicenseHint": "The SPDX id your project ships under, e.g. Apache-2.0. Dependencies whose terms clash with it are then flagged. A source scan cannot infer this, so without it the check stays off.",
+    "sbomAuthor": "SBOM author (optional)",
+    "sbomAuthorHint": "The organisation or person running this scan, not the tool and not whoever wrote the software. Use the full legal name, no acronyms. Add an email as \"Name <email>\" to record a contact, which the BSI TR-03183-2 profile requires. When empty, BomLens is recorded as the author.",
+    "supplier": "Product supplier",
+    "supplierHint": "The organisation that supplies this product, as \"Name <https://url>\" or \"Name <email>\". Required for the BSI TR-03183-2 profile. Left out when empty.",
+    "specVersion": "CycloneDX version",
+    "specVersionDefault": "CycloneDX 1.6 (default)",
+    "specVersion17": "CycloneDX 1.7",
+    "specVersionHint": "The version the SBOM is written in. Choose 1.7 when the receiving system asks for it. AI model and dataset SBOMs are always 1.7.",
+    "scanossTokenLabel": "SCANOSS API key (optional)"
   },
   "upload": {
     "target": "Destination",
@@ -113,8 +573,7 @@
   },
   "progress": {
     "title": "Run log",
-    "waiting": "Live logs will appear here once a scan starts.",
-    "cvedbDownloading": "Downloading CVE database"
+    "waiting": "Live logs will appear here once a scan starts."
   },
   "result": {
     "title": "Results",
@@ -133,24 +592,50 @@
     "vulnerabilities": "Vulnerabilities",
     "noSecurity": "Security report was not generated",
     "noSecurityHint": "This scan carries no vulnerability report, so nothing here was checked against advisory data. An empty section is not the same as a clean result.",
-    "aiScanTitle": "AI model SBOM (ML-BOM)",
-    "aiScanBody": "Generated from HuggingFace model metadata. It centers on the model and its datasets, so it has fewer components than a typical software scan.",
-    "vendoredHintTitle": "Few components found — is this C/C++ embedded source?",
-    "vendoredHintBody": "Open source is often copied (vendored) into C/C++ sources that have no package manager, where a normal scan can't see it. Turn on \"Detect copied-in open source\" under Advanced scan options and run again. Only file fingerprints are sent — your source stays local.",
+    "vendoredHintTitle": "Few components found. Is this C/C++ embedded source?",
+    "vendoredHintBody": "Open source is often copied (vendored) into C/C++ sources that have no package manager, where a normal scan can't see it. Turn on \"Detect copied-in open source\" under Result quality and scan again. Only file fingerprints are sent. Your source stays local.",
     "zeroComponentsTitle": "No components were found",
     "zeroComponentsBody": "This is a warning, not a clean result. A scan finds nothing when it has nothing to read: no dependency manifest at the top of the folder (requirements.txt, package.json, pom.xml and the like), or a scan path that points somewhere else. Check the manifest and the path, then scan again.",
+    "zeroComponentsBodyDegraded": "This is a warning, not a clean result. A scan finds nothing when it has nothing to read: no dependency manifest at the top of the folder (requirements.txt, package.json, pom.xml and the like), or a scan path that points somewhere else. Check the manifest and the path, then scan again. The transitive-dependency analyzer (cdxgen) also couldn't run, so even direct dependencies could not be resolved this time.",
+    "npmCacheTitle": "Versions came from the npm cache",
+    "npmCacheBody": "This project ships no lock file and the npm registry did not answer, so the dependencies were resolved from BomLens's npm cache. The versions listed here are the newest cached ones that package.json allows, which may not be the newest releases or what is installed on your machine. To list the versions you use, commit the lock file, or scan again when the registry can be reached.",
     "unpinnedTitle": "Versions were resolved at scan time",
-    "unpinnedBody": "This project states version ranges and ships no lock file, so the versions listed here are what a fresh install would fetch today — not necessarily what is installed on your machine. The vulnerability result was measured against these versions. To see the risk in your own environment, scan a manifest that pins exact versions.",
+    "unpinnedBody": "This project states version ranges and ships no lock file, so the versions listed here are what a fresh install would fetch today (not necessarily what is installed on your machine). The vulnerability result was measured against these versions. To see the risk in your own environment, scan a manifest that pins exact versions.",
     "scanWarningsTitle": "The scan reported these while it ran",
-    "sbomDegradedTitle": "Direct dependencies only — deep resolution didn't run",
+    "firmwareScopeTitle": "Firmware analysis scope",
+    "firmwareScopeUnknown": "{{percent}}% of the image ({{bytes}} bytes) was not recognized as a known format.",
+    "firmwareScopeFailed_one": "{{count}} extraction step did not complete.",
+    "firmwareScopeFailed_other": "{{count}} extraction steps did not complete.",
+    "firmwareScopeEncrypted_one": "{{count}} region is encrypted.",
+    "firmwareScopeEncrypted_other": "{{count}} regions are encrypted.",
+    "firmwareScopeMissing": "Extraction tools the scanner image does not include: {{tools}}.",
+    "firmwareScopeBody": "Components in any part of the image that was not opened are not listed in this SBOM, so the vulnerability counts describe only what could be opened.",
+    "firmwareScopeFormats": "Formats: {{formats}}.",
+    "firmwareScopeMore_one": "{{count}} more name is not listed.",
+    "firmwareScopeMore_other": "{{count}} more names are not listed.",
+    "sbomDegradedTitle": "Direct dependencies only (deep resolution didn't run)",
     "sbomDegradedBody": "The transitive-dependency analyzer (cdxgen) couldn't run, so this SBOM lists only direct dependencies. Make sure Docker is available and re-scan for the full dependency graph.",
     "sbomDegradedDisk": "The transitive-dependency analyzer (cdxgen) ran out of Docker disk space, so this SBOM lists only direct dependencies. Free space (e.g. \"docker system prune\") and re-scan for the full dependency graph.",
+    "sbomDegradedOom": "The transitive-dependency analyzer (cdxgen) was killed for running out of memory, so this SBOM lists only direct dependencies. Give the Docker engine more memory (Docker Desktop: Settings > Resources; Colima on macOS: \"colima start --memory N\") and re-scan for the full dependency graph.",
+    "sbomDegradedNetwork": "The transitive-dependency analyzer (cdxgen) couldn't reach the package registries (Maven Central, npm, PyPI, …) it needs to resolve the real dependency tree, so this SBOM lists only direct dependencies. Check proxy/firewall access from the Docker engine and re-scan for the full dependency graph.",
+    "sbomDegradedTlsTrust": "A package registry presented a certificate the scan did not trust, most likely from a proxy that inspects HTTPS, so this SBOM lists only direct dependencies. Give BomLens your company's CA as a PEM file in SBOM_EXTRA_CA_CERTS and re-scan for the full dependency graph.",
+    "sbomDegradedRegistryAuth": "A package registry refused the login (HTTP 401 or 403), so this SBOM lists only direct dependencies. The scan container has no login for a company package repository. Scan the project folder where it builds, or in CI, or commit a complete lock file, then re-scan.",
+    "sbomDegradedCrash": "The scan tool crashed while resolving this project's dependencies, so this SBOM was built from its manifests only instead, and some transitive dependencies may be missing. Check the scan log, and if this keeps happening, add a lock file and re-scan.",
+    "sbomDegradedNotRun": "The dependency analysis for this project's language gave no result, so this SBOM was built from its manifests only and lists direct dependencies. The scan log gives the reason. If the scan could not reach Docker, make sure Docker is available and re-scan.",
+    "registryRefusedTitle": "Some dependencies may be missing (the package registry refused the login)",
+    "registryRefusedBodyRemote": "A package registry refused some downloads (HTTP 401 or 403) while dependencies were resolved, so some of them may be missing from this SBOM. The scan container has no login for your company's package repository. Scan the project folder on a machine where it builds, or in CI, or commit a complete lock file, then scan again.",
+    "registryRefusedBodyFolder": "A package registry refused some downloads (HTTP 401 or 403) while dependencies were resolved, so some of them may be missing from this SBOM. Logins for npm and pip registries are not passed to the scan container, so scan in CI, where the build has its settings, or use a complete lock file. Maven and Gradle projects built on this machine are read from the local repository and cache.",
+    "registryRefusedGuide": "Scanning on a company network",
+    "sbomGraphEmptyTitle": "The dependency graph is empty",
+    "sbomGraphEmptyBody": "The transitive-dependency analyzer ran successfully, but the dependency relationships appear to have been lost in a later processing step. If a re-scan still comes up empty, please report it as a defect.",
     "scanossUnavailableTitle": "SCANOSS search didn't complete",
-    "scanossUnavailableBody": "The OSSKB lookup was blocked (rate limit, no network, or no token). The free OSSKB endpoint is rate-limited for anonymous use — add a SCANOSS token under Advanced scan options and run again to get results.",
-    "scanossNoMatchTitle": "No copied open source found",
-    "scanossNoMatchBody": "SCANOSS searched successfully but found no third-party open source copied directly into the source — either there is none, or the code isn't in OSSKB.",
+    "scanossUnavailableBody": "The OSSKB lookup was blocked (rate limit, no network, or no token). The free OSSKB endpoint is rate-limited for anonymous use. Add a SCANOSS token under Result quality and scan again to get results.",
     "vendoredBadge": "vendored",
     "vendoredBadgeHint": "Identified by SCANOSS as open source copied into the sources",
+    "declaredFirstParty": "first-party",
+    "declaredFirstPartyHint": "Added from the declaration file as your own component (bomlens:origin first-party), not found by the scan",
+    "declaredThirdParty": "third-party",
+    "declaredThirdPartyHint": "Added from the declaration file as a third-party component (bomlens:origin third-party), not found by the scan",
     "presenceOnlyVersion": "no version",
     "presenceOnlyHint": "Proved present by the ELF structure (library file or NEEDED entry), but no version string survived. With no version there is nothing to look up in a vulnerability database, so the vulnerability results do not cover this component. The licence obligations still apply.",
     "vendoredMatch": "match {{pct}}",
@@ -158,9 +643,13 @@
     "severityFilterHint": "Click a severity to filter",
     "noVulns": "No vulnerabilities found",
     "noVulnsHint": "The scan ran and checked every component it identified against the advisory data. Components it could not identify are outside that check.",
+    "noVulnsIncomplete": "Not a clean result: completeness is {{grade}}",
+    "noVulnsIncompleteHint": "Finding no vulnerabilities proves nothing here, because the scan could not read everything. The reasons and how to fix them are below.",
+    "noVulnsIncompleteShort": "No vulnerabilities reported, but this is not a clean result (completeness: {{grade}})",
     "noVulnsAction": "See the components that were checked",
-    "securityScanFailed": "Security scan failed — no results were produced. The counts here do not reflect the target's actual exposure.",
+    "securityScanFailed": "Security scan failed. No results were produced. The counts here do not reflect the target's actual exposure.",
     "securityScanPartial": "The security scanner reported an error; these results may be incomplete.",
+    "securityScanOsUnchecked": "Operating-system packages were not checked for vulnerabilities. The other components were checked; this is not a complete result.",
     "artifacts": "Generated artifacts",
     "artifactsEmpty": "No artifacts were generated.",
     "artifactCount": "{{count}} artifacts · {{size}}",
@@ -169,7 +658,7 @@
     "copied": "Link copied",
     "downloadStarted": "Download started",
     "signed": "Signed",
-    "spdxExport": "Export as SPDX 2.3",
+    "spdxExport": "Export as SPDX {{version}}",
     "spdxExporting": "Converting…",
     "spdxExportFailed": "Could not export SPDX. The CycloneDX SBOM is unaffected.",
     "kind": {
@@ -179,19 +668,33 @@
       },
       "sbom": {
         "title": "SBOM (CycloneDX)",
-        "desc": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 copy whenever you need one."
+        "desc": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 or 3.0.1 copy whenever you need one.",
+        "descSpdx23": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 copy whenever you need one.",
+        "descPlain": "The normalized software bill of materials in CycloneDX JSON."
+      },
+      "reviewedSbom": {
+        "title": "Reviewed SBOM",
+        "desc": "A copy of the SBOM with your source match decisions applied. Not signed."
+      },
+      "refusedSbom": {
+        "title": "SBOM kept after a refused declaration",
+        "desc": "What the scan wrote before the declaration file was refused. The declared components are missing, so this is not the SBOM to submit."
       },
       "notice": {
         "title": "Open-source notice",
         "desc": "License notices and attributions for the bundled components."
       },
       "conformance": {
-        "title": "Conformance report",
-        "desc": "Format validation of the submitted SBOM."
+        "title": "Conformance check report",
+        "desc": "Result of the conformance check on this scan's SBOM."
       },
       "aiProfile": {
         "title": "AI compliance profile",
         "desc": "The G7 minimum elements, licenses needing review and regulatory crosswalk, gathered for this model."
+      },
+      "vex": {
+        "title": "CVE judgements",
+        "desc": "Your own affected / not affected / fixed / under investigation calls, the CycloneDX VEX file exported from them, and any supplier VEX you imported."
       },
       "security": {
         "title": "Security report",
@@ -204,11 +707,30 @@
       "signature": {
         "title": "SBOM signature",
         "desc": "Cosign signature for verifying the SBOM."
+      },
+      "spdx3": {
+        "title": "SPDX 3.0.1 AI document",
+        "desc": "The model, its datasets and lineage in SPDX 3.0.1 with the AI and Dataset profiles, and a check of which fields are filled.",
+        "draftNote_one": "{{count}} required field is empty, so it does not pass SPDX validation yet.",
+        "draftNote_other": "{{count}} required fields are empty, so it does not pass SPDX validation yet.",
+        "uploadNote": "It cannot be uploaded back as an SBOM input.",
+        "behindNote": "The saved declaration or BomLens changed after the document was written; rebuild it to bring it up to date."
+      },
+      "aiDeclaration": {
+        "title": "AI declaration",
+        "desc": "Only the values you entered; nothing the scan filled. Edit it on screen with Fill in empty fields on Models & datasets, or edit the file and upload it again here, or pass it to the CLI with --ai-declare."
+      },
+      "componentVersions": {
+        "title": "Component versions template",
+        "desc": "Components found without a version, as a name,version CSV with the versions left empty. Fill in the versions and pass the file back with --component-versions."
+      },
+      "completeness": {
+        "title": "Result completeness",
+        "desc": "How complete this result is, and the reasons when it is not. The overview and the reports read the same file."
       }
     },
     "download": "Download",
-    "view": "View",
-    "conformance": "Conformance",
+    "conformance": "Conformance check",
     "verdictPass": "Pass",
     "verdictFail": "Fail",
     "riskReport": "Open-source risk report",
@@ -219,7 +741,10 @@
     "tabSourceTree": "Source tree",
     "componentsEmpty": "No components were detected.",
     "componentsEmptyHint": "The scan finished without identifying a single component. A target with no recognised manifest, lock file or package database usually reads this way.",
-    "componentsSearch": "Search name, license, type…",
+    "componentsSearch": "Search components",
+    "componentsView": "View",
+    "componentsTierOf": "License class: {{tier}}",
+    "eolWithDate": "End of life since {{date}}",
     "allTypes": "All types",
     "allLicenses": "All licenses",
     "allSeverities": "All severities",
@@ -229,8 +754,9 @@
     "licenseMore": "+{{count}} more",
     "licenseRowHint": "Click a license for its components",
     "componentsCount": "{{shown}} of {{total}} components",
-    "truncated": "first {{count}} rows shown",
+    "truncated": "{{left}} of {{total}} components are not listed here. The SBOM file holds them all.",
     "noMatch": "No matching rows.",
+    "noMatchListed": "No match in the {{shown}} listed components",
     "licenseNone": "No license declared",
     "filterHasVulns": "Has vulnerabilities",
     "filterDirectOnly": "Direct only",
@@ -245,6 +771,30 @@
     "colLicense": "License",
     "colSource": "Source / download",
     "colCopyright": "Copyright",
+    "colDependents": "Used by",
+    "colDependencyPath": "Path",
+    "colSupplier": "Supplier",
+    "colCpeAlternates": "Other CPEs",
+    "colHashes": "Hashes",
+    "colSbomDetail": "SBOM detail",
+    "sbomDetailLoading": "Reading the SBOM",
+    "sbomDetailFailed": "The SBOM could not be read",
+    "copyValue": "Copy {{name}}",
+    "valueCopied": "Copied",
+    "noDependencyGraph": "This SBOM has no dependency graph",
+    "dependentsProjectOnly": "Only the project itself",
+    "dependentsNone": "No component lists it",
+    "dependentsMore_one": "and {{count}} more",
+    "dependentsMore_other": "and {{count}} more",
+    "dependentsRoot": "This is the root component of this SBOM",
+    "copyFailed": "Could not copy",
+    "dependencyPathRoot": "Project",
+    "dependencyPathNone": "The graph does not connect it to the project",
+    "filterNoLicense": "No license",
+    "filterNoVersion": "No version",
+    "filterNoPurl": "No purl",
+    "filterNoSupplier": "No supplier",
+    "filterNoHash": "No hash",
     "colSeverity": "Severity",
     "colCve": "CVE",
     "colPackage": "Component",
@@ -257,13 +807,13 @@
     "kevBadge": "KEV",
     "kevHint": "Actively exploited (CISA Known Exploited Vulnerabilities)",
     "colNvdSeverity": "NVD severity",
-    "statusFixed": "Fixed",
+    "statusFixed": "Fix available",
     "statusAffected": "Affected",
     "statusWillNotFix": "Will not fix",
     "statusEndOfLife": "End of life",
     "statusFixDeferred": "Fix deferred",
     "statusUnderInvestigation": "Under investigation",
-    "statusFixedHint": "The vendor or advisory reports this CVE as fixed.",
+    "statusFixedHint": "A fixed version has been published. The installed version is still affected until you upgrade to it.",
     "statusAffectedHint": "The vendor or advisory confirms the installed version is affected.",
     "statusWillNotFixHint": "The vendor has decided not to patch this CVE.",
     "statusEndOfLifeHint": "The component is past end of life; no fix is planned.",
@@ -273,31 +823,85 @@
     "vulnDescription": "Description",
     "vulnReferences": "References",
     "vulnNoDetail": "No additional details available.",
-    "vulnRowToggle": "Show vulnerability details",
+    "vexSectionTitle": "Your judgement",
+    "vexSectionHint": "Your own assessment, separate from the vendor/advisory status above.",
+    "vexBadge": "Judgement: {{state}}",
+    "vexStateLabel": "Judgement",
+    "vexStatePlaceholder": "No judgement recorded",
+    "vexStateAffected": "Affected",
+    "vexStateNotAffected": "Not affected",
+    "vexStateFixed": "Fixed",
+    "vexStateUnderInvestigation": "Under investigation",
+    "vexDetailLabel": "Notes (optional)",
+    "vexDetailPlaceholder": "Why this judgement applies",
+    "vexSaveButton": "Save",
+    "vexSaving": "Saving…",
+    "vexSaved": "Judgement saved",
+    "vexSaveFailed": "Could not save the judgement",
+    "vexExport": "Export VEX",
+    "vexExporting": "Building VEX…",
+    "vexExportFailed": "Could not export the judgements as VEX. The components you judged may not be in the SBOM",
+    "vexExportPartial": "{{skipped}} judgement(s) left out of the VEX: their component is not in the SBOM",
+    "vexImport": "Import VEX",
+    "vexImporting": "Reading VEX…",
+    "vexImported": "Imported {{imported}} statement(s); {{unmatched}} did not match a component in the SBOM",
+    "vexImportMismatch": "Not imported: this VEX describes {{vex}}, but the scan is {{scan}}",
+    "vexImportNoMatch": "Not imported: no statement in this VEX applies to a component of this SBOM",
+    "vexImportInvalid": "Not imported: the file is not a CycloneDX VEX document",
+    "vexImportFailed": "Could not import the VEX document",
+    "vexImportTooLarge": "Not imported: the file or its statement list is too large",
+    "vexReceivedBadge": "Supplier VEX: {{state}}",
+    "vexReceivedTitle": "Supplier VEX",
+    "vexReceivedHint": "A statement from a VEX document you imported, separate from your own judgement.",
+    "vexReceivedFrom": "From a VEX document for {{product}}, separate from your own judgement.",
+    "vexReceivedJustification": "Justification: {{value}}",
+    "vexUpdatedAt": "Last updated {{date}}",
     "componentRowToggle": "Show component details",
-    "eolTile": "End of life",
     "eolAtRisk": "{{count}} also vulnerable",
     "eolBadge": "End of life",
-    "eolBadgeHint": "Past upstream end-of-life — no security patches expected",
+    "eolBadgeHint": "Past upstream end-of-life (no security patches expected)",
     "eolSince": "since {{date}}",
     "filterEol": "End of life",
     "colEol": "Support",
-    "outdatedTile": "Outdated",
     "outdatedBadge": "Outdated",
     "outdatedBadgeHint": "A newer patch is available in its release cycle",
     "outdatedLatest": "latest: {{version}}",
     "outdatedReleasesBehind": "{{count}} releases behind",
     "outdatedLastReleased": "released {{date}}",
     "filterOutdated": "Outdated",
-    "filterLicenseUnclear": "Licence to decide",
+    "filterLicenseUnclear": "License to decide",
     "columns": "Columns",
     "filters": "Filters",
     "clearFilters": "Clear filters",
     "colCurrency": "Version currency",
     "maliciousBadge": "Malicious package",
-    "maliciousBadgeHint": "Published to attack whoever installs it. Remove it and rotate any credential the build could reach — there is no version to upgrade to.",
-    "kernelAdvisories": "{{count}} kernel advisories are reported in the security report and are not counted above. Most advisories against a kernel are for subsystems a device never compiled in, and the SBOM cannot tell which.",
+    "maliciousBadgeHint": "Published to attack whoever installs it. Remove it and rotate any credential the build could reach. There is no version to upgrade to.",
+    "kernelAdvisories": "{{count}} kernel advisories are in the security report and not counted above",
+    "kernelAdvisoriesWhy": "Most advisories against a kernel are for subsystems a device never compiled in, and the SBOM cannot tell which.",
+    "upgradeBundlesTitle": "One upgrade resolves more than one CVE",
+    "upgradeBundlesMore": "and {{count}} more bundle(s) below",
+    "upgradeBundleStep": "{{fixed}} alone: {{count}}",
+    "vulnViews": "Preset views",
+    "vulnViewAll": "All",
+    "vulnViewFixable": "Fix available",
+    "vulnViewUnfixed": "No fix yet",
+    "vulnViewExploited": "Known exploited",
+    "vulnViewCriticalHigh": "Critical and High",
+    "vulnViewFixableSevere": "Critical and High with a fix",
+    "vulnLayout": "Layout",
+    "vulnLayoutList": "List",
+    "vulnLayoutPackage": "By package",
+    "pkgGroupCount_one": "{{n}} CVE",
+    "pkgGroupCount_other": "{{n}} CVEs",
+    "pkgGroupUpgrade": "Upgrade to {{fixed}} to resolve {{count}}",
+    "pkgGroupUpgradeSteps": "Upgrade to {{fixed}} to resolve {{count}} ({{steps}})",
+    "pkgGroupNoFix": "No fixed version yet",
+    "pkgGroupUnfixed": "{{count}} without a fix",
+    "density": "Row height",
+    "densityCompact": "Compact",
+    "densityComfortable": "Comfortable",
     "viewInComponents": "View {{name}} in Components",
+    "viewInDependencies": "View {{name}} in Dependencies",
     "viewInVulns": "View vulnerabilities for {{name}}",
     "exportCsv": "Export CSV",
     "csvName": "Name",
@@ -317,7 +921,103 @@
     "csvEpss": "EPSS",
     "csvKev": "Known exploited",
     "csvTitle": "Title",
-    "artifactFiles": "({{count}} files)"
+    "artifactFiles": "({{count}} files)",
+    "artifactNotListed_one": "{{count}} file only in the ZIP",
+    "artifactNotListed_other": "{{count}} files only in the ZIP",
+    "tooBig": "This file is too large to preview ({{size}}). Download it instead.",
+    "viewFormat": "View {{format}}",
+    "formatTemplate": "template",
+    "copyLinkOf": "Copy link to {{name}}",
+    "emptyForm": "Empty form",
+    "declarationUpload": "Upload declaration",
+    "declarationNotJson": "That file is not JSON.",
+    "declarationRefused": "The declaration was refused: {{reason}}",
+    "checkFormat": "Check {{format}}",
+    "spdx3Rebuild": "Rebuild with the saved declaration",
+    "uncheckedTitle_one": "{{count}} component could not be checked for vulnerabilities",
+    "uncheckedTitle_other": "{{count}} components could not be checked for vulnerabilities",
+    "uncheckedHint": "The findings do not cover these components.",
+    "uncheckedList": "Show the components",
+    "uncheckedName": "Name",
+    "uncheckedVersion": "Version",
+    "uncheckedReasonCol": "Reason",
+    "uncheckedReason": {
+      "noVersion": "No version",
+      "noIdentifier": "No identifier",
+      "repositoryPurl": "Repository purl (not queried by Trivy)",
+      "classFingerprint": "Found from class fingerprints only (candidate versions)",
+      "unknown": "Unknown"
+    },
+    "uncheckedTruncated": "Showing the first {{shown}} of {{count}}.",
+    "uncheckedTile_one": "{{count}} not checked",
+    "uncheckedTile_other": "{{count}} not checked",
+    "advisoriesTitle_one": "{{count}} advisory with no CVE",
+    "advisoriesTitle_other": "{{count}} advisories with no CVE",
+    "advisoriesHint": "The vulnerability database reported these under a distribution advisory number and names no CVE for them. They are not counted in the vulnerability findings or in the --fail-on gate.",
+    "advisoriesList": "Show the advisories",
+    "advisoryId": "Advisory",
+    "advisoryTarget": "Found in",
+    "advisoriesTruncated": "Showing the first {{shown}} of {{count}}.",
+    "vulnAliases": "Also filed as",
+    "noVulnsInChecked": "No vulnerabilities were found in the components that were checked.",
+    "noVulnsSomeUnchecked_one": "No vulnerabilities in the checked components; {{count}} component could not be checked",
+    "noVulnsSomeUnchecked_other": "No vulnerabilities in the checked components; {{count}} components could not be checked",
+    "noVulnsSomeNotReachable_one": "No reachable vulnerabilities; {{count}} finding was judged not reachable",
+    "noVulnsSomeNotReachable_other": "No reachable vulnerabilities; {{count}} findings were judged not reachable",
+    "noReachableVulns": "No reachable vulnerability was found.",
+    "notReachableTitle_one": "{{count}} finding is not reachable and is not counted above",
+    "notReachableTitle_other": "{{count}} findings are not reachable and are not counted above",
+    "notReachableHint": "govulncheck found that the affected Go package is not in the build, or that no affected function in it is called (source) or linked (executable). Each is recorded as not_affected in the reachability VEX, as in the security report.",
+    "notReachableList": "Show the findings",
+    "notReachableWhy": "Why",
+    "notReachableBadge": "Not reachable",
+    "notReachableTruncated": "Showing the first {{shown}} of {{count}}.",
+    "notReachableTile_one": "{{count}} not reachable",
+    "notReachableTile_other": "{{count}} not reachable",
+    "reachedBadge": "Reached",
+    "reachedHint": "govulncheck found a call path to the affected Go code (source) or the affected symbol in the executable (binary).",
+    "cpeUnverifiedBadge": "Version unverified",
+    "cpeUnverifiedHint": "Matched against NVD by CPE, but the affected version range was not verified. It may be a false positive from a loosely recorded range.",
+    "cpeUnverifiedHow": "To check each such match against the current NVD version range and drop the ones outside it, scan with SECURITY_NVD_VERIFY=true and an NVD_API_KEY (needs network access).",
+    "otherLanguageBadge": "Other-language implementation",
+    "otherLanguageHint": "The GitHub advisory for this CVE names only another language's package of this library. NVD files every language implementation under one product, so the CPE match returned it. It is listed and counted as reported.",
+    "otherLanguageAdvisory": "Advisory {{advisory}} (ecosystems: {{ecosystems}}).",
+    "otherLanguageChecked": "Checked against {{source}} on {{date}}.",
+    "vulnCaveatsTitle": "Notes on this match",
+    "reachabilityJustification": {
+      "codeNotPresent": "The affected package is not in the build",
+      "codeNotReachable": "No affected function is reached",
+      "other": "Not reachable"
+    },
+    "partial": "Some steps failed",
+    "metaScanType": "Scan type",
+    "metaGenerated": "Scan time",
+    "metaScanTarget": "Scanned: {{target}}",
+    "licenseShowAll": "Show all {{count}} licenses",
+    "licenseShowLess": "Show fewer",
+    "colVulnerability": "Vulnerability",
+    "vulnBundleSummary_one": "Upgrading {{count}} package resolves {{cves}} CVEs",
+    "vulnBundleSummary_other": "Upgrading {{count}} packages resolves {{cves}} CVEs",
+    "vulnViewByPackage": "View by package",
+    "vulnFilterBySeverity": "Filter by severity",
+    "vulnPackageUrl": "Package URL",
+    "vulnFixedForBranch": "fixed version for the installed branch",
+    "vulnTruncatedTitle": "Not every finding is listed",
+    "vulnTruncated": "This list holds {{listed}} of the {{total}} findings in the security report. The counts above use all {{total}}. Open the security report for the rest.",
+    "vulnViewMenu": "View",
+    "vulnColumnsGroup": "Columns",
+    "vulnColumnRows": "{{shown}} of {{total}} rows have a value",
+    "vulnRefsMore": "{{count}} more",
+    "vulnSeverityChipHint": "Pick a severity to show only those rows. Pick it again to show all.",
+    "warnSameFolderScan": "Another scan of this folder was still running, so this scan left its working files alone. Two scans of one folder may run at once; if the results look incomplete, scan again after the first one has finished.",
+    "colIntroducedBy": "Introduced by",
+    "csvIntroducedBy": "Introduced by",
+    "introducedDirect": "direct",
+    "introducedNoGraph": "The SBOM has no dependency graph, so the direct dependency behind each finding cannot be shown.",
+    "introducedTooLarge": "The SBOM is too large to trace each finding to the direct dependency behind it.",
+    "buildToolTag": "(build tool)",
+    "buildToolHint": "A build tool listed by the project's lock file (for example a Ruby gem of an iOS project). It does not ship in the app.",
+    "licenseClassBasis": "Counted over the {{shown}} listed of {{total}} components. The SBOM file holds them all."
   },
   "deps": {
     "loading": "Loading dependencies…",
@@ -332,52 +1032,71 @@
     "expand": "Expand",
     "collapse": "Collapse",
     "treeLabel": "Dependency tree",
-    "expandNamed": "Expand {{name}}",
-    "collapseNamed": "Collapse {{name}}",
     "tooLarge": "The graph has {{count}} nodes (over {{cap}}); use the tree view instead.",
     "graphError": "The dependency graph could not be rendered.",
     "search": "Search packages…",
+    "searchNoMatch": "No package matches this search.",
     "legendTransitive": "Transitive",
     "legendVuln": "Vulnerable",
-    "arrowHint": "Arrows point from a package to what it depends on.",
-    "interactHint": "Hover to trace a package's links; click for details.",
-    "keyboardHint": "Keyboard users: switch to Tree to navigate.",
     "graphAria": "Dependency graph (visual). Switch to Tree view to navigate by keyboard.",
     "hasVuln": "Has known vulnerabilities",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "fit": "Fit to view",
     "savePng": "Save as PNG",
-    "legendRoot": "Scanned component"
+    "legendRoot": "Scanned component",
+    "autoTreeNote": "This SBOM has {{count}} packages, too many to read as a graph, so the tree is shown. Switch to Graph to see it anyway.",
+    "legend": "Legend",
+    "legendArrow": "Arrow: package to its dependency",
+    "legendHover": "Hover to trace, click for details",
+    "legendKeyboard": "Keyboard: use Tree",
+    "viewLabel": "Dependency view",
+    "searchHint": "Press Enter to move to the match.",
+    "packages": "Packages"
   },
   "sourceTree": {
+    "filterClear": "Clear the filter",
+    "filter": "Filter by file name",
+    "filterNone": "No file name matches.",
+    "treeLabel": "Source file tree",
     "loading": "Loading source tree…",
     "loadError": "Could not load the source file tree.",
     "empty": "No source files were scanned.",
     "noLicenseHint": "License details appear when you run a ScanCode (deep-license) scan."
   },
   "sourceViewer": {
+    "summary_one": "{{count}} file captured.",
+    "summary_other": "{{count}} files captured.",
+    "linksSummary_one": "{{count}} symlink.",
+    "linksSummary_other": "{{count}} symlinks.",
+    "noSnapshot": "This scan did not store file contents. Only the file structure is shown.",
+    "wrap": "Wrap lines",
+    "paneLabel": "Reading pane",
     "selectPrompt": "Pick a file to read what was scanned.",
-    "summary": "{{count}} file(s) captured from the scanned tree.",
     "summaryOmitted": "{{count}} left out (binary, or past the capture limit).",
     "lines": "{{count}} lines",
     "truncated": "Shown in part",
     "truncatedFoot": "The rest of this file went past the capture limit and was not stored.",
     "showAll": "Show the remaining {{count}} lines",
-    "missingBinary": "No preview — this file is binary, so only its path was recorded.",
-    "missingBudget": "No preview — the capture reached its size limit before this file.",
+    "missingBinary": "No preview. This file is binary, so only its path was recorded.",
+    "missingBudget": "No preview. The capture reached its size limit before this file.",
     "missingUnknown": "No content was captured for this file.",
     "symlink": "Symlink",
-    "symlinkTo": "This is a symlink to",
-    "linksSummary": "{{count}} symlinks."
+    "symlinkTo": "This is a symlink to"
   },
   "inputSbom": {
     "loading": "Loading the submitted SBOM…",
     "loadError": "Could not load the details of the submitted SBOM.",
     "intro": "This scan read an SBOM someone else produced. Below is that document as it arrived, before it was converted to CycloneDX for the analysis on the other screens.",
     "unnamed": "Submitted SBOM",
-    "entries": "{{count}} entries",
-    "componentsHint": "The entries themselves are listed, with filters and risk, under",
+    "entries_one": "{{count}} entry",
+    "entries_other": "{{count}} entries",
+    "componentsBefore": "The entries themselves are listed, with filters and risk, under ",
+    "componentsAfter": ".",
+    "converted_one": "{{count}} component after conversion",
+    "converted_other": "{{count}} components after conversion",
+    "copyValue": "Copy {{name}}",
+    "copied": "Copied",
     "field": {
       "format": "Format",
       "documentName": "Document name",
@@ -401,7 +1120,9 @@
   },
   "viewer": {
     "open": "View artifact",
-    "close": "Close"
+    "close": "Close",
+    "loading": "Opening the file…",
+    "error": "The file could not be opened"
   },
   "dialog": {
     "cancel": "Cancel"
@@ -414,7 +1135,6 @@
     "label": "Language"
   },
   "nav": {
-    "label": "Sections",
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
     "recent": "Recent scans",
@@ -422,7 +1142,7 @@
     "recentScans": "Scan management",
     "recentEmpty": "No recent scans yet",
     "recentDelete": "Delete this scan",
-    "sectionsHint": "Run a scan to see result sections here.",
+    "sectionsHint": "Open a scan to see its sections here.",
     "group": {
       "inventory": "Inventory",
       "ai": "AI",
@@ -434,34 +1154,61 @@
     "components": "Components",
     "dependencies": "Dependencies",
     "sourceTree": "Source tree",
+    "matches": "Source match review",
     "vulnerabilities": "Vulnerabilities",
     "licenses": "Licenses",
-    "conformance": "SBOM conformance",
+    "conformance": "Conformance check",
     "models": "Models & datasets",
     "artifacts": "Artifacts",
     "inputSbom": "Submitted SBOM",
     "help": "Help",
     "helpDocs": "Documentation",
+    "helpStart": "First scan",
+    "helpShortcuts": "Keyboard shortcuts",
+    "helpWhatsNew": "What's new in this version",
     "helpDemo": "Live demo",
     "helpVersion": "Version {{version}}",
     "helpVersionUnknown": "Version not stamped in this build",
     "conformanceSplitTitle": "Mandatory checks passed, out of the mandatory checks measured",
-    "lookupTitle": "External vulnerability lookup"
+    "lookupTitle": "External vulnerability lookup",
+    "helpReport": "Report a problem",
+    "depsSaid": "{{direct}} direct, {{transitive}} transitive",
+    "confSaid": "{{passed}} of {{total}} mandatory checks passed",
+    "opensNewTab": "opens in a new tab",
+    "pathLabel": "Location",
+    "mainLabel": "Main",
+    "recentAll": "View all scans"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "search": "Search the open scan",
+    "searchMove": "Move through search results",
+    "searchOpen": "Open the highlighted result",
+    "close": "Close a menu or dialog",
+    "list": "Show this list"
   },
   "shell": {
     "newScan": "New scan",
-    "demoGetTool": "Get BomLens",
     "demoBannerTitle": "Read-only demo",
-    "demoBannerBody": "These are real results from a real scan, frozen so you can look around. Scanning, uploading and deleting are turned off here — run BomLens on your own code to produce your own.",
-    "demoBannerCta": "How to run it"
+    "demoBannerBody": "Results of a real scan, read-only. You can open the New scan form to see the inputs, but running a scan, uploading and deleting are turned off.",
+    "demoBannerCta": "How to run it",
+    "skipToMain": "Skip to main content",
+    "openingScan": "Opening the scan…",
+    "pageTitle": "{{page}} · {{app}}",
+    "scanPageTitle": "{{section}} · {{scan}} · {{app}}",
+    "scanRunning": "Scan in progress"
   },
   "search": {
     "placeholder": "Search components, CVEs…",
     "none": "No matches",
+    "noneListed": "No match in the listed components. {{left}} more are only in the SBOM file.",
     "components": "Components",
     "vulnerabilities": "Vulnerabilities",
     "lookupGroup": "External lookup",
-    "lookupExternal": "Look up \"{{term}}\" on OSV.dev"
+    "lookupExternal": "Look up \"{{term}}\" on OSV.dev",
+    "clear": "Clear search",
+    "showAllComponents": "View all components ({{count}})",
+    "showAllVulns": "View all vulnerabilities ({{count}})"
   },
   "lookup": {
     "title": "External vulnerability lookup",
@@ -500,7 +1247,16 @@
       "rubygems": "RubyGems",
       "packagist": "Packagist",
       "nuget": "NuGet"
-    }
+    },
+    "formats": "Accepted: CVE, GHSA, GO, PYSEC, RUSTSEC, OSV, GSD and MAL ids, a purl (npm, PyPI, Maven, Go, crates.io, RubyGems, Packagist, NuGet), name@version, or a name with the ecosystem and version picked.",
+    "results": "Results",
+    "disabledTitle": "External lookup is turned off on this server",
+    "disabledBody": "The administrator turned off lookups that leave this machine. Scans still check vulnerabilities against the local database.",
+    "goHome": "Back to scan management",
+    "captionEmpty": "Enter an id, a purl or a package name to turn on Look up.",
+    "captionPackage": "Pick an ecosystem and enter a version to turn on Look up.",
+    "emptyTitle": "Look up an advisory or a package",
+    "emptyHint": "Select an example to fill the field, then look it up."
   },
   "newscan": {
     "title": "What do you want to scan?",
@@ -508,14 +1264,31 @@
     "source": "Source",
     "settings": "Scan settings",
     "outputs": "Outputs",
-    "scanOptions": "Advanced scan options",
-    "upload": "Upload (optional)",
+    "scanOptions": "Result quality",
+    "formatOptions": "Output format",
+    "upload": "External transfer (optional)",
     "enabledCount": "{{n}} on",
+    "externalMark": "Sends data out",
     "on": "on",
     "catCode": "Code",
-    "catArtifact": "Artifact",
+    "catArtifact": "Build artifact",
     "catSbom": "SBOM",
-    "catAiModel": "AI model"
+    "catAiModel": "AI model",
+    "startQuestions": "Start the questions",
+    "more": "More",
+    "less": "Less",
+    "rescanSeeded": "Settings from {{project}} {{version}} are filled in",
+    "runningTitle_one": "A scan is running",
+    "runningTitle_other": "{{count}} scans are running",
+    "runningBody": "Open one to follow its progress or cancel it. It appears in the scan list when it finishes.",
+    "advisoryTitle": "Check before scanning this folder",
+    "advisoryMemory": "The container engine has about {{gb}} GB of memory. A Maven or Gradle build needs about 4 GB; with less it can be killed and the scan falls back to direct dependencies only. Raise the memory in the engine's settings (Docker Desktop: Settings > Resources, Colima: colima start --memory 4).",
+    "advisoryBusy": "Another scan is running now. Builds run together share the same memory, so wait for it to finish if the engine memory is tight.",
+    "rescanSeededBody": "Files, tokens and passwords are not carried over. Add them again if this input needs them.",
+    "aboutOption": "About {{name}}",
+    "lockAnalyze": "Notice and security report are always on when you analyze an SBOM.",
+    "lockDeepCve": "The security report is on because deep CVE matching is on.",
+    "lockReachability": "The security report is on because Go reachability analysis is on."
   },
   "run": {
     "stageGenerate": "Generate SBOM",
@@ -526,10 +1299,94 @@
     "stageReport": "Report",
     "failedTitle": "The scan didn't finish",
     "failedBody": "Something went wrong before the scan could complete. Check the run log below for details, then try again.",
+    "declarationRefusedTitle": "The declaration file was refused",
+    "declarationRefusedBody": "The scan stopped before the SBOM was finished, because the declared components could not be added. The SBOM written so far is kept as {{file}}, not as the result.",
+    "declarationRefusedFix": "Fix the declaration file and scan again. To scan without it, turn off \"Read sbom-declared.cdx.json\" under Result quality.",
+    "declarationRefusedView": "View the refused SBOM",
+    "declarationRefusedDownload": "Download",
     "retry": "Retry",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "runSteps": "Steps",
+    "stepDone": "done",
+    "stepActive": "in progress",
+    "stepPending": "waiting",
+    "stepsLabel": "Scan steps",
+    "logLines_one": "{{count}} line",
+    "logLines_other": "{{count}} lines",
+    "logFollow": "The log follows new lines while you are at its end. Scroll up to read; it stops following.",
+    "serverMessage": "Message from the scanner (as received)",
+    "noRetryOneShot": "Retry is not offered: an uploaded file or a token can be used for one scan only. Start a new scan and add it again.",
+    "cancelTitle": "Cancel this scan?",
+    "cancelBody": "{{name}} is still running. Cancelling stops it, and nothing it found so far is kept.",
+    "cancelConfirm": "Cancel scan",
+    "cancelKeep": "Keep scanning",
+    "cancelled": "The scan was cancelled",
+    "cancelledElsewhere": "The scan was cancelled in another tab",
+    "waitingSameFolder": "Waiting for another scan of this folder to finish. This scan starts on its own when that one ends; cancel it to stop waiting.",
+    "attachTrimmed_one": "({{count}} earlier log line is not shown)",
+    "attachTrimmed_other": "({{count}} earlier log lines are not shown)",
+    "failGitPrivateCause": "The repository was not found, or it is private.",
+    "failGitPrivateFix": "Check the URL. If the repository is private, enter a token in the \"Token (private repo, optional)\" field and scan again.",
+    "failGitNetworkCause": "The repository host could not be reached.",
+    "failGitNetworkFix": "Check the network connection or proxy settings of this machine, then retry.",
+    "fail126Cause": "The scan tool ({{tool}}) could not be started (exit code 126).",
+    "fail126Fix": "The scanner image cannot run {{runtime}} on this machine, often because the image was built for another processor. Pull the image again for this machine, or scan with Docker Desktop, then retry.",
+    "failInternalCause": "The scan stopped on an internal error while processing the SBOM.",
+    "failInternalFix": "Retry once. If it fails again, open Report a problem below and send the summary.",
+    "failGenericCause": "The scan stopped before it finished.",
+    "failGenericFix": "Open the run log for the cause, then retry or start a new scan.",
+    "failToolUnknown": "the scanner",
+    "failRuntimeUnknown": "its runtime",
+    "stepFailed": "failed",
+    "cancelBodyNoName": "This scan is still running. Cancelling stops it, and nothing it found so far is kept.",
+    "logRunning": "Running",
+    "logDone": "Finished",
+    "logFailed": "Failed",
+    "failTargetHiddenCause": "The scanner cannot see the folder you selected.",
+    "failTargetHiddenFix": "Check that Docker shares this folder (Colima shares only your home folder; Docker Desktop shares the folders under Settings > Resources > File sharing) and that the folder is not empty. Move the project under your home folder or share its location, then scan again.",
+    "failSbomNotSbomCause": "The file is valid JSON, but it is not a CycloneDX or SPDX SBOM, so it could not be read.",
+    "failSbomFileFix": "Ask the supplier to send the SBOM again, then start a new scan with the new file.",
+    "failImageHostCause": "The registry in the image name could not be found.",
+    "failImageHostFix": "Check the host name in the image name and the network or DNS settings of this machine, then scan again.",
+    "failImageMissingCause": "The registry answered that this image or tag does not exist.",
+    "failImageMissingFix": "Check the image name and the tag (for example repository/name:1.2.3), then scan again.",
+    "failImageAuthCause": "The registry refused access to this image. Either the image does not exist or it is private and needs a login. Docker Hub and ghcr.io give the same answer for both.",
+    "failImageAuthFix": "Check the name first. For a private image, run docker login for that registry on this machine, or save the image with docker save and scan the tar file, then scan again.",
+    "live": {
+      "now": "Now: {{step}}",
+      "elapsed": "{{time}} in this step",
+      "quiet": "No new log output for {{time}}. Some steps of a large project stay quiet for several minutes.",
+      "copy": "Copying the folder to a writable location",
+      "pull": "Downloading the image",
+      "buildPrep": "Resolving dependencies with the project's build tool",
+      "generate": "Generating the SBOM",
+      "post": "Final steps",
+      "normalize": "Normalizing the SBOM",
+      "notice": "Writing the notices",
+      "license": "Reading licenses",
+      "security": "Checking vulnerabilities",
+      "deepCve": "Deep CVE matching",
+      "reachability": "Checking reachability",
+      "risk": "Writing the risk report",
+      "analyze": "Analyzing the supplier SBOM"
+    }
   },
   "overview": {
+    "fields": {
+      "title": "Component data",
+      "dependencies": "Dependencies",
+      "direct": "{{n}} direct",
+      "transitive": "{{n}} transitive",
+      "license": "License",
+      "version": "Version",
+      "purl": "purl",
+      "supplier": "Supplier",
+      "hash": "Hash",
+      "share": "{{percent}}% ({{have}} of {{total}})",
+      "showMissing": "{{field}}: show the {{missing}} without it",
+      "filesExcluded": "File entries are not counted.",
+      "basis": "Counted over the {{shown}} listed of {{total}} components. The SBOM file holds them all."
+    },
     "needsAttention": "Needs attention",
     "allClear": "Nothing needs attention",
     "attnConformance": "{{count}} mandatory conformance check(s) failed",
@@ -543,20 +1400,212 @@
       "allHandled": "Every known CVE on this image was closed while it was built: {{fixed}} patched, {{notAffected}} not applicable. Nothing is left open.",
       "withOpen": "{{open}} still need attention. The build had already closed the rest: {{fixed}} patched, {{notAffected}} not applicable."
     },
+    "detectionStaticFrom": "Read from the lock file ({{file}}), no build",
+    "detectionStatic": "Read from the lock file, no build",
+    "buildWhyRequestedMaven": "Requested with the Maven option",
+    "buildWhyRequestedGradle": "Requested with the Gradle option",
+    "buildWhyBothDefaultGradle": "Both pom.xml and build.gradle were found; Gradle is the default (choose Maven to read pom.xml)",
+    "builtWithMaven": "Built with Maven",
+    "builtWithGradle": "Built with Gradle",
     "vsPrevious": "vs {{label}}",
     "compDelta": "{{delta}} components",
     "compSame": "no component change",
-    "sevUp": "more severe than before",
-    "sevDown": "less severe than before",
-    "sevSame": "severity unchanged",
     "sevTrendLabel": "Worst severity",
+    "compChangeLabel": "Components changed",
+    "compChangeSummary": "{{added}} new · {{removed}} removed · {{changed}} updated",
+    "compAddedHeading": "Added",
+    "compRemovedHeading": "Removed",
+    "compChangedHeading": "Version changed",
+    "compChangedSuffix": "moved from {{from}} to {{to}}",
+    "vulnChangeLabel": "Vulnerabilities changed",
+    "vulnChangeSummary": "{{added}} new · {{resolved}} resolved",
+    "vulnNewHeading": "New",
+    "vulnResolvedHeading": "Resolved",
+    "allVulnerabilities": "All vulnerabilities",
+    "diffMore": "{{count}} more",
+    "diffLoading": "Computing changes…",
+    "countNew": "{{n}} new",
+    "countRemoved": "{{n}} removed",
+    "countResolved": "{{n}} resolved",
+    "diffCutComponents": {
+      "prev": "Only removed components are shown. The previous scan's component list is incomplete, so what was added or changed version is not known.",
+      "curr": "Only added components are shown. This scan's component list is incomplete, so what was removed or changed version is not known.",
+      "both": "Component changes are not shown: the component lists of both scans are incomplete."
+    },
+    "diffCutVulns": {
+      "prev": "Only resolved vulnerabilities are shown. The previous scan's vulnerability list is incomplete, so which ones are new is not known.",
+      "curr": "Only new vulnerabilities are shown. This scan's vulnerability list is incomplete, so which ones are resolved is not known.",
+      "both": "Vulnerability changes are not shown: the vulnerability lists of both scans are incomplete."
+    },
     "topRisk": "Highest risk components",
     "topRiskOf": "{{shown}} of {{total}} with vulnerabilities",
     "topRiskAll": "All components",
-    "attnMalicious": "{{count}} known-malicious package(s) — remove and rotate credentials",
+    "attnMalicious": "{{count}} known-malicious package(s): remove and rotate credentials",
     "attnModelRisk": "{{count}} model or dataset needs a licence or security review",
     "attnConformanceGap": "{{count}} conformance element(s) can be filled in",
-    "depNone": "no relationships recorded"
+    "depNone": "no relationships recorded",
+    "firstChecks": {
+      "title": "Items to check first",
+      "note": "A reference order for looking through this scan. It is not a ranking of importance or a verdict.",
+      "knownExploited": "Known exploited vulnerabilities (CISA KEV)",
+      "fixableSevere": "Critical or High with a fixed version",
+      "requiredItems": "Required conformance items to fill in",
+      "sourceVulns": "Source: this scan's vulnerability results",
+      "sourceVulnsPartial": "Source: vulnerability results, counted among the {{listed}} of {{total}} findings listed",
+      "sourceConformance": "Source: this scan's conformance check",
+      "asOf": "as of scan time {{time}}"
+    },
+    "summaryLabel": "Scan summary",
+    "attnEol_one": "{{count}} component past end of life",
+    "attnEol_other": "{{count}} components past end of life",
+    "attnOutdated_one": "{{count}} outdated component",
+    "attnOutdated_other": "{{count}} outdated components",
+    "noticeMissingTitle": "This SBOM may be missing information",
+    "noticeNotesTitle": "Notes for reading these results",
+    "details": "Details",
+    "prevScanLink": "Opens in {{scan}}",
+    "notice": {
+      "licenseLookup": {
+        "title": "The registry license lookup was skipped",
+        "short": "Licenses come from lock files and package metadata. Skipping the lookup does not remove any dependency."
+      },
+      "pipeline": {
+        "title": "Some enrichment data may be missing",
+        "short": "Steps that fill fields such as end-of-life dates did not finish."
+      },
+      "warnings": {
+        "title": "Parts the scan warned about may be incomplete",
+        "short": "Check the warnings before you rely on the counts."
+      },
+      "vendored": {
+        "title": "C/C++ source copied into the project may be missing",
+        "short": "Code copied into C/C++ sources is not seen by a normal scan."
+      },
+      "completeness": {
+        "title": "The result may be incomplete",
+        "short": "The scan could not read everything. See the reasons and how to fix them."
+      },
+      "degraded": {
+        "title": "Transitive dependencies were not resolved",
+        "short": "The SBOM holds direct dependencies only."
+      },
+      "registryRefused": {
+        "title": "Some dependencies may be missing",
+        "short": "The package registry refused the login for some downloads."
+      },
+      "graph": {
+        "title": "Dependency relationships are missing",
+        "short": "Dependency relationships were lost after the scan."
+      },
+      "scanossUnavailable": {
+        "title": "Open source copied into the source may be missing",
+        "short": "The search for copied-in open source did not complete."
+      },
+      "unpinned": {
+        "title": "Versions may differ from what you installed",
+        "short": "Versions are what a fresh install would get today."
+      },
+      "npmCache": {
+        "title": "Versions came from the npm cache",
+        "short": "The npm registry did not answer, so versions are the newest cached ones."
+      },
+      "firmware": {
+        "title": "Part of the image is not in the counts",
+        "short": "Part of the image could not be opened, so counts cover the opened part."
+      },
+      "zero": {
+        "title": "No component was found",
+        "short": "Nothing was found to read."
+      }
+    },
+    "noticeCount_one": "{{count}} notice",
+    "noticeCount_other": "{{count}} notices",
+    "sevValueUp": "Higher",
+    "sevValueDown": "Lower",
+    "sevValueSame": "No change"
+  },
+  "pipelineSteps": {
+    "enrichAibom": "AI model metadata enrichment",
+    "verifyWeights": "model weight verification",
+    "modelSecurity": "model security scanning",
+    "conformance": "conformance check",
+    "resolvePurl": "package repository lookup for the submitted identifiers",
+    "licenseRegistry": "licence lookup in the package registries",
+    "cocoapodsLicenses": "licence lookup in the CocoaPods trunk",
+    "describeInput": "input SBOM description generation",
+    "suggestVendored": "vendored-source detection",
+    "docmeta": "document metadata capture",
+    "normalize": "SBOM normalization",
+    "enrichCpe": "CPE identifier enrichment",
+    "enrichOsContext": "OS package context enrichment",
+    "enrichMavenCpe": "Maven CPE identifier enrichment",
+    "enrichGithubCpe": "GitHub-sourced CPE identifier enrichment",
+    "enrichInterpreterCpe": "interpreter CPE identifier enrichment",
+    "enrichEol": "end-of-life data enrichment",
+    "enrichMalicious": "known-malicious package detection",
+    "enrichStaleness": "component currency (outdated/latest version) enrichment",
+    "assessAiRisk": "AI model risk assessment",
+    "sourceFileTree": "source file tree capture",
+    "sourceSnapshot": "source snapshot capture",
+    "generateNotice": "third-party notice generation",
+    "reachability": "Go reachability analysis",
+    "scanSecurity": "vulnerability scanning",
+    "generateRiskReport": "risk report generation",
+    "firmwarePackages": "firmware package extraction",
+    "firmwareExtraRoots": "additional firmware root filesystem extraction",
+    "cargoLockfile": "Cargo lock-file resolution",
+    "goModTidy": "Go module resolution",
+    "bundleLock": "Ruby Bundler lock resolution",
+    "gradleDependencies": "Gradle dependency resolution",
+    "gradlePackages": "Gradle package resolution",
+    "mavenDependencyTree": "Maven dependency tree resolution",
+    "mavenDependencyJars": "Maven dependency jar download (component hashes)",
+    "mavenDependencyResolve": "Maven could not find or download a dependency (the dependency list may be incomplete)",
+    "androidReleaseClasspath": "Android release classpath resolution",
+    "androidR8Build": "Android release build with R8",
+    "swiftPackageResolve": "Swift package resolution",
+    "npmProductionSet": "npm production dependency resolution",
+    "npmInstalledLock": "npm lock file written at install",
+    "pnpmInstalledLock": "pnpm lock file written at install",
+    "npmRegistryTlsTrust": "npm registry (certificate not trusted)",
+    "npmRegistryNetwork": "npm registry (not reachable)",
+    "npmOfflineCache": "npm dependencies resolved from the cache",
+    "pipInstall": "Python dependency installation",
+    "poetryGraph": "Poetry dependency graph",
+    "cargoWorkspaceMetadata": "Cargo workspace member detection",
+    "cargoLicenseMetadata": "Rust crate license lookup",
+    "licenseFetch": "license lookup in the package registries",
+    "aiUsage": "AI usage detection",
+    "resolveModels": "Hugging Face model lookup",
+    "composerInstall": "PHP Composer dependency resolution",
+    "pnpmWorkspaceTree": "pnpm workspace dependency tree resolution",
+    "enrichDistroSupplier": "OS package supplier enrichment",
+    "declaredSources": "Dataset sources named in the AI declaration",
+    "declaredService": "The service named in the AI declaration",
+    "declaredLinks": "The links from declared programs to the libraries they load",
+    "deliveredFiles": "The list of programs no package owns",
+    "componentVersions": "supplied component version filling",
+    "upstreamPurl": "upstream source repository purl addition",
+    "javaFingerprint": "Java library detection from class fingerprints",
+    "vendoredSubprojects": "open source copied into CMake sources",
+    "vendoredUpstream": "upstream name and purl of open source copied into C/C++ sources",
+    "matchCpe": "NVD CPE index matching",
+    "gradleWrapperJdk": "Gradle wrapper JDK selection"
+  },
+  "completeness": {
+    "bannerTitle": "Result completeness: {{grade}}",
+    "badge": "Result completeness: {{grade}}",
+    "fix": "How to fix:"
+  },
+  "pipelineNote": {
+    "titleScan": "Some data may be incomplete",
+    "hintScan": "Re-scan to retry, or check the run log for details.",
+    "titleConformance": "Some conformance checks may be based on incomplete data",
+    "hintConformance": "The following analysis step(s) failed while this SBOM was generated, so this input may be incomplete.",
+    "supplierHint": "Ask the supplier to regenerate this document.",
+    "more": "{{count}} more",
+    "licenseLookupTitle": "The license lookup in the package registries was skipped",
+    "licenseLookupBody": "Licenses in this SBOM come from lock files and package metadata. Skipping the lookup does not remove any dependency from the SBOM. The lookup runs when the scan can reach the package registries; behind a proxy that inspects HTTPS, give BomLens your company's CA as a PEM file in SBOM_EXTRA_CA_CERTS."
   },
   "models": {
     "loading": "Loading model details…",
@@ -571,7 +1620,7 @@
     "integrityYes": "Hash present",
     "integrityNo": "No hash",
     "disclosure": "Disclosure",
-    "disclosureHint": "Whether each axis is documented in the model card — not a claim about the model itself.",
+    "disclosureHint": "Whether each axis is documented in the model card. It is not a claim about the model itself.",
     "axisWeights": "Weights",
     "axisArchitecture": "Architecture",
     "axisTrainingData": "Training data",
@@ -586,6 +1635,18 @@
     "dsIntegrity": "Integrity",
     "dsSource": "Derived from",
     "dsUnresolved": "Not readable",
+    "dsSourceOf": "Source, {{relation}}",
+    "dsRelation": {
+      "extended": "extended",
+      "listed": "listed"
+    },
+    "dsSourceCount_one": "{{count}} source",
+    "dsSourceCount_other": "{{count}} sources",
+    "dsListedAbove": "listed above",
+    "dsSourceOriginal": "The card says this data is original",
+    "dsSourceUnverified": "needs checking",
+    "dsTraceDepthLimit": "Sources below this level were not read (depth limit)",
+    "dsTraceCycle": "Its sources lead back to a dataset above it",
     "dsNoLicense": "None declared",
     "dsHashed": "Content digest recorded",
     "dsNotHashed": "No content digest",
@@ -607,18 +1668,162 @@
     "usageRedistribute": "Fine-tune & redistribute",
     "usageOutputsOnly": "Outputs only",
     "localScan": "Load-time code execution",
-    "localScan_clean": "No code-execution globals found in the pickle payload",
-    "localScan_suspicious": "Globals that need a look",
+    "localScan_clean": "No code-execution risk found",
+    "localScan_suspicious": "Something found that needs a look",
     "localScan_unsafe": "Code-execution globals found",
     "localScan_not_applicable": "This weight format does not execute code on load",
     "localScan_error": "The file could not be read for this check",
     "customLicenseQuote": "Custom license excerpt",
     "lineageConflict": "The declared license conflicts with the upstream model {{name}}.",
-    "disclaimer": "This assessment is guidance, not legal advice."
+    "disclaimer": "This assessment is guidance, not legal advice.",
+    "g7SectionTitle": "What this model discloses",
+    "g7SectionIntro": "Against the G7 minimum elements, what this model's card or listing does and doesn't disclose. This measures the publisher's own disclosure, not a document BomLens wrote.",
+    "service": {
+      "kind": "Service",
+      "declared": "Publisher's declaration",
+      "note": "The model's publisher declared this service. BomLens did not check it.",
+      "provider": "Provider",
+      "runs": "Model it runs",
+      "dataFlows": "Data flows",
+      "dataFlowCount_one": "{{count}} flow",
+      "dataFlowCount_other": "{{count}} flows",
+      "endpoint": "Address",
+      "externalModels": "External AI models it calls",
+      "noExternal": "None declared",
+      "notStated": "Not stated"
+    },
+    "reason": {
+      "noLicense": "No license declared ({{verdict}})",
+      "notInRegistry": "License {{license}}: not in the license-terms registry ({{verdict}})",
+      "licenseTerms": "License {{license}}: {{name}} ({{verdict}})",
+      "licenseTermsFor": "License {{license}}: {{name}} ({{verdict}}; assessed for: {{usage}})",
+      "customFound": "Custom license text: restrictive wording found, {{quote}} ({{verdict}})",
+      "customNoMatch": "Custom license text: no known restrictive wording matched; a person still has to read it ({{verdict}})",
+      "lineage": "Lineage: conditions of base model {{model}} may be inherited but are not declared here ({{verdict}})",
+      "hfFlags": "File security: the HuggingFace scan flags {{status}} content ({{verdict}})",
+      "hfSafe": "File security: the HuggingFace scan reports all files safe ({{verdict}})",
+      "hfStatus": "File security: scan {{status}} ({{verdict}})",
+      "hfStatusPickle": "File security: scan {{status}}, pickle-format weights present ({{verdict}})",
+      "localUnsafe": "File security: the local file scan found a code-execution risk ({{verdict}})",
+      "localUnsafeFindings": "File security: the local file scan found a code-execution risk, {{findings}} ({{verdict}})",
+      "localSuspicious": "File security: the local file scan found something that needs review ({{verdict}})",
+      "localSuspiciousFindings": "File security: the local file scan found something that needs review, {{findings}} ({{verdict}})",
+      "localClean": "File security: the local file scan found no code-execution risk (static analysis only, not a malware scan) ({{verdict}})",
+      "localNotApplicable": "File security: this weight format does not execute code on load ({{verdict}})",
+      "localUnreadable": "File security: the local file scan could not read the file ({{verdict}})",
+      "datasetSignal": "Dataset signal {{signal}} ({{verdict}})",
+      "datasetVisibility": "Dataset visibility {{visibility}}: access-restricted ({{verdict}})",
+      "sourceText": "Source \"{{source}}\": not a hub reference, needs checking ({{verdict}})",
+      "sourcesDepth": "Sources past the depth limit were not read ({{verdict}})",
+      "source": "Source {{source}}: {{why}} ({{verdict}})",
+      "sourceThrough": "Source {{source}} (through {{through}}): {{why}} ({{verdict}})",
+      "sourceUnread": "could not be read",
+      "sourceWordsOnly": "names its own sources only in words",
+      "sourceDepth": "its sources past the depth limit were not read",
+      "sourceNoLicense": "no license declared",
+      "datasets": "Datasets: {{count}} referenced, worst grade {{verdict}}",
+      "datasetsNamed": "Datasets: {{count}} referenced, worst grade {{verdict}} ({{names}})",
+      "viaSources": "{{name}} (via its sources)",
+      "trainingUndisclosed": "Training data undisclosed: the terms of the data this model learned from were not declared"
+    },
+    "noVerdict": "No verdict",
+    "dsLicenseNotStated": "Not stated",
+    "refType": {
+      "website": "Website",
+      "distribution": "Download",
+      "vcs": "Source repository",
+      "documentation": "Documentation",
+      "issue-tracker": "Issue tracker",
+      "support": "Support",
+      "license": "License",
+      "advisories": "Advisories",
+      "release-notes": "Release notes",
+      "model-card": "Model card",
+      "other": "Other"
+    }
+  },
+  "aiSummary": {
+    "title": "AI model SBOM",
+    "modelsCount": "{{count}} models",
+    "datasetsCount": "{{count}} datasets",
+    "riskLabel": "Model risk verdict",
+    "riskUnknown": "Not assessed",
+    "conditionCount": "{{count}} condition(s)",
+    "licenseReviewCount": "{{count}} license(s) to review",
+    "g7Label": "G7 minimum elements",
+    "g7Value": "{{present}} of {{auto}} present",
+    "g7Detail": "{{gap}} gap, {{review}} to review",
+    "g7None": "No G7 checks",
+    "crosswalkLabel": "Regulatory coverage",
+    "crosswalkValue": "{{count}} frameworks",
+    "crosswalkDetail": "{{present}}/{{total}} elements mapped present",
+    "countLine": "{{models}} model(s), {{datasets}} dataset(s)",
+    "viewModels": "View model details",
+    "viewConformance": "View conformance checks",
+    "disclaimer": "Documentation-preparation guidance, not a legal or compliance verdict.",
+    "spdx3Open_one": "{{count}} required field left",
+    "spdx3Open_other": "{{count}} required fields left",
+    "spdx3Done": "Every required field is filled",
+    "spdx3Fill": "Fill in empty fields in Models & datasets",
+    "spdx3View": "View in Models & datasets"
+  },
+  "aiUsage": {
+    "title": "AI used by the code",
+    "count_one": "{{n}} item",
+    "count_other": "{{n}} items",
+    "reviewCount_one": "{{n}} to review",
+    "reviewCount_other": "{{n}} to review",
+    "note": "Listed, not counted: the conformance check and the NOTICE leave these items out, and the model risk assessment judges only the models looked up on the hub. To check a model itself, run an AI model scan. A verdict on a looked-up model rates its hub licence and its base models' licences; it is not a G7 check.",
+    "colName": "Name",
+    "colWhere": "Provider or file",
+    "colScope": "Scope",
+    "colReview": "Review",
+    "models": "Called with: {{models}}",
+    "truncated": "Showing the first {{n}} items. The SBOM file lists them all.",
+    "verdictTitle": "Model risk assessment of the hub licence and base-model licences",
+    "gated": {
+      "auto": "Gated (automatic approval)",
+      "manual": "Gated (manual approval)"
+    },
+    "licence": "Licence: {{license}}",
+    "weights": "Weights: {{formats}}",
+    "pickle": "Pickle weights: {{count}}",
+    "pickleHelp": "Pickle weight files can run code when they are loaded.",
+    "lineage": "Base models: {{lineage}}",
+    "hubLink": "View on Hugging Face",
+    "resolution": {
+      "unreadable": "Hub could not be read (HTTP {{status}}): private, gated or renamed",
+      "unreadableNoStatus": "Hub could not be read: private, gated or renamed",
+      "unreachable": "Hub not reachable",
+      "notAttempted": "Not looked up (limit reached)"
+    },
+    "linkedSbom": "Linked to model SBOM: {{name}}",
+    "fullSbomHint": "For the full model SBOM:",
+    "kind": {
+      "model": "Models",
+      "aiService": "AI services",
+      "mcpServer": "MCP servers",
+      "mcpConfig": "MCP configuration files",
+      "instructionFile": "Agent instruction files"
+    },
+    "scope": {
+      "runtime": "Runtime",
+      "development": "Development"
+    },
+    "reason": {
+      "broadFilesystemAccess": "Broad file access",
+      "unpinnedPackage": "Unpinned package",
+      "unencryptedTransport": "Unencrypted connection"
+    },
+    "reasonHelp": {
+      "broadFilesystemAccess": "The MCP server is given the filesystem root or the home folder.",
+      "unpinnedPackage": "It runs with npx or uvx and no version, so a new release runs without review.",
+      "unencryptedTransport": "It is reached over plain http on another host."
+    }
   },
   "g7": {
     "empty": "No conformance checks were recorded.",
-    "panelIntro": "Checks how well this SBOM meets the format and submission requirements. The regulatory crosswalk is for reference and makes no compliance determination.",
+    "panelIntro": "Pass and fail here are results against the format requirements of the selected conformance profile. This is not a legal compliance determination.",
     "subtitle": "G7 minimum elements for AI",
     "present": "{{present}}/{{total}} present",
     "advisory": "{{count}} advisory",
@@ -633,7 +1838,12 @@
     "howToFix": "How to satisfy:",
     "evidence": "Met with:",
     "missing": "Missing from:",
-    "example": "Example:",
+    "explained": "Explained by the supplier:",
+    "explainedReason": {
+      "own-code": "own code",
+      "not-open-source": "not open source",
+      "version-unknown": "version unknown"
+    },
     "learnMore": "Learn more",
     "cluster": {
       "metadata": "Metadata",
@@ -647,9 +1857,10 @@
     "source": {
       "auto": "Auto",
       "inferred": "Inferred",
-      "declared": "Declared",
+      "declared": "Declaration needed",
       "na": "Review needed",
-      "notApplicable": "Not applicable"
+      "notApplicable": "Not applicable",
+      "declaredMet": "Publisher's declaration"
     },
     "help": {
       "g7-meta-author": {
@@ -714,19 +1925,19 @@
       },
       "g7-slp-data-flow": {
         "what": "How data flows through the system.",
-        "fix": "Document the system data flow — no automated source, human review needed."
+        "fix": "Document the system data flow (no automated source, human review needed)."
       },
       "g7-slp-data-usage": {
         "what": "How the system uses data.",
-        "fix": "Document the system's data usage — no automated source, human review needed."
+        "fix": "Document the system's data usage (no automated source, human review needed)."
       },
       "g7-slp-io": {
         "what": "The system's input and output properties.",
-        "fix": "Document the system inputs and outputs — no automated source, human review needed."
+        "fix": "Document the system inputs and outputs (no automated source, human review needed)."
       },
       "g7-slp-app-area": {
         "what": "The intended application area of the system.",
-        "fix": "Document the intended application area — no automated source, human review needed."
+        "fix": "Document the intended application area (no automated source, human review needed)."
       },
       "g7-model-name": {
         "what": "The model's name.",
@@ -794,7 +2005,7 @@
       },
       "g7-ds-content": {
         "what": "The dataset's content.",
-        "fix": "Document the dataset content — no automated source, human review needed."
+        "fix": "Document the dataset content (no automated source, human review needed)."
       },
       "g7-ds-identifier": {
         "what": "A stable identifier for the dataset.",
@@ -802,7 +2013,7 @@
       },
       "g7-ds-hash": {
         "what": "Integrity hashes for the dataset.",
-        "fix": "Add dataset file hashes — no automated source, human review needed."
+        "fix": "Add dataset file hashes (no automated source, human review needed)."
       },
       "g7-ds-provenance": {
         "what": "Where the dataset came from.",
@@ -810,15 +2021,15 @@
       },
       "g7-ds-statistics": {
         "what": "Statistical properties of the dataset.",
-        "fix": "Document dataset statistics — no automated source, human review needed."
+        "fix": "Document dataset statistics (no automated source, human review needed)."
       },
       "g7-ds-sensitivity": {
         "what": "Sensitive content in the dataset (PII or copyright).",
-        "fix": "Document dataset sensitivity — no automated source, human review needed."
+        "fix": "Document dataset sensitivity (no automated source, human review needed)."
       },
       "g7-ds-dependency": {
         "what": "Dependency relationships for the dataset.",
-        "fix": "Document dataset dependencies — no automated source, human review needed."
+        "fix": "Document dataset dependencies (no automated source, human review needed)."
       },
       "g7-ds-license": {
         "what": "The license of the dataset.",
@@ -834,15 +2045,15 @@
       },
       "g7-sec-controls": {
         "what": "The security controls applied to the system.",
-        "fix": "Document the security controls — no automated source, human review needed."
+        "fix": "Document the security controls (no automated source, human review needed)."
       },
       "g7-sec-compliance": {
         "what": "The security compliance the system meets.",
-        "fix": "Document security compliance — no automated source, human review needed."
+        "fix": "Document security compliance (no automated source, human review needed)."
       },
       "g7-sec-policy": {
         "what": "The cybersecurity policy information.",
-        "fix": "Document the cybersecurity policy — no automated source, human review needed."
+        "fix": "Document the cybersecurity policy (no automated source, human review needed)."
       },
       "g7-sec-vulns": {
         "what": "Known vulnerabilities referenced for the system.",
@@ -850,14 +2061,14 @@
       },
       "g7-kpi-security": {
         "what": "Security metrics for the system.",
-        "fix": "Document security metrics — no automated source, human review needed."
+        "fix": "Document security metrics (no automated source, human review needed)."
       },
       "g7-kpi-operational": {
         "what": "Operational performance KPIs of the model.",
         "fix": "Set modelCard.quantitativeAnalysis.performanceMetrics."
       },
       "cisa-sbom-author": {
-        "what": "The entity that generated this SBOM — the organisation or person running the scan, not the tool.",
+        "what": "The entity that generated this SBOM: the organisation or person running the scan, not the tool.",
         "fix": "Pass --sbom-author (or SBOM_AUTHOR) so metadata.authors names the entity, using its full name."
       },
       "cisa-sbom-author-signature": {
@@ -873,7 +2084,7 @@
         "fix": "Set specVersion to a version the format still maintains."
       },
       "cisa-sbom-generation-context": {
-        "what": "The lifecycle phase this SBOM describes — what its component data can mean.",
+        "what": "The lifecycle phase this SBOM describes: what its component data can mean.",
         "fix": "Set metadata.lifecycles: a scan of source manifests is pre-build, a scan of a built artifact is post-build."
       },
       "cisa-sbom-timestamp": {
@@ -885,7 +2096,7 @@
         "fix": "List the tool in metadata.tools, by its full name."
       },
       "cisa-sbom-tool-version": {
-        "what": "Which build of that tool ran — without it the tool name says little.",
+        "what": "Which build of that tool ran. Without it the tool name says little.",
         "fix": "Give every tool entry a version, or state that the version is unknown."
       },
       "cisa-sbom-version": {
@@ -901,7 +2112,7 @@
         "fix": "Give every component a version, or mark it as present with the version not established."
       },
       "cisa-component-producer": {
-        "what": "Who created each component — the point of contact when something is wrong with it.",
+        "what": "Who created each component: the point of contact when something is wrong with it.",
         "fix": "Set publisher, supplier, authors or manufacturer, or state that the provenance is unknown."
       },
       "cisa-component-identifiers": {
@@ -917,11 +2128,11 @@
         "fix": "Add hashes where the artifact is in reach; where it is not, state that the value is unknown."
       },
       "cisa-component-hash-algorithm": {
-        "what": "Which algorithm produced each hash — a digest with no algorithm cannot be recomputed.",
+        "what": "Which algorithm produced each hash. A digest with no algorithm cannot be recomputed.",
         "fix": "Name the algorithm on every hash, using its IANA hash function textual name."
       },
       "cisa-component-dependency-relationship": {
-        "what": "Which component needs which — the graph that makes an impact question answerable.",
+        "what": "Which component needs which: the graph that makes an impact question answerable.",
         "fix": "Record the dependency edges, transitive ones included."
       },
       "cisa-machine-processable-data": {
@@ -939,7 +2150,7 @@
       },
       "cisa-explicit-unknowns": {
         "what": "Whether an empty field says why it is empty: unknown to the author, or withheld.",
-        "fix": "State the policy once for the document — this pipeline writes it, since a scan only ever produces the first case."
+        "fix": "State the policy once for the document. This pipeline writes it, since a scan only ever produces the first case."
       },
       "cisa-frequency": {
         "what": "Whether each software version has its own SBOM, and a corrected one is reissued when data changes."
@@ -954,11 +2165,12 @@
     "missingMore": "and {{count}} more",
     "needsPerson": "What to establish:",
     "sNa": "N/A",
-    "notApplicable": "{{count}} not applicable"
+    "notApplicable": "{{count}} not applicable",
+    "metFold": "Met {{count}}"
   },
   "crosswalk": {
     "title": "Regulatory crosswalk",
-    "disclaimer": "A documentation-preparation aid, not a compliance verdict. This crosswalk covers only the documentation elements an SBOM can carry; obligations it cannot express — bias and fairness assessment, risk management — must be met through separate documents.",
+    "disclaimer": "A documentation-preparation aid, not a compliance verdict. This crosswalk covers only the documentation elements an SBOM can carry; obligations it cannot express (bias and fairness assessment, risk management) must be met through separate documents.",
     "totals": "{{present}} present, {{gap}} gap, {{failed}} failed, {{review}} need review of {{total}} mapped",
     "thFramework": "Framework",
     "thTotal": "Total",
@@ -967,34 +2179,34 @@
     "gap": "Gap",
     "advisory": "Advisory",
     "review": "Review needed",
-    "failed": "Failed"
-  },
-  "aiProfile": {
-    "title": "AI compliance profile",
-    "note": "A one-glance rollup of the AI SBOM findings for documentation review — it makes no compliance determination.",
-    "verdict": {
-      "pass": "Pass",
-      "warn": "Advisory",
-      "fail": "Fail",
-      "unknown": "Unknown"
-    },
-    "g7Label": "G7 minimum elements",
-    "g7Value": "{{present}} of {{auto}} present",
-    "g7Detail": "{{gap}} gap, {{review}} to review",
-    "licenseLabel": "License review flags",
-    "licenseValue": "{{count}} flagged",
-    "licenseDetail": "{{behavioral}} behavioral-use, {{nonCommercial}} non-commercial",
-    "crosswalkLabel": "Regulatory coverage",
-    "crosswalkValue": "{{count}} frameworks",
-    "crosswalkDetail": "{{present}}/{{total}} elements mapped present"
+    "failed": "Failed",
+    "fw": {
+      "eu-ai-act": {
+        "title": "EU AI Act: Annex IV technical documentation",
+        "source": "Regulation (EU) 2024/1689, Article 11(1) and Annex IV"
+      },
+      "kr-ai-framework-act": {
+        "title": "AI Framework Act (Korea)"
+      },
+      "bsi-tr-03183-2": {
+        "title": "BSI TR-03183-2: SBOM data fields (EU CRA)",
+        "source": "Regulation (EU) 2024/2847 Annex I Part II(1); BSI TR-03183-2 v2.1.0 (2025-08-20)"
+      },
+      "us-sbom-minimum-elements": {
+        "title": "US SBOM minimum elements",
+        "source": "\"2026 Minimum Elements for a Software Bill of Materials (SBOM)\" v2.1 (2026-07-29), authored by CISA, NSA and FBI with fifteen international partners including Germany's BSI, Japan's METI and Korea's KISA"
+      }
+    }
   },
   "licenses": {
     "empty": "No licenses were detected.",
-    "emptyHint": "There is nothing to classify because the scan identified no components — the licenses view reads them from the same inventory.",
+    "emptyHint": "There is nothing to classify because the scan identified no components. The licenses view reads them from the same inventory.",
     "reviewTitle": "License review needed",
-    "reviewHint": "AI-restrictive terms — human review required.",
+    "reviewHint": "Restrictive or proprietary terms: human review required.",
     "flagBehavioral": "Behavioral-use",
     "flagNonCommercial": "Non-commercial",
+    "flagNoDerivatives": "No derivatives",
+    "flagProprietary": "Proprietary",
     "tier": {
       "networkCopyleft": "Network copyleft",
       "strongCopyleft": "Strong copyleft",
@@ -1003,14 +2215,88 @@
       "uncategorized": "Uncategorized",
       "permissive": "Permissive"
     },
+    "tierHint": {
+      "networkCopyleft": "Also applies when users only use the software over a network, so offering it as a service may require sharing the source.",
+      "strongCopyleft": "If you distribute a work that combines it with your code, the combined work may need to be shared under the same license.",
+      "weakCopyleft": "Changes to the library itself must be shared under the same license. Your own code that only uses it is usually not affected.",
+      "reviewNeeded": "The license has use restrictions, such as non-commercial, no-derivatives or behavioral-use terms. A person needs to review it.",
+      "uncategorized": "The scan could not tell which class this license belongs to. Check the license text by hand.",
+      "permissive": "Few conditions, mostly keeping the copyright and license notices."
+    },
+    "tierHintNote": "General guidance, not legal advice.",
     "conflictTitle": "Conflicts with your outbound license ({{license}})",
-    "conflictHint": "How each dependency's terms sit against the license you distribute under. A documentation aid — it surfaces combinations that need a person to look, and makes no legal determination.",
+    "conflictHint": "How each dependency's terms sit against the license you distribute under. A documentation aid: it surfaces combinations that need a person to look, and makes no legal determination.",
     "conflictIncompatible": "Cannot be met",
     "conflictConditional": "Depends on how you ship",
     "conflictUnknown": "Cannot judge",
     "conflictCompatible": "No conflict",
     "conflictOffTitle": "Outbound-license conflicts were not checked",
-    "conflictOffHint": "This scan did not declare the license the project ships under, so dependencies could not be compared against it. Re-run with --license <spdx-id> (or set PROJECT_LICENSE) to turn the check on."
+    "conflictOffHint": "This scan did not declare the license the project ships under, so dependencies could not be compared against it. Set the license in the New scan form and scan again to turn the check on.",
+    "conflictOffAction": "Set the license and re-scan",
+    "conflictOffCli": "Command line",
+    "conflictOffCliBody": "Pass --license <spdx-id> (or set PROJECT_LICENSE) when you run the scan.",
+    "obligationsTitle": "What each license asks of you",
+    "obligationsComponentCount_one": "{{count}} component",
+    "obligationsComponentCount_other": "{{count}} components",
+    "obligationsHint": "Conditions on redistributing the component, from public license summaries. A documentation aid, not a legal determination. A license that is not listed shows \"Needs checking\".",
+    "obligationsUnknown": "Needs checking",
+    "obligationsNone": "No conditions",
+    "obligationsChooseOne": "Choose one:",
+    "obligationsAll": "All apply:",
+    "obligationsShowAll": "Show all {{count}} licenses",
+    "obligationsShowLess": "Show fewer",
+    "obligation": {
+      "includeCopyright": "Keep copyright and license notice",
+      "includeCopyrightSource": "Keep notice in source form",
+      "documentChanges": "State changes",
+      "discloseSource": "Disclose source",
+      "networkUseDisclose": "Source for network users",
+      "sameLicense": "Same license",
+      "sameLicenseFile": "Same license (per file)",
+      "sameLicenseLibrary": "Same license (library)"
+    },
+    "why": {
+      "permissivePermissive": "Both are permissive; keep the notices.",
+      "permissiveWeak": "File- or library-level reciprocity: changes to the dependency stay under its license, and static linking adds obligations. Distributing your own code under the permissive license is still fine.",
+      "permissiveStrong": "Distributing a combined work requires the whole work to be offered under the copyleft license, which the declared permissive outbound license does not do.",
+      "permissiveNetwork": "Network copyleft extends the reciprocity to users served over a network, which the declared permissive outbound license cannot satisfy.",
+      "unrecognised": "The dependency's license was not recognised.",
+      "weakPermissive": "A permissive dependency imposes no reciprocal obligation.",
+      "weakWeak": "Two file- or library-level reciprocal licenses. Each keeps its own scope, so check that the boundaries do not overlap in the combined work.",
+      "weakStrong": "The dependency requires the combined work to be offered under its terms, which a weaker reciprocal outbound license does not provide.",
+      "weakNetwork": "The dependency adds network-use reciprocity that the declared outbound license does not carry.",
+      "strongPermissive": "Permissive terms can be met while distributing under a strong copyleft license.",
+      "strongWeak": "Usually absorbable into a strong copyleft work, but some file-level reciprocal licenses need an explicit compatibility clause. Check the specific pair.",
+      "strongStrong": "Same family, but versions differ in compatibility. Notably, GPL-2.0-only cannot be combined with GPL-3.0 code. Check the versions.",
+      "strongNetwork": "Network copyleft adds obligations beyond the declared outbound license; combining is allowed in one direction only. Check which way this goes.",
+      "networkPermissive": "Permissive terms can be met while distributing under a network copyleft license.",
+      "networkWeak": "Usually absorbable, but check whether the dependency's reciprocal scope has an explicit compatibility clause.",
+      "networkStrong": "AGPL-3.0 and GPL-3.0 are designed to combine; older strong copyleft versions are not. Check the versions.",
+      "networkNetwork": "Same reciprocal scope.",
+      "gpl2Apache2": "The FSF treats Apache-2.0's patent termination and indemnification terms as further restrictions that GPL-2.0 does not permit. GPL-3.0 does not have this problem.",
+      "gpl2Apache11": "The advertising and naming clauses are further restrictions that GPL-2.0 does not permit.",
+      "noRule": "No rule for this combination.",
+      "noLicense": "The component declares no license.",
+      "unparsedDeclared": "The declared license could not be parsed as an SPDX expression.",
+      "unparsedLicense": "The license \"{{license}}\" could not be parsed as an SPDX expression.",
+      "exception": "The dependency carries an exception clause, which exists to permit exactly this combination. Confirm the exception covers your use. ({{inner}})"
+    },
+    "sortLabel": "Sort by",
+    "sortCount": "By count",
+    "sortName": "By name",
+    "badTierTitle": "This link names a license class that does not exist",
+    "badTierBody": "The class \"{{tier}}\" is not one of the six. All licenses are shown; pick a class above to filter.",
+    "unlicensedInert": "Components without a license cannot be filtered by license in Components.",
+    "conflictOffNoField": "This scan read a document someone else produced (or an AI model), so there is no outbound license of yours to compare against. The check runs on scans of your own source.",
+    "tierFiltered_one": "Showing {{tier}} only: {{count}} component.",
+    "tierFiltered_other": "Showing {{tier}} only: {{count}} components.",
+    "tierEmpty": "This scan has no licenses in the {{tier}} class.",
+    "whyUntranslated": "No translation of this reason is available. The original text is in the tooltip.",
+    "conflictShowAll": "Show all {{count}}",
+    "conflictShowLess": "Show fewer",
+    "distributionCount_one": "{{count}} license",
+    "distributionCount_other": "{{count}} licenses",
+    "conflictTableLabel": "{{verdict}}: {{reason}}"
   },
   "recent": {
     "title": "Scan management",
@@ -1031,9 +2317,10 @@
     "sevDown": "Better than the previous scan",
     "delete": "Delete",
     "deleted": "Scan deleted",
+    "deleteFailed": "The scan could not be deleted. Try again.",
     "scanNotFound": "Scan “{{id}}” was not found. It may have been deleted.",
     "confirmDeleteTitle": "Delete this scan?",
-    "confirmDeleteBody": "The output files for {{scan}} are removed from this machine. Nothing is kept elsewhere, so this cannot be undone.",
+    "confirmDeleteBody": "The output files for <b>{{scan}}</b> are removed from this machine. Nothing is kept elsewhere, so this cannot be undone.",
     "typeAi": "AI model",
     "typeSbom": "SBOM",
     "typeSource": "Source",
@@ -1041,12 +2328,27 @@
     "typeContainer": "Container",
     "typeRootfs": "RootFS",
     "emptyTitle": "Generate your first SBOM",
+    "emptyDemo": "See an example result first",
     "emptyBody": "Scan a folder, Git repo, Docker image, SBOM or AI model. BomLens builds the bill of materials, license notice and security report locally, in one run.",
     "emptyOutSbom": "SBOM (CycloneDX)",
     "emptyOutNotice": "Open-source notice",
     "emptyOutSecurity": "Security report",
     "source": "Delete a file and it leaves this list too.",
-    "demoSubtitle": "Five finished scans — a project's source, a container image, a device firmware image, an AI model, and an SBOM received from a supplier"
+    "demoSubtitle": "Five finished scans: a project's source, a container image, a device firmware image, an AI model, and an SBOM received from a supplier",
+    "demoCompare": "See what changed between two versions of {{project}}",
+    "demoStart": "These are real, finished scans. Open one to see its SBOM, vulnerabilities and licenses. Three to begin with:",
+    "rowMeta_one": "{{count}} component, {{date}}",
+    "rowMeta_other": "{{count}} components, {{date}}",
+    "refused": "Declaration refused",
+    "refusedHint": "The scan stopped because its declaration file was refused, so it has no SBOM. Open it for the reasons and the refused SBOM.",
+    "moreActions": "More actions for {{name}}",
+    "colActions": "Actions",
+    "searchChip": "“{{query}}”",
+    "noMatchHint": "Try a different search or type.",
+    "cancelled": "Cancelled",
+    "cancelledHint": "The scan was cancelled before it finished, so nothing was kept.",
+    "loading": "Loading scans…",
+    "keptAfterReinstall": "Results stay in this folder after you remove or reinstall the app."
   },
   "validation": {
     "required": "Fill in the required fields marked above.",
@@ -1056,7 +2358,12 @@
     "target": "Enter the scan target.",
     "uploadUrl": "Enter the upload server URL.",
     "uploadToken": "Enter the upload API token.",
-    "truscaProjectId": "Enter the TRUSCA project id."
+    "gitRef": "Use a branch, tag or commit id: letters, digits and . _ / @ + - only, without \"..\".",
+    "exclude": "Use a relative path with no .. , no wildcard and no backslash, one per line.",
+    "truscaProjectId": "Enter the TRUSCA project id.",
+    "requiredList": "Fill in the required fields: {{fields}}",
+    "formatList": "Check the format of: {{fields}}",
+    "targetFolder": "Choose the folder to scan. Use Add folder if none is listed."
   },
   "provenance": {
     "folder": "Scanned folder",
@@ -1065,21 +2372,63 @@
     "image": "Container image",
     "file": "Uploaded file",
     "sbom": "Received SBOM",
-    "model": "AI model"
+    "model": "AI model",
+    "declaration": "Declaration"
+  },
+  "androidSdk": {
+    "title": "Android SDK is needed",
+    "why": "To read the dependencies of an Android project accurately, BomLens needs the Android Software Development Kit (SDK) for API level {{api}}. Google's SDK is not included with BomLens, so it is built into a Docker image on this computer, once, and downloaded from Google during that build.",
+    "termsLink": "Read Google's Android SDK terms (opens in a new tab)",
+    "consentNote": "If you accept the terms, BomLens builds the image {{image}} now and then scans again with the same settings.",
+    "skipNote": "If you skip, this scan does not run, because a scan without the SDK can miss dependencies and report an incomplete result.",
+    "accept": "Accept the terms and prepare now",
+    "skip": "Skip for now",
+    "consentFailed": "Your acceptance could not be saved. Try again.",
+    "alreadyAccepted": "You already accepted Google's terms on this computer, so the build starts now.",
+    "buildingStart": "Starting the build…",
+    "buildingStep": "Building the image: step {{step}} of {{steps}}",
+    "cancelBuild": "Cancel the build",
+    "retry": "Try again",
+    "close": "Close",
+    "failedTitle": "The Android SDK image was not built",
+    "manualIntro": "You can also build it yourself with this command:",
+    "manualOnly": "This way of running BomLens cannot build the image itself. Build it yourself with the command below, then scan again:",
+    "skipped": "The scan did not run because the Android SDK image is not installed. Build it, then scan again.",
+    "builtRerun": "The Android SDK image is ready. Start the scan again from the New scan form.",
+    "failed": {
+      "no-consent": "Google's terms have not been accepted yet.",
+      "no-build-files": "The files that build the image are not available to this app.",
+      "no-docker": "Docker is not reachable, so the image cannot be built.",
+      "busy": "Another build for this API level is already running. Wait for it to finish and try again.",
+      "cancelled": "The build was cancelled.",
+      "disk": "The build ran out of disk space. Free some space and try again.",
+      "dns": "Google's download server could not be resolved. Check the network or DNS settings.",
+      "proxy": "The connection was refused or intercepted, which usually means a proxy or a corporate certificate. Ask whoever runs the network.",
+      "auth": "The download was refused for lack of permission.",
+      "build-failed": "The image build failed. The log below says what Docker reported.",
+      "sdk-install": "The Android SDK could not be installed during the build. The log below says why.",
+      "connection": "The connection to the app was lost during the build.",
+      "unknown": "The build failed for a reason BomLens does not recognise. The log below says what Docker reported.",
+      "notfound": "The registry has no image with this name or tag. Check the name and try again."
+    },
+    "confirmStart": "BomLens is about to build the image {{image}}. This takes time (several minutes or more) and uses disk space (several gigabytes or more) on this computer. Start it when you are ready, or skip.",
+    "startBuild": "Start the build",
+    "manualTagNote": "This copy of BomLens does not report its release, so the command reads the recipe from the main branch. If you run a release, you can put its tag (for example vX.Y.Z) in place of main."
   },
   "image": {
     "ready": "The image for this input is already downloaded.",
     "download": "Download now",
     "downloadSize": "about {{size}} GB to download",
     "pullingStart": "Starting the download…",
-    "pullingLayers": "Downloading — {{complete}} of {{total}} layers done",
+    "pullingLayers": "Downloading: {{complete}} of {{total}} layers done",
     "failed": {
       "timeout": "The download stopped making progress and was cancelled. Check the network and try again.",
       "disk": "The download ran out of disk space. Free some space and try again.",
       "dns": "The registry could not be resolved. Check the network or DNS settings.",
       "proxy": "The connection was refused or intercepted, which usually means a proxy or a corporate certificate. Ask whoever runs the network.",
       "auth": "The registry refused the download for lack of permission.",
-      "unknown": "The download failed. The log above says what docker reported."
+      "unknown": "The download failed. The log above says what docker reported.",
+      "notfound": "The registry has no image with this name or tag. Check the name and try again."
     }
   },
   "cisa": {
@@ -1096,13 +2445,729 @@
       "pass": "Met",
       "actionable": "Can be fixed",
       "review": "Needs a person",
-      "na": "Not applicable"
+      "na": "Not applicable",
+      "all": "All"
     },
     "searchPlaceholder": "Search requirements and references",
     "showingAll": "Showing all {{count}} checks.",
     "showingFiltered": "Showing {{count}} of {{total}} checks.",
     "noMatch": "No check matches this filter.",
     "report": "Report ({{ext}})",
-    "hiddenByFilter": "{{count}} more match this search under another filter."
+    "qualityPassWarn": "Pass, see the note below",
+    "submissionJudgedAs": "Judged as a BomLens firmware, root filesystem, binary or Yocto build scan SBOM (bomlens:scanMode={{mode}}), so some general rows are shown as warnings.",
+    "qualityEmptyTitle": "No software components were found",
+    "qualityEmptyBody": "A pass here only means no required item could be measured. It does not mean the software was found. If you scanned a folder, check that it has a dependency manifest and that the scan path is right, then scan again.",
+    "qualityEmptyBodySupplied": "A pass here only means no required item could be measured. It does not mean the software is listed. Ask the supplier for an SBOM that lists the software components.",
+    "qualityLicenseTitle": "No component declares a license",
+    "qualityLicenseBody": "Software components with a declared license: {{declared}}/{{total}} ({{pct}}%). Attribution notices built from this SBOM will be nearly empty. Some ecosystems do not record licenses in their dependency files. A per-file license scan can fill part of the gap.",
+    "hiddenByFilter": "{{count}} more match this search under another filter.",
+    "exampleShow": "Show example",
+    "searchAllKinds": "Search all kinds",
+    "kinds": "Check kind",
+    "notices_one": "{{count}} thing to check before you rely on this result",
+    "notices_other": "{{count}} things to check before you rely on this result",
+    "unit_one": "component",
+    "unit_other": "components"
+  },
+  "report": {
+    "open": "Report a problem",
+    "intro": "This is everything that will be copied. Read it first: nothing is sent anywhere, and you paste it into the issue yourself. Home-directory user names and credential-shaped text are masked, but other paths and names may remain.",
+    "loading": "Preparing the summary…",
+    "loadFailed": "The summary could not be prepared. You can still open the issue form and describe what happened.",
+    "label": "Diagnostics summary",
+    "copy": "Copy summary",
+    "copied": "Summary copied",
+    "copyFailed": "Copying was blocked here. Select the text above and copy it by hand.",
+    "openIssue": "Open the issue form",
+    "copyLog": "Copy log",
+    "logCopied": "Log copied",
+    "logHint": "Copies the log exactly as shown above. Credential-shaped text is already masked, but read it before you paste it: paths and names are not.",
+    "ready": "The diagnostics summary is ready below.",
+    "logCopyFailed": "Copying was blocked here. Select the log above and copy it by hand."
+  },
+  "spdx3": {
+    "draft": "Draft",
+    "complete": "Complete",
+    "notAi": "This scan holds no AI model or dataset to describe.",
+    "writeFailed": "The SPDX 3.0.1 document could not be written.",
+    "openFailed": "The questions could not be loaded. Try again.",
+    "savedDraft": "Saved. The document is still a draft: some required fields are open.",
+    "savedComplete": "Saved. Every required field is filled.",
+    "band": {
+      "title": "SPDX 3.0.1 AI document",
+      "none": "This scan has no SPDX 3.0.1 document yet. Write it from the SBOM to see which fields are filled and which are open.",
+      "unavailable": "This scan has no SPDX 3.0.1 document, and this BomLens cannot write one.",
+      "write": "Write the SPDX 3.0.1 document",
+      "fill": "Fill in empty fields",
+      "draftNote_one": "{{count}} required field is still empty, so the document does not pass SPDX validation yet. BomLens does not guess values to fill it.",
+      "draftNote_other": "{{count}} required fields are still empty, so the document does not pass SPDX validation yet. BomLens does not guess values to fill them.",
+      "completeNote": "Every required field is filled. Values come from the scan or from your declaration; none are guessed.",
+      "refused": "The saved declaration no longer fits this scan, so the document was written without it. Fill the fields again or fix the file.",
+      "consumerNote": "For a model someone else published, you need to fill these only if you distribute this document yourself.",
+      "missingAt": "Required fields still empty: {{list}}",
+      "missingItem_one": "{{label}} ({{count}})",
+      "missingItem_other": "{{label}} ({{count}})",
+      "documentLabel": "Document",
+      "servicePending": "The declared service and model information are in the SPDX 3.0.1 document. Scan again to include them in the CycloneDX SBOM and the G7 checks.",
+      "serviceLabel": "Service {{name}}",
+      "declarationPending": "The saved declaration and the CycloneDX SBOM differ (the model's input and output kinds or regulatory values, or a service that was removed). Scan again to bring them to the CycloneDX SBOM and the G7 checks."
+    },
+    "segment": {
+      "filled": "Filled",
+      "optional": "Optional",
+      "judgment": "Your decision",
+      "missingRequired": "Required, empty"
+    },
+    "status": {
+      "auto": "From the scan",
+      "declared": "Declared",
+      "noAssertion": "Unknown",
+      "missingRequired": "Required, empty",
+      "judgment": "Your decision",
+      "optional": "Optional",
+      "omitted": "Not recorded",
+      "review": "To check"
+    },
+    "table": {
+      "field": "Field",
+      "value": "Value",
+      "status": "Status",
+      "notFilled": "Not filled",
+      "hubPublisher": "(HuggingFace publisher)",
+      "optionalHidden_one": "{{count}} optional field is not filled and not listed.",
+      "optionalHidden_other": "{{count}} optional fields are not filled and not listed.",
+      "cardDatasets": "Datasets named on the model card",
+      "roleOpen": "Training or evaluation not stated",
+      "caption": "In the SPDX 3.0.1 document",
+      "datasetFields_one": "Fields of {{count}} dataset",
+      "datasetFields_other": "Fields of {{count}} datasets",
+      "notLegalAdvice": "This check is guidance, not legal advice.",
+      "toggle": "Show the document's fields",
+      "declaredDatasets": "Datasets named in the declaration",
+      "datasetMissing_one": "{{count}} required, empty",
+      "datasetMissing_other": "{{count}} required, empty",
+      "publisherDeclared": "Publisher's declaration",
+      "serviceCaption": "The service that runs the model, in the SPDX 3.0.1 document",
+      "externalModel": "External AI model: {{name}}"
+    }
+  },
+  "aiDecl": {
+    "stepsLabel": "Steps",
+    "step": {
+      "base": "Base models",
+      "model": "Model",
+      "data": "Training data",
+      "legal": "Your decisions",
+      "preview": "Review",
+      "service": "Service (optional)"
+    },
+    "question": {
+      "base": "Which revision of each base model did you start from?",
+      "model": "Tell us about the model",
+      "data": "What data did you use?",
+      "legal": "Your decisions",
+      "preview": "Review and save",
+      "service": "Do you run this model in a service, such as an app or an API?"
+    },
+    "questionHint": {
+      "base": "The scan found these base models. A revision makes the lineage reproducible; leave it empty if you do not know it.",
+      "model": "Only the fields the scan could not fill are asked.",
+      "data": "Say how the model used each dataset and add data the hub does not hold.",
+      "legal": "These are judgments, not facts the scan can read. Answer only what you have checked.",
+      "preview": "Saving checks the declaration against this scan and rewrites the SPDX 3.0.1 document.",
+      "service": "Writing the service fills the G7 system elements (system name, data flow, input and output, application area). What you write is marked as the publisher's declaration."
+    },
+    "remaining_one": "{{count}} required field left",
+    "remaining_other": "{{count}} required fields left",
+    "cancel": "Cancel",
+    "prev": "Back",
+    "save": "Save",
+    "next": "Next: {{step}}",
+    "whyTitle": "Why this is asked",
+    "why": {
+      "base": "SPDX records which model this one was built from. The revision says exactly which version, so someone else can get the same base weights.",
+      "model": "The SPDX AI profile requires who wrote the document and when the model was released. Neither can be read from the hub.",
+      "data": "The AI document records what data the model was made from. Whoever receives it uses this to check sources and terms of use.",
+      "legal": "Whether personal data was used and how risky the model is are judgments. The tool never fills them for you.",
+      "preview": "The file holds only what you entered. Required fields still empty keep the document a draft, which you can finish later.",
+      "baseCreate": "SPDX records which model this one was built from. Naming the base model lets the scan read its licence, and a licence that passes to derivatives shows up in the risk verdict.",
+      "service": "SPDX 3.0.1 records the service as an AI package of its own that runs this model. Regulations ask about the system people use, not only the model: what it is for, whether a person checks its decisions, and what data goes in and out. This step is optional; with no, the document covers the model alone."
+    },
+    "side": {
+      "baseTitle": "Base models",
+      "baseNote": "Recorded on the base models only; nothing is copied into this model."
+    },
+    "requiredFailsValidation": "Leaving this empty fails SPDX validation. It has no \"unknown\" value.",
+    "examplePrefix": "e.g. {{example}}",
+    "agentPlaceholder": "Name of the organization or person",
+    "agentType": "Kind",
+    "agent": {
+      "Organization": "Organization",
+      "Person": "Person",
+      "Agent": "Other"
+    },
+    "addAgent": "Add another",
+    "addPair": "Add a setting",
+    "addLine": "Add a line",
+    "removeRow": "Remove {{name}}",
+    "pairKey": "Name",
+    "pairValue": "Value",
+    "problem": {
+      "date": "Pick a real date.",
+      "uri": "Enter a full address such as https://...",
+      "uriScheme": "Use an address that starts with http, https, s3, gs, ftp, sftp, git or hf.",
+      "tooLong": "This is too long (up to 4,000 characters).",
+      "agentName": "Each entry needs a name.",
+      "duplicateKey": "A setting name appears twice.",
+      "emptyKey": "Each setting needs a name.",
+      "revision": "Use a commit hash or a tag (letters, digits, '.', '_' and '-').",
+      "noAssertionMixed": "\"Unknown\" cannot be chosen together with other values.",
+      "localIncomplete": "Give this data a name and an address, or remove it. Without them the declaration cannot be saved.",
+      "hubId": "Use a HuggingFace id such as owner/name.",
+      "sourceName": "A licence needs the source's name.",
+      "sourceLicense": "Use a HuggingFace licence tag or an SPDX licence id, such as cc-by-4.0.",
+      "sourceTwice": "The same source is listed twice.",
+      "sourceSelf": "A dataset cannot be its own source.",
+      "sourceHubOnLocal": "Data the hub does not hold takes sources named in words only.",
+      "license": "Use a HuggingFace licence tag or an SPDX licence id, such as apache-2.0.",
+      "decimal": "Write a number greater than zero, such as 3.2e24 or 1500000.",
+      "agentType": "Write the name of an organization.",
+      "flowMissing": "Choose whether the data comes in or goes out.",
+      "classificationMissing": "Say what data it is, for example personal data.",
+      "externalName": "Each external AI model needs a name.",
+      "externalTwice": "The same external AI model is listed twice.",
+      "labelTooLong": "Too long. Up to 200 characters."
+    },
+    "base": {
+      "revision": {
+        "label": "Revision (commit or tag, optional)",
+        "example": "a8b602d9dafd3a75d382e62757d83d89fca3be54",
+        "hint": "The commit hash or tag in the model card or your training script. Leave it empty if you do not know it."
+      },
+      "add": {
+        "label": "Base model (HuggingFace id)",
+        "button": "Add",
+        "hint": "The model this one was fine-tuned, quantized or merged from. Its lineage and licence are read from the hub when the scan runs."
+      }
+    },
+    "group": {
+      "use": "Use and scope (optional)",
+      "training": "How it was trained (optional)",
+      "moreData": "More about this data (optional)",
+      "regulatory": "For regulatory filings (optional)",
+      "regulatoryNote": "Information used in filings to regulators. For reference only, not legal advice: the EU AI Act (Annex XI, Article 51, Article 55) and the Korean AI Basic Act enforcement decree (article 24) cover this kind of information."
+    },
+    "role": {
+      "label": "How did the model use it?",
+      "hint": "Training means the model learned from it; evaluation means it was only tested on it.",
+      "trainedOn": "Training",
+      "testedOn": "Evaluation",
+      "other": "Other"
+    },
+    "localTitle": "Data the hub does not hold",
+    "addLocal": "Add data the hub does not hold",
+    "removeLocal": "Remove",
+    "autoSupplier": "Published by {{value}}",
+    "preview": {
+      "complete": "Every required field is filled. Saving makes the document complete.",
+      "open_one": "{{count}} item is still open.",
+      "open_other": "{{count}} items are still open.",
+      "openInStep_one": "{{count}} open",
+      "openInStep_other": "{{count}} open",
+      "draftOk": "You can save now and finish later; the document stays a draft until then.",
+      "file": "The declaration file that will be saved",
+      "blocked": "Fix the items marked above before saving; the server would refuse them.",
+      "stepDone": "Nothing left",
+      "nothing": "Nothing entered.",
+      "noBase": "No base model",
+      "revision": "revision {{revision}}",
+      "noRevision": "no revision",
+      "role": "How the model used it",
+      "serviceCreate": "The service also goes into the CycloneDX SBOM of the first scan.",
+      "serviceFill": "Saving puts the service in the SPDX 3.0.1 document now. The CycloneDX SBOM and the G7 checks include it after a new scan.",
+      "service": {
+        "none": "The service question is not answered, so no service is recorded.",
+        "no": "The document records the model only.",
+        "later": "No service is recorded for now.",
+        "yes": "You chose yes but wrote nothing, so no service is recorded."
+      },
+      "modelCreate": "The model's input and output kinds and regulatory values also go into the CycloneDX SBOM of the first scan.",
+      "modelFill": "Saving puts the model's input and output kinds and regulatory values in the SPDX 3.0.1 document now. The CycloneDX SBOM and the G7 checks include them after a new scan."
+    },
+    "saveRefused": "The declaration was refused. Nothing was saved.",
+    "saveBusy": "This scan is running again. Save after it finishes.",
+    "saveFailed": "The declaration could not be saved.",
+    "enum": {
+      "yes": "Yes",
+      "no": "No",
+      "noAssertion": "Unknown",
+      "full": "Full weights",
+      "adapter": "Adapter only",
+      "quantized": "Quantized",
+      "merged": "Merged",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "serious": "Serious",
+      "clear": "Clear",
+      "green": "Green",
+      "amber": "Amber",
+      "red": "Red",
+      "audio": "Audio",
+      "categorical": "Categories",
+      "graph": "Graph",
+      "image": "Image",
+      "numeric": "Numbers",
+      "other": "Other",
+      "sensor": "Sensor readings",
+      "structured": "Tables",
+      "syntactic": "Sentence structure",
+      "text": "Text",
+      "timeseries": "Time series",
+      "timestamp": "Dates and times",
+      "video": "Video",
+      "model": "Model",
+      "data": "Data",
+      "clickthrough": "After accepting terms",
+      "directDownload": "Direct download",
+      "query": "By query",
+      "registration": "After registering",
+      "scrapingScript": "With a scraping script",
+      "code": "Code",
+      "application": "Application"
+    },
+    "document": {
+      "createdBy": {
+        "label": "Who is writing this document",
+        "hint": "The organization or person responsible for this AI document.",
+        "example": "Acme AI Lab"
+      }
+    },
+    "model": {
+      "name": {
+        "label": "Name"
+      },
+      "packageVersion": {
+        "label": "Version",
+        "example": "1.0.0"
+      },
+      "downloadLocation": {
+        "label": "Download address",
+        "example": "https://huggingface.co/acme/model"
+      },
+      "primaryPurpose": {
+        "label": "Kind"
+      },
+      "suppliedBy": {
+        "label": "Supplier",
+        "hint": "Who distributes the model."
+      },
+      "releaseTime": {
+        "label": "Release date",
+        "hint": "If you have not published it, the date it was first put to use."
+      },
+      "builtTime": {
+        "label": "Date it was built"
+      },
+      "originatedBy": {
+        "label": "Who made the model",
+        "hint": "Leave empty if it is the same as the writer of this document."
+      },
+      "packageUrl": {
+        "label": "Package URL"
+      },
+      "homePage": {
+        "label": "Home page"
+      },
+      "description": {
+        "label": "Description"
+      },
+      "typeOfModel": {
+        "label": "Model type"
+      },
+      "limitation": {
+        "label": "Known limitations"
+      },
+      "metric": {
+        "label": "Evaluation metrics"
+      },
+      "domain": {
+        "label": "Domains it is meant for",
+        "example": "customer support"
+      },
+      "informationAboutApplication": {
+        "label": "What it is used for",
+        "example": "Answering customer questions in Korean"
+      },
+      "informationAboutTraining": {
+        "label": "How it was trained",
+        "example": "LoRA supervised fine-tuning on ultrachat_200k and internal support logs, 3 epochs"
+      },
+      "hyperparameter": {
+        "label": "Training settings",
+        "hint": "For example learning_rate 2e-5, epochs 3, lora_rank 16."
+      },
+      "modelDataPreprocessing": {
+        "label": "Data preprocessing",
+        "example": "Personal data masked, then de-duplicated"
+      },
+      "modelExplainability": {
+        "label": "Explainability measures"
+      },
+      "standardCompliance": {
+        "label": "Standards it follows",
+        "example": "ISO/IEC 42001"
+      },
+      "useSensitivePersonalInformation": {
+        "label": "Was sensitive personal information used?",
+        "hint": "Answer \"No\" only if you have checked."
+      },
+      "autonomyType": {
+        "label": "Does it act without a person checking?",
+        "hint": "\"Yes\" if its output is used without human review."
+      },
+      "safetyRiskAssessment": {
+        "label": "Safety risk level",
+        "hint": "Your own assessment, for example under the EU AI Act's categories."
+      },
+      "weightsScope": {
+        "label": "Which weights do you distribute?",
+        "hint": "An adapter needs the base model's weights to run, and this is recorded as a dependency."
+      },
+      "license": {
+        "label": "Licence of the model",
+        "hint": "Recorded in the SPDX 3.0.1 document only; the scanned model's risk verdict does not use it. Use a HuggingFace licence tag or an SPDX licence id, or pick one from the list.",
+        "example": "apache-2.0",
+        "hintCreate": "Used for this model's risk verdict; left empty, the verdict reads \"Needs review\". Use a HuggingFace licence tag or an SPDX licence id, or pick one from the list.",
+        "hintDeclared": "The risk verdict uses it from this model's next scan; until then the document lists it for review."
+      },
+      "inputModality": {
+        "label": "What the model takes in",
+        "hint": "You can choose more than one."
+      },
+      "outputModality": {
+        "label": "What the model gives out",
+        "hint": "You can choose more than one."
+      },
+      "trainingComputeFlops": {
+        "label": "Training compute (FLOPs)",
+        "hint": "The total floating-point operations used to train the model, written as a number such as 3.2e24. For reference: EU AI Act Annex XI 1(2)(d) and Article 51(2), Korean AI Basic Act enforcement decree article 24.",
+        "example": "3.2e24"
+      },
+      "trainingComputeBasis": {
+        "label": "How the compute was counted",
+        "example": "6 x parameters x training tokens, from the training logs"
+      },
+      "adversarialTesting": {
+        "label": "Was adversarial testing (red teaming) done?",
+        "hint": "For reference: EU AI Act Article 55(1)(a)."
+      }
+    },
+    "dataset": {
+      "name": {
+        "label": "Name",
+        "example": "Support logs 2025"
+      },
+      "downloadLocation": {
+        "label": "Address",
+        "hint": "Where the data can be obtained, even an internal address.",
+        "example": "https://data.example.com/support-logs"
+      },
+      "primaryPurpose": {
+        "label": "Kind"
+      },
+      "originatedBy": {
+        "label": "Who made this data",
+        "hint": "HuggingFace only tells the publisher. If the maker is the publisher, enter it as is."
+      },
+      "suppliedBy": {
+        "label": "Supplier"
+      },
+      "builtTime": {
+        "label": "Date it was made"
+      },
+      "releaseTime": {
+        "label": "Date it was first released",
+        "hint": "If it was never published, the date it was first used internally."
+      },
+      "datasetType": {
+        "label": "Kind of data",
+        "hint": "You can pick more than one. Rest the pointer on a choice to see what it means."
+      },
+      "packageVersion": {
+        "label": "Version"
+      },
+      "description": {
+        "label": "Description"
+      },
+      "hasSensitivePersonalInformation": {
+        "label": "Does it contain personal information?",
+        "hint": "\"Yes\" if any information identifies a person, such as names, phone numbers or accounts. Choose \"No\" only if you have checked."
+      },
+      "datasetAvailability": {
+        "label": "How it can be obtained"
+      },
+      "intendedUse": {
+        "label": "What it is meant for"
+      },
+      "knownBias": {
+        "label": "Known bias",
+        "hint": "Ways the data is known to lean one way. Leave it empty if you do not know of any.",
+        "example": "few samples from people over 60"
+      },
+      "confidentialityLevel": {
+        "label": "Confidentiality (TLP)"
+      },
+      "dataCollectionProcess": {
+        "label": "How it was collected"
+      },
+      "anonymizationMethodUsed": {
+        "label": "Anonymization methods"
+      },
+      "dataPreprocessing": {
+        "label": "Preprocessing"
+      },
+      "datasetNoise": {
+        "label": "Known noise or errors"
+      },
+      "datasetUpdateMechanism": {
+        "label": "How it is updated"
+      }
+    },
+    "hub": {
+      "add": {
+        "label": "Dataset on HuggingFace (id)",
+        "button": "Add"
+      }
+    },
+    "readAtScan": "Read at scan",
+    "startScan": "Start the scan",
+    "questionHintCreate": {
+      "base": "Say whether you trained it from scratch or built it from another model by fine-tuning, quantizing or merging. If it started from a base model, add that model's id.",
+      "model": "What the hub cannot say about a model that is not published there.",
+      "data": "Add the datasets the model was trained or evaluated on: by HuggingFace id, or as data the hub does not hold.",
+      "legal": "These are judgments, not facts a scan can read. Answer only what you have checked.",
+      "preview": "Starting the scan reads the base models and datasets you named from the hub, then writes the SBOM and the SPDX 3.0.1 document.",
+      "service": "Writing the service fills the G7 system elements (system name, data flow, input and output, application area). What you write is marked as the publisher's declaration."
+    },
+    "sources": {
+      "label": "Where this data came from",
+      "onRecord": "Already on record: {{list}}",
+      "none": "No source is on record for this data.",
+      "name": "Source named in words",
+      "licensePlaceholder": "e.g. cc-by-4.0",
+      "rel": {
+        "extended": "Extended from it",
+        "other": "Other"
+      },
+      "addHub": "Source on HuggingFace (id)",
+      "addNamed": "Add a source named in words",
+      "addButton": "Add source",
+      "nameN": "Source named in words {{n}}",
+      "licenseN": "Licence of source {{n}}",
+      "relationN": "How source {{n}} was used"
+    },
+    "questionCreate": {
+      "base": "Did this model start from another model?"
+    },
+    "origin": {
+      "scratch": "Trained from scratch",
+      "base": "Started from a base model",
+      "scratchNote": "Recorded with no base model: the document says nothing about a model this one was built from."
+    },
+    "pendingBlocked": "This id is not in the right form, so you stayed on this step. Fix it or clear it, then move on.",
+    "fallbackHint": "Left empty, it is recorded as \"Unknown\".",
+    "adapterNoBase": {
+      "create": "An adapter needs its base model's weights to run. Add the base model in the Base models step; otherwise the document lists this for review.",
+      "fill": "An adapter needs its base model's weights to run, and the scan found no base model. The document lists this for review."
+    },
+    "enumHint": {
+      "audio": "Sound recordings such as speech or music",
+      "categorical": "Values from a fixed set of classes, such as country or product type",
+      "graph": "Nodes and the links between them, such as a knowledge graph",
+      "image": "Photos or drawings",
+      "numeric": "Numbers such as measurements or counts",
+      "other": "Data that fits none of the other kinds",
+      "sensor": "Values a sensor measured, such as temperature or acceleration",
+      "structured": "Tables of rows and columns",
+      "syntactic": "Text marked up with its structure, such as part-of-speech tags or parse trees",
+      "text": "Sentences or documents",
+      "timeseries": "Values recorded over time",
+      "timestamp": "Records of dates and times",
+      "video": "Video recordings",
+      "code": "Program source code"
+    },
+    "serviceAnswer": {
+      "yes": "Yes, I will describe the service",
+      "no": "No, record the model only",
+      "later": "I will write it later",
+      "noNote": "The document records the model only.",
+      "laterNote": "No service is recorded for now. You can come back to this question later."
+    },
+    "serviceGroup": {
+      "use": "Purpose and human involvement",
+      "io": "Input and output",
+      "flows": "Data flows",
+      "external": "External AI models",
+      "standards": "Standards and disclosure"
+    },
+    "service": {
+      "name": {
+        "label": "Service name",
+        "example": "Acme Support Assistant"
+      },
+      "packageVersion": {
+        "label": "Service version",
+        "example": "2.3.0"
+      },
+      "downloadLocation": {
+        "label": "Service address",
+        "hint": "Where people use the service, or its API address.",
+        "example": "https://support.example.com/assistant"
+      },
+      "primaryPurpose": {
+        "label": "Kind"
+      },
+      "suppliedBy": {
+        "label": "Provider",
+        "hint": "The organization that runs the service."
+      },
+      "releaseTime": {
+        "label": "Release date",
+        "hint": "The day the service was launched or first put to use."
+      },
+      "informationAboutApplication": {
+        "label": "What is the service for?",
+        "example": "Answers customer questions in the web chat and hands over to a person on request"
+      },
+      "domain": {
+        "label": "Application area",
+        "example": "customer support"
+      },
+      "autonomyType": {
+        "label": "Is a person involved in the AI's decisions?",
+        "hint": "Choose Involved when a person reviews the results or makes the final decision.",
+        "option": {
+          "no": "Involved",
+          "yes": "Fully automatic",
+          "noAssertion": "Not known"
+        }
+      },
+      "inputModality": {
+        "label": "What the service takes in",
+        "hint": "You can choose more than one."
+      },
+      "outputModality": {
+        "label": "What the service gives out",
+        "hint": "You can choose more than one."
+      },
+      "dataFlows": {
+        "label": "Data flows"
+      },
+      "standardCompliance": {
+        "label": "Standards it follows",
+        "example": "ISO/IEC 42001"
+      },
+      "disclosureUrl": {
+        "label": "Public disclosure page",
+        "hint": "The page that tells users how the service uses AI.",
+        "example": "https://example.com/ai-notice"
+      }
+    },
+    "externalModel": {
+      "intro": "AI models the service calls through an API and does not run itself. Only who and what they are is recorded.",
+      "n": "External AI model {{n}}",
+      "add": {
+        "label": "External AI model name",
+        "button": "Add",
+        "example": "Example Translate"
+      },
+      "name": {
+        "label": "Name"
+      },
+      "suppliedBy": {
+        "label": "Provider"
+      },
+      "packageVersion": {
+        "label": "Version",
+        "example": "2025-05"
+      },
+      "primaryPurpose": {
+        "label": "Kind"
+      },
+      "endpoint": {
+        "label": "API address",
+        "example": "https://api.example.com/v1"
+      }
+    },
+    "dataFlow": {
+      "intro": "Data that comes into the service or goes out of it. Add one by saying what data it is.",
+      "n": "Data flow {{n}}",
+      "add": {
+        "label": "What data is it?",
+        "button": "Add data flow",
+        "hint": "For example personal data, public data or internal data."
+      },
+      "suggest": {
+        "personal": "personal data",
+        "public": "public data",
+        "internal": "internal data"
+      },
+      "flow": {
+        "label": "Direction",
+        "option": {
+          "inbound": "Comes in",
+          "outbound": "Goes out",
+          "bi-directional": "Both ways",
+          "unknown": "Not known"
+        }
+      },
+      "classification": {
+        "label": "What data"
+      },
+      "name": {
+        "label": "Name (optional)"
+      },
+      "description": {
+        "label": "Description (optional)",
+        "example": "Customer questions typed in the chat window"
+      },
+      "source": {
+        "label": "Where it comes from (address, optional)",
+        "example": "https://support.example.com/chat"
+      },
+      "destination": {
+        "label": "Where it goes (address, optional)",
+        "example": "https://api.example.com/v1"
+      }
+    },
+    "organizationPlaceholder": "Organization name",
+    "autonomyInService": "Whether a person is involved in the AI's decisions was answered in the service step.",
+    "stepNotOpened": "Not opened yet",
+    "draftKept": "Your earlier answers were kept. Pick up where you left off.",
+    "discard": {
+      "title": "Discard your answers?",
+      "body": "The answers you gave in these questions are kept nowhere else. Cancelling discards them.",
+      "confirm": "Discard answers",
+      "keep": "Keep answering"
+    },
+    "notAnswered": "Not answered",
+    "decisionsLeft_one": "{{count}} decision not answered",
+    "decisionsLeft_other": "{{count}} decisions not answered"
+  },
+  "filters": {
+    "active": "Active filters",
+    "remove": "Remove filter: {{label}}"
+  },
+  "startConfirm": {
+    "titleMerged": "This folder holds several projects",
+    "titleOverwrite": "A scan with this name already exists",
+    "titleBoth": "Check before scanning",
+    "merged": "This folder has no project file of its own and holds {{n}} projects ({{names}}). Scanning it merges them into one SBOM. To scan one project, choose it as a subfolder.",
+    "mergedMore": "and {{n}} more",
+    "overwrite": "{{name}} already has a finished scan. Overwrite it, or keep both. Keeping both saves the new result in a folder with a time suffix.",
+    "keepBoth": "Keep both",
+    "replace": "Overwrite",
+    "continue": "Scan anyway"
   }
 }

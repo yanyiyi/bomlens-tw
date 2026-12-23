@@ -16,10 +16,16 @@
 #       * Source / download location — from externalReferences (vcs / distribution
 #         / website), else inferred from the purl's package registry, else the raw
 #         purl. This satisfies a copyleft notice's "where to get the source" duty.
+#         For pypi, a distribution externalReference is not used: it names one
+#         resolved wheel/sdist file (cdxgen fills it from the PyPI JSON API), and a
+#         wheel's filename encodes a platform/ABI tag that need not match what this
+#         scan actually installed. The pypi.org project-page URL is version-scoped
+#         rather than file-scoped, so it can't point at the wrong platform's file.
 #       * Copyright / attribution — component.copyright when present (cdxgen leaves
-#         it empty; scancode --deep-license or other sources fill it). When absent,
-#         an honest minimal attribution (name + license + source) is shown rather
-#         than a blank.
+#         it empty; build-prep.sh fills npm and Python components from the
+#         installed license files, and scancode --deep-license or other sources
+#         can fill others). When absent,
+#         the line is omitted rather than guessed.
 #   - The SPDX standard full text for each used license is appended from the
 #     bundled ./licenses/<spdx-id>.txt set (offline; no network at notice time).
 #   - When a PDF renderer (weasyprint) is present, the HTML is rendered to a PDF.
@@ -40,15 +46,27 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LICENSE_DIR="$SCRIPT_DIR/licenses"   # bundled SPDX full texts (<spdx-id>.txt)
+# Shared look of the HTML reports (design tokens, print rules, time format).
+if [ ! -f "$SCRIPT_DIR/report-common.sh" ]; then
+    echo "[notice] report-common.sh not found next to $0; the image is incomplete. Fix: rebuild the scanner image." >&2
+    exit 1
+fi
+# shellcheck source=report-common.sh
+. "$SCRIPT_DIR/report-common.sh"
 
 TXT="${OUT_PREFIX}_NOTICE.txt"
 HTML="${OUT_PREFIX}_NOTICE.html"
+
+# Whether the result can be read as complete (assess-completeness.sh).
+report_completeness_load "$SBOM" "$OUT_PREFIX"
+INCOMPLETE=false
+if report_completeness_incomplete; then INCOMPLETE=true; fi
 
 # Normalize a license id/name/expression to an SPDX id for common aliases.
 # The normalize() definition is shared with normalize-sbom.sh via spdx-normalize.jq
 # so the NOTICE and the bom.json the web UI reads group licenses identically.
 NORMALIZE_DEF="$(cat "$SCRIPT_DIR/spdx-normalize.jq")"
-# AI-relevant restrictive-license classifier (behavioral-use / non-commercial),
+# Restrictive-license classifier (behavioral-use / non-commercial / no-derivatives / proprietary),
 # shared with normalize-sbom.sh. Drives the "license review" section below.
 LICENSE_FLAGS_DEF="$(cat "$SCRIPT_DIR/license-flags.jq")"
 
@@ -110,12 +128,29 @@ def purl_src($purl):
 # Order: externalReferences vcs > distribution > website, else inferred from purl,
 # else the raw purl string, else null. The notice never leaves source blank when a
 # purl is present.
-# shellcheck disable=SC2016  # jq program; $c / $refs are jq variables.
+#
+# A distribution reference that is a path inside the delivery (what a declared
+# build output gets) is not a place to fetch the source from, so only one
+# with a scheme counts.
+#
+# pypi is the one exception to "distribution wins": that externalReference is a
+# single resolved wheel/sdist URL, and a wheel's filename bakes in a platform/ABI
+# tag (e.g. "-cp311-cp311-manylinux...whl" or "-macosx_..."). Nothing upstream of
+# this script confirms that tag matches what was actually installed for this scan,
+# so a pypi component skips straight to the version-scoped pypi.org project page
+# instead — always correct, even if less specific.
+# shellcheck disable=SC2016  # jq program; $c / $refs / $ptype are jq variables.
 SRC_DEF="$PURL_SRC_DEF"'
+def purl_type($purl):
+  ($purl // "") as $p
+  | if ($p | startswith("pkg:")) | not then null
+    else ($p | ltrimstr("pkg:") | split("/")[0] | split("@")[0] | ascii_downcase) end;
 def src($c):
-  ([ $c.externalReferences[]? | select(.url != null and .url != "") ]) as $refs
+  (purl_type($c.purl)) as $ptype
+  | ([ $c.externalReferences[]? | select(.url != null and .url != "") ]) as $refs
   | ( [ $refs[] | select((.type // "") == "vcs") | .url ][0]
-      // [ $refs[] | select((.type // "") == "distribution") | .url ][0]
+      // (if $ptype == "pypi" then null
+          else [ $refs[] | select((.type // "") == "distribution" and (.url | test("^[A-Za-z][A-Za-z0-9+.-]*:"))) | .url ][0] end)
       // [ $refs[] | select((.type // "") == "website") | .url ][0]
       // purl_src($c.purl)
       // ($c.purl // null) );'
@@ -144,12 +179,26 @@ def src($c):
 # licence notice can speak to: a path is not a project, so there is no name to
 # attribute and no source to point at. Measured across the corpus, 4,649 such
 # entries carry no licence, no purl and no external reference between them, so
-# every one of them landed under NOASSERTION with "holders not captured" beneath
-# it. One access point image alone contributed 423.
+# every one of them landed under NOASSERTION with no source or attribution line
+# beneath it. One access point image alone contributed 423.
 #
 # Everything folded here remains in the SBOM under its own name. What changes is
 # a document written for a person to act on.
-LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF"'
+#
+# The supplier's own components are left out. A source scan's declaration file
+# marks each component it adds with bomlens:origin; one marked first-party is
+# the supplier's own work, which no third-party notice is owed for. It stays in
+# the SBOM and in the licence and risk reports.
+#
+# So is the AI usage a source scan records (bomlens:ai:usage): a hosted model the
+# code calls, an MCP server or an instruction file is not software the product
+# ships, and has no licence for a notice to carry.
+#
+# And so is the scanned artifact an image, binary or firmware scan keeps under
+# the product root (bomlens:scan-target, stamp-metadata.sh --keep-target): it
+# is the product being described, and its contents are listed one by one.
+FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"));'
+LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   def kmod_of($c):
     if any($c.properties[]?;
            .name == "syft:package:type" and .value == "linux-kernel-module")
@@ -166,7 +215,7 @@ LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF"'
     [ .metadata.component // empty ]
     | map(select((.type // "") == "data"
                  and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy"))));
-  [ collected_root[], .components[]?
+  [ collected_root[], (.components[]? | select(first_party | not))
     | . as $c
     | { comp: (($c.name // "unknown") + (if $c.version then "@" + $c.version else "" end)
                + (if ($c.type // "") == "data" then " [dataset]" else "" end)),
@@ -213,10 +262,23 @@ LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF"'
   | sort_by(.license)
 ' "$SBOM")
 
-TOTAL_COMP=$(jq '[ ([.metadata.component // empty]
+TOTAL_COMP=$(jq "$FIRST_PARTY_DEF"'[ ([.metadata.component // empty]
                    | map(select((.type // "") == "data"
                                 and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy")))))[],
-                   .components[]? ] | length' "$SBOM")
+                   (.components[]? | select(first_party | not)) ] | length' "$SBOM")
+# What the total is made of, so the same project does not read as 15 here and 96
+# elsewhere: OS packages and file entries are counted next to libraries. Empty when
+# the SBOM holds only libraries.
+TOTAL_BASIS=$(jq -r "$FIRST_PARTY_DEF"'def kind: if .type == "file" then "file"
+        elif .type == "operating-system" then "osrel"
+        elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
+        else "lib" end;
+    [ .components[]? | select(first_party | not) | kind ] as $k
+    | ([ $k[] | select(. == "os") ] | length) as $os
+    | ([ $k[] | select(. == "osrel") ] | length) as $r
+    | ([ $k[] | select(. == "file") ] | length) as $f
+    | if $os + $r + $f == 0 then empty
+      else "\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files" end' "$SBOM" 2>/dev/null || true)
 TOTAL_LIC=$(echo "$LICENSE_MAP" | jq 'length')
 GEN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
@@ -241,7 +303,8 @@ def unverified_note($s):
   else "  [unverified name — not an SPDX identifier; confirm against the component'"'"'s license file]" end;
 '
 
-# Licenses needing human review (AI behavioral-use / non-commercial). Empty for a
+# Licenses needing human review (AI behavioral-use / non-commercial /
+# no-derivatives / proprietary). Empty for a
 # normal software scan; populated when a model/dataset carries e.g. a Llama/RAIL
 # or CC-BY-NC license. The tool surfaces the class; a human judges applicability.
 REVIEW=$(echo "$LICENSE_MAP" | jq -c "$LICENSE_FLAGS_DEF"'
@@ -264,28 +327,33 @@ done)
     echo "Third-party Open Source Licenses for ${PROJECT}"
     echo "Generated: ${GEN_AT}"
     echo "Total components: ${TOTAL_COMP} · Distinct licenses: ${TOTAL_LIC}"
+    if [ -n "$TOTAL_BASIS" ]; then echo "Counted: ${TOTAL_BASIS}"; fi
     echo ""
+    # A notice built from an empty or partial SBOM lists only what was found; it
+    # must not read as the notice of the whole product.
+    if [ "$INCOMPLETE" = "true" ]; then
+        REPORT_LANG=en report_completeness_txt
+        echo ""
+    fi
     echo "This product includes the following open source software."
     echo "Each component lists its source/download location and copyright/attribution."
     echo "================================================================================"
     # license -> components, each with source location and copyright/attribution.
-    # Attribution falls back to an honest "not captured" line (never blank) so the
-    # notice always names the holder source even when component.copyright is empty.
+    # The Copyright line is printed only when component.copyright was captured;
+    # when it wasn't, the line is omitted rather than guessed or filled with a
+    # placeholder — Source above still points a reader at the holder.
     echo "$LICENSE_MAP" | jq -r "$SPDX_SHAPE_DEF"'.[] |
         "\nLicense: \(.license)\(unverified_note(.license))\nComponents (\(.count // (.components | length))):",
         (.components[] |
             "  - \(.comp)",
             (if .src then "      Source: \(.src)" else empty end),
-            (if .copyright
-                then "      Copyright: \(.copyright)"
-                else "      Copyright: holders not captured in SBOM — see source" + (if .src then " (\(.src))" else "" end)
-             end))'
+            (if .copyright then "      Copyright: \(.copyright)" else empty end))'
     echo ""
     if [ "$REVIEW_N" -gt 0 ]; then
         echo "================================================================================"
         echo "License review needed — AI / restrictive terms (human review required)"
         echo "================================================================================"
-        echo "behavioral-use = use-based restrictions (RAIL/Llama/Gemma, etc.); non-commercial = restricted commercial use."
+        echo "behavioral-use = use-based restrictions (RAIL/Llama/Gemma, etc.); non-commercial = restricted commercial use; no-derivatives = modified versions may not be distributed; proprietary = a commercial or proprietary license, not an open source one, so only the vendor's own terms apply."
         echo "$REVIEW" | jq -r '.[] |
             "\n[\(.flag)] \(.license)  (\(.components|length) component(s)):",
             (.components[] | "  - \(.)")'
@@ -306,109 +374,90 @@ done)
 } > "$TXT"
 
 # ---------- HTML (all dynamic fields escaped to prevent XSS from package metadata) ----------
+esc() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+PROJECT_ESC="$(esc "$PROJECT")"
+# The NOTICE is written in English whatever REPORT_LANG says: it is the text a
+# product ships, and its license texts are English. n_s KEY ENGLISH [ARGS] fills
+# an English string with printf.
+REPORT_LANG="en"
+n_s() {
+    local f="$2"
+    shift 2
+    # shellcheck disable=SC2059  # the format is a trusted built-in string
+    printf -- "$f" "$@"
+}
+N_BASIS=""
+if [ -n "$TOTAL_BASIS" ]; then N_BASIS="$(esc "counted: ${TOTAL_BASIS}")"; fi
+report_bom_facts "$SBOM"
+N_VERSION="$(report_version "$PROJECT" "$OUT_PREFIX")"
+N_TITLE="$(n_s title 'Third-party open source notice')"
+N_LICS="$(n_s licenses_n '%s licenses' "$(report_num "$TOTAL_LIC")")"; [ "$TOTAL_LIC" = "1" ] && N_LICS="$(n_s licenses_1 '1 license')"
+N_SRC="$(n_s source 'Source:')"; N_COPY="$(n_s copyright 'Copyright:')"
+N_COMPS_FMT="$(n_s components_fmt '%s component(s)' '%s')"
+N_UNVERIFIED="$(n_s unverified 'unverified name — not an SPDX identifier; confirm against the component'"'"'s license file')"
 {
     cat <<HTMLHEAD
 <!DOCTYPE html>
-<html lang="en">
+<html lang="${REPORT_LANG}">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
-<title>Open Source Notice — ${PROJECT}</title>
-<style>
- :root{
-  --bg:#fafafa;--surface:#ffffff;--text:#18181b;--muted:#6c6c75;--border:#e5e5ea;
-  --brand:#EA002C;--brand-2:#F47725;--th-bg:#f4f4f5;--row-hover:#fafafa;
-  --radius:.375rem;--radius-card:.5rem;
-  --shadow:0 1px 2px rgb(0 0 0/.04),0 2px 8px -2px rgb(0 0 0/.08);
-  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
-  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
- }
- @media (prefers-color-scheme:dark){:root{
-  --bg:#0a0a0c;--surface:#18181b;--text:#fafafa;--muted:#a1a1aa;--border:#27272a;
-  --th-bg:#1f1f23;--row-hover:#202024;
-  --shadow:0 1px 2px rgb(0 0 0/.3),0 2px 8px -2px rgb(0 0 0/.5);
- }}
- *{box-sizing:border-box;}
- body{font-family:var(--font);background:var(--bg);color:var(--text);
-  max-width:1040px;margin:0 auto;padding:2.5rem 1.5rem 4rem;line-height:1.55;
-  -webkit-font-smoothing:antialiased;}
- a{color:var(--brand);}
- .report-header{display:flex;align-items:flex-end;justify-content:space-between;
-  gap:1rem;flex-wrap:wrap;padding-bottom:.85rem;border-bottom:1px solid var(--border);
-  margin-bottom:1.5rem;}
- .wordmark{display:flex;align-items:center;gap:.5rem;font-size:1.15rem;font-weight:800;
-  letter-spacing:-.02em;color:var(--brand);}
- .wordmark .tag{font-size:.62rem;font-weight:700;letter-spacing:.1em;color:var(--muted);
-  border:1px solid var(--border);border-radius:999px;padding:.15rem .5rem;background:var(--surface);}
- .report-kind{font-size:.78rem;font-weight:600;color:var(--muted);
-  text-transform:uppercase;letter-spacing:.07em;}
- h1{font-size:1.55rem;font-weight:700;letter-spacing:-.01em;margin:.2rem 0 .35rem;}
- h2{font-size:1.15rem;font-weight:600;letter-spacing:-.01em;margin:2.1rem 0 .8rem;}
- h3{font-size:.95rem;font-weight:600;margin:1.3rem 0 .4rem;}
- .meta{color:var(--muted);font-size:.875rem;margin:.15rem 0 0;}
- .review{background:rgba(202,138,4,.1);border-left:3px solid #ca8a04;
-  border-radius:var(--radius);padding:.9rem 1.1rem;margin:1.2rem 0;}
- .review h2{color:#ca8a04;margin:.1rem 0 .3rem;font-size:1.05rem;font-weight:600;}
- .review .meta{margin:.2rem 0 .4rem;}
- .review ul{list-style:none;padding:0;margin:.5rem 0 0;}
- .review li{font-family:var(--mono);font-size:.82rem;margin:.3rem 0;}
- .lic{background:var(--surface);border:1px solid var(--border);
-  border-radius:var(--radius-card);box-shadow:var(--shadow);
-  padding:1rem 1.15rem;margin:1rem 0;}
- .lic h2{margin:0;font-size:1.05rem;font-weight:700;color:var(--brand);}
- .lic .count{display:block;color:var(--muted);font-size:.8rem;margin:.15rem 0 .5rem;}
- .lic ul{list-style:none;padding:0;margin:0;}
- .lic li{font-family:var(--mono);font-size:.82rem;padding:.45rem 0;
-  border-top:1px solid var(--border);margin:0;}
- .lic li:first-child{border-top:none;}
- .src{display:block;color:var(--muted);font-size:.78rem;margin-top:.25rem;}
- .src a{color:var(--brand);text-decoration:none;word-break:break-all;}
- .attr{display:block;color:var(--muted);font-size:.78rem;margin-top:.1rem;}
- .attr.none{font-style:italic;opacity:.75;}
- .lic .unverified{color:var(--brand-2);font-size:.78rem;margin:.1rem 0 0;}
- .texts{margin-top:2.5rem;border-top:1px solid var(--border);padding-top:1.25rem;}
- .texts pre{background:var(--th-bg);border:1px solid var(--border);
-  border-radius:var(--radius);padding:1rem;overflow:auto;font-size:.76rem;
-  line-height:1.45;white-space:pre-wrap;}
-</style>
-</head>
-<body>
-<header class="report-header">
- <div class="wordmark">BomLens<span class="tag">SBOM</span></div>
- <div class="report-kind">Open Source Notice</div>
-</header>
-<h1>Third-party Open Source Notice</h1>
-<p class="meta">Project: ${PROJECT} &middot; Generated: ${GEN_AT} &middot; Components: ${TOTAL_COMP} &middot; Licenses: ${TOTAL_LIC}</p>
+<title>${N_TITLE} — ${PROJECT_ESC}</title>
 HTMLHEAD
+    report_style
+    echo "</head>"
+    echo "<body>"
+    report_page_head "$N_TITLE" "$PROJECT_ESC" "$N_VERSION" "" \
+        "$(esc "$(report_type_label "${MODE:-}")")" "$(report_time_html "$GEN_AT")" \
+        "$(report_str components "$(report_num "$TOTAL_COMP")")" "$N_BASIS" "$N_LICS"
 
-    # License review banner (AI behavioral-use / non-commercial). Escaped via @html.
+    if [ "$INCOMPLETE" = "true" ]; then
+        report_completeness_html
+    fi
+
+    # License review banner (AI behavioral-use / non-commercial / no-derivatives / proprietary). Escaped via @html.
     if [ "$REVIEW_N" -gt 0 ]; then
-        echo '<div class="review"><h2>License review needed — AI / restrictive terms</h2>'
-        echo '<p class="meta">behavioral-use = use-based restrictions (RAIL/Llama/Gemma, etc.); non-commercial = restricted commercial use. Human review required.</p><ul>'
+        echo "<div class=\"banner\"><h2 class=\"banner-title\">$(n_s review_title 'License review needed — AI / restrictive terms')</h2>"
+        echo "<p class=\"meta\">$(n_s review_intro 'behavioral-use = use-based restrictions (RAIL/Llama/Gemma, etc.); non-commercial = restricted commercial use; no-derivatives = modified versions may not be distributed; proprietary = a commercial or proprietary license, not an open source one, so only the vendor'"'"'s own terms apply. Human review required.')</p><ul>"
         echo "$REVIEW" | jq -r '.[] |
             "<li><b>[" + (.flag|@html) + "]</b> " + (.license|@html) + " — "
             + (.components | map(@html) | join(", ")) + "</li>"'
         echo "</ul></div>"
     fi
 
-    # jq @html escapes license names, component identifiers, source URLs and
-    # copyright. An http(s) source is rendered as a link; a raw purl as plain text.
-    # Attribution always renders: component.copyright, or an honest "not captured".
-    echo "$LICENSE_MAP" | jq -r "$SPDX_SHAPE_DEF"'
+    # A list of the licenses first, each a link to its box below.
+    if [ "$TOTAL_LIC" -gt 0 ]; then
+        echo "<div class=\"box\"><div class=\"box-head\"><h2>$(n_s toc 'Licenses')</h2><span class=\"counter\">$(report_num "$TOTAL_LIC")</span></div>"
+        echo "$LICENSE_MAP" | jq -r "$(report_jq_defs)"'"<ul class=\"rows toc\">" + ([ to_entries[]
+            | "<li><a href=\"#lic-" + ((.key + 1)|tostring) + "\">" + (.value.license|@html) + "</a><span class=\"counter\">"
+              + ((.value.count // (.value.components | length)) | num) + "</span></li>" ] | join("")) + "</ul>"'
+        echo "</div>"
+    fi
+
+    # One box per license: the license and its count in the head, one row per
+    # component. jq @html escapes license names, component identifiers, source
+    # URLs and copyright. An http(s) source is rendered as a link; a raw purl as
+    # plain text. The Copyright line renders only when component.copyright was
+    # captured; when it wasn't, attrhtml prints nothing rather than a placeholder.
+    echo "$LICENSE_MAP" | jq -r --arg src "$N_SRC" --arg cpy "$N_COPY" --arg cf "$N_COMPS_FMT" --arg unv "$N_UNVERIFIED" \
+        "$SPDX_SHAPE_DEF$(report_jq_defs)"'
         def srchtml($s):
           if $s == null then ""
           elif ($s | test("^https?://"))
-          then "<span class=\"src\">Source: <a href=\"" + ($s|@html) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + ($s|@html) + "</a></span>"
-          else "<span class=\"src\">Source: " + ($s|@html) + "</span>" end;
+          then "<span class=\"src\">" + ($src|@html) + " <a href=\"" + ($s|@html) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + ($s|@html) + "</a></span>"
+          else "<span class=\"src\">" + ($src|@html) + " " + ($s|@html) + "</span>" end;
         def attrhtml($c):
           if $c.copyright
-          then "<span class=\"attr\">Copyright: " + ($c.copyright|@html) + "</span>"
-          else "<span class=\"attr none\">Copyright: holders not captured in SBOM — see source</span>" end;
-        .[] |
-        "<div class=\"lic\"><h2>" + (.license | @html) + "</h2>" +
+          then "<span class=\"attr\">" + ($cpy|@html) + " " + ($c.copyright|@html) + "</span>"
+          else "" end;
+        to_entries[] | (.key + 1) as $i | .value |
+        ((.count // (.components | length))) as $n |
+        "<div class=\"box lic\" id=\"lic-" + ($i|tostring) + "\"><div class=\"box-head\"><h2>" + (.license | @html) + "</h2>" +
+        "<span class=\"counter\" title=\"" + ($cf | sub("%s"; ($n|tostring)) | @html) + "\">" + ($n|num) + "</span>" +
         (if is_spdx_shaped(.license) then ""
-         else "<p class=\"unverified\">unverified name — not an SPDX identifier; confirm against the component'"'"'s license file</p>" end) +
-        "<p class=\"count\">" + ((.count // (.components | length)) | tostring) + " component(s)</p><ul>" +
+         else "<p class=\"unverified\">" + ($unv|@html) + "</p>" end) +
+        "</div><ul class=\"rows mono\">" +
         (.components | map("<li>" + (.comp | @html)
             + srchtml(.src)
             + attrhtml(.)
@@ -417,10 +466,10 @@ HTMLHEAD
 
     # Bundled SPDX full texts (HTML-escaped, preformatted).
     if [ -n "$LICENSES_WITH_TEXT" ]; then
-        echo '<div class="texts"><h2>License texts (SPDX standard)</h2>'
+        echo "<div class=\"texts\"><h2>$(n_s texts 'License texts (SPDX standard)')</h2>"
         for lic in $LICENSES_WITH_TEXT; do
             esc=$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$LICENSE_DIR/$lic.txt")
-            printf '<h3>%s</h3><pre>%s</pre>\n' "$lic" "$esc"
+            printf '<div class="box"><div class="box-head"><h3>%s</h3></div><pre>%s</pre></div>\n' "$lic" "$esc"
         done
         echo '</div>'
     fi
@@ -445,4 +494,4 @@ else
     echo "[notice] PDF skipped: no PDF renderer in image (rebuild with --build-arg SBOM_PDF=true for weasyprint)."
 fi
 
-echo "[notice] generated: $TXT, $HTML (${TOTAL_LIC} licenses, ${TOTAL_COMP} components)"
+echo "[notice] generated: $TXT, $HTML (${TOTAL_LIC} licenses, ${TOTAL_COMP} components${TOTAL_BASIS:+: $TOTAL_BASIS})"

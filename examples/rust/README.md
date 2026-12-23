@@ -1,6 +1,6 @@
 # Rust Example
 
-> **English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](../../docs/start/first-scan.md) and the [usage guide](../../docs/reference/cli.md).
+**English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/) and the [usage guide](https://sktelecom.github.io/bomlens/reference/cli/).
 
 This example demonstrates SBOM generation for a Cargo-based Rust project (an actix-web server).
 
@@ -18,11 +18,11 @@ This example demonstrates SBOM generation for a Cargo-based Rust project (an act
 
 ## Generate SBOM
 
-> **Windows**: run `..\..\scripts\scan-sbom.bat` instead of `scan-sbom.sh` (Git Bash required). For no command line, double-click `scripts\sbom-ui.bat` — see [getting started](../../docs/start/first-scan.md).
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/rust
-../../scripts/scan-sbom.sh --project "RustExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "RustExample" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output
@@ -59,7 +59,7 @@ jq -r '.components[].name' RustExample_1.0.0/RustExample_1.0.0_bom.json | sort -
 
 ### Cargo.lock for exact versions
 
-A committed `Cargo.lock` pins exact versions. Without it, Cargo resolves the latest compatible versions during the scan.
+This example commits `Cargo.lock`, which pins exact versions, so the result is graded complete. Without it, Cargo resolves the latest compatible versions during the scan and the result is partial (`lockfile-missing`); run `cargo generate-lockfile` to write it.
 
 ## Next Steps
 

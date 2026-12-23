@@ -1,0 +1,38 @@
+---
+// Copyright 2026 SK Telecom Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Starlight's footer (edit link, previous and next page) plus the copyright line. The holder is spelled as in NOTICE and README, and the license
+// is linked because the site is where most readers meet the project.
+import Default from '@astrojs/starlight/components/Footer.astro';
+import Mermaid from './Mermaid.astro';
+import CodeFocus from './CodeFocus.astro';
+const col = Astro.url.pathname.includes('/ko/') ? 1 : Astro.url.pathname.includes('/zh-TW/') ? 2 : 0;
+const owasp = 'https://owasp.org/www-project-bomlens/';
+---
+
+<Default {...Astro.props}><slot /></Default>
+<Mermaid />
+<CodeFocus />
+<p class="site-copyright">
+  <a href={owasp}>OWASP BomLens</a>{[', an OWASP Incubator Project', ', OWASP Incubator 프로젝트', '，OWASP Incubator 專案'][col]} &middot;
+  <a href="https://github.com/sktelecom/bomlens/blob/main/CONTRIBUTING.md">{['Contributing', '기여 방법', '貢獻方式'][col]}</a>
+</p>
+<p class="site-copyright">
+  Copyright &copy; 2026 SK Telecom Co., Ltd. &middot;
+  <a href="https://github.com/sktelecom/bomlens/blob/main/LICENSE">Apache-2.0</a> &middot;
+  <a href="https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md">Third-party licenses</a>
+</p>
+
+<style>
+  @layer starlight.core {
+    .site-copyright {
+      margin-top: 1.5rem;
+      font-size: var(--sl-text-sm);
+      color: var(--sl-color-gray-3);
+    }
+    .site-copyright a {
+      color: inherit;
+    }
+  }
+</style>

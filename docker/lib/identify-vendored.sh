@@ -28,6 +28,10 @@
 # components array rather than aborting — the caller always gets a valid SBOM.
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=docker/lib/cdx-version.sh
+. "$SCRIPT_DIR/cdx-version.sh"
+
 SRC="$1"
 OUTPUT="$2"
 VERSION="${3:-unknown}"
@@ -50,9 +54,9 @@ GEN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 # nothing". Defaults to unavailable since this is only called on failure paths.
 write_empty() {
     local status="${1:-unavailable}"
-    jq -n --arg version "$VERSION" --arg ts "$GEN_AT" --arg status "$status" '
+    jq -n --arg version "$VERSION" --arg ts "$GEN_AT" --arg status "$status" --arg spec "$CDX_SPEC_VERSION" '
     {
-      bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+      bomFormat: "CycloneDX", specVersion: $spec, version: 1,
       metadata: {
         timestamp: $ts,
         tools: { components: [ { type: "application", name: "scanoss" } ] },
@@ -102,12 +106,43 @@ SKIP_ARGS+=(--skip-size 256)
 # component by default — so without this flag every uploaded/cloned source
 # fingerprints zero files and never matches. The SKIP_FOLDERS list below still
 # excludes .git/.gradle/etc., so this only re-includes the real source tree.
-echo "[vendored] SCANOSS: fingerprinting $SRC (file hashes only; source stays local)..."
+# Snippet matching is off by default: whole-file matches only. SCANOSS_SNIPPETS=true also asks for partial
+# matches, which the review page (snippet-review.py) shows; they never become components without a decision.
+SNIPPET_ARG="--skip-snippets"
+[ "${SCANOSS_SNIPPETS:-}" = "true" ] && SNIPPET_ARG=""
+SENT="file hashes"
+[ -n "$SNIPPET_ARG" ] || SENT="file hashes and line fingerprints"
+echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..."
+# scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
+printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
+SCAN_OK=true
 # shellcheck disable=SC2086
-if ! scanoss-py scan "$SRC" --all-hidden --skip-snippets "${SKIP_ARGS[@]}" --output "$RAW" \
+scanoss-py scan "$SRC" --all-hidden ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
-        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >/dev/null 2>&1; then
+        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
+for f in bad_request-*.txt; do
+    if [ -f "$f" ] && ! grep -qxF -- "$f" "$WORK/dumps-before"; then rm -f -- "$f"; fi
+done
+if [ "$SCAN_OK" = "false" ]; then
     echo "[vendored] WARN: SCANOSS scan failed (no network / rate limit / bad endpoint); no vendored components." >&2
+    # The client's last lines only say that it failed, so name the cause when the log shows one.
+    # Only the error that ended the scan counts: a retried request leaves warnings behind.
+    HTTP_CODE="$(grep '^ERROR:' "$WORK/scanoss.log" | grep -oE 'HTTP [45][0-9][0-9]' | tail -n 1 | grep -oE '[0-9]+$' || true)"
+    REASON=""
+    if grep -q 'CERTIFICATE_VERIFY_FAILED' "$WORK/scanoss.log"; then
+        echo "[vendored] WARN: the server certificate is not trusted. Behind a proxy that inspects HTTPS, set SBOM_EXTRA_CA_CERTS to its CA file and scan again." >&2
+    elif [[ "$HTTP_CODE" == 5* ]]; then
+        echo "[vendored] WARN: the match service is busy or unavailable (HTTP $HTTP_CODE). Scan again later." >&2
+    elif [ "$HTTP_CODE" = 429 ]; then
+        echo "[vendored] WARN: the match service request limit was reached (HTTP 429). Scan again later, or set SCANOSS_API_KEY." >&2
+    elif [ "$HTTP_CODE" = 401 ] || [ "$HTTP_CODE" = 403 ]; then
+        echo "[vendored] WARN: the match service refused the request (HTTP $HTTP_CODE). Check SCANOSS_API_KEY." >&2
+    else
+        REASON="$(grep -iE 'error|warning|http|capacity|limit|denied|timed? ?out' "$WORK/scanoss.log" |
+            grep -vE 'Scanning analysis ran into some trouble' | tail -n 1 || true)"
+    fi
+    [ -n "${SCANOSS_API_KEY:-}" ] && REASON="${REASON//"$SCANOSS_API_KEY"/***}"
+    [ -z "$REASON" ] || echo "[vendored] WARN: scanoss-py said: ${REASON:0:300}" >&2
     write_empty "unavailable"
     exit 0
 fi
@@ -195,6 +230,32 @@ if [ ! -s "$COMPS_FILE" ] || ! jq -e 'type=="array"' "$COMPS_FILE" >/dev/null 2>
     echo '[]' > "$COMPS_FILE"; TRANSFORM_OK=0
 fi
 
+# A partial match names one file of the knowledge base, but the copied lines are usually in other releases
+# too. With a line index of the releases (snippet-versions.py build) every release that fits is listed.
+if [ -n "${SCANOSS_VERSION_INDEX:-}" ] && [ "${SCANOSS_SNIPPETS:-}" = "true" ]; then
+    python3 "$SCRIPT_DIR/snippet-versions.py" annotate "$SCANOSS_VERSION_INDEX" "$RAW" "$SRC" \
+        || echo "[vendored] WARN: could not read $SCANOSS_VERSION_INDEX; versions are as the engine gave them." >&2
+fi
+
+# Keep the raw match result for the review page when asked, and apply a review decisions file: code a
+# person decided is their own, a coincidence or already declared leaves the list, and every group that
+# still needs a decision is marked pending instead of being dropped.
+if [ -n "${SCANOSS_RAW_OUT:-}" ]; then
+    if cp "$RAW" "$SCANOSS_RAW_OUT" 2>/dev/null; then
+        [ -z "${HOST_UID:-}" ] || chown "$HOST_UID:${HOST_GID:-$HOST_UID}" "$SCANOSS_RAW_OUT" 2>/dev/null || true
+    else
+        echo "[vendored] WARN: could not write $SCANOSS_RAW_OUT" >&2
+    fi
+fi
+if [ -n "${SCANOSS_DECISIONS:-}" ] && [ -f "$SCANOSS_DECISIONS" ] && [ "$TRANSFORM_OK" = "1" ]; then
+    if python3 "$SCRIPT_DIR/snippet-review.py" apply "$COMPS_FILE" "$RAW" "$SCANOSS_DECISIONS" --root "$SRC" > "$WORK/reviewed.json" \
+            && jq -e 'type=="array"' "$WORK/reviewed.json" >/dev/null 2>&1; then
+        mv "$WORK/reviewed.json" "$COMPS_FILE"
+    else
+        echo "[vendored] WARN: could not apply $SCANOSS_DECISIONS; keeping every match." >&2
+    fi
+fi
+
 NCOMP=$(jq 'length' "$COMPS_FILE" 2>/dev/null || echo 0)
 # matched when SCANOSS returned full-file hits; no-match when the search ran
 # cleanly but found nothing vendored; unavailable when the search or its
@@ -209,10 +270,11 @@ jq -n \
     --slurpfile comps "$COMPS_FILE" \
     --arg version "$VERSION" \
     --arg ts "$GEN_AT" \
-    --arg status "$SCANOSS_STATUS" '
+    --arg status "$SCANOSS_STATUS" \
+    --arg spec "$CDX_SPEC_VERSION" '
 {
   bomFormat: "CycloneDX",
-  specVersion: "1.6",
+  specVersion: $spec,
   version: 1,
   metadata: {
     timestamp: $ts,

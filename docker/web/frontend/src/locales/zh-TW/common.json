@@ -1,6 +1,418 @@
 {
+  "matchReview": {
+    "title": "原始碼比對檢視",
+    "screenTitle": "比對結果與判定",
+    "body": "請在檢視頁面判定部分相符的項目，再將頁面下載的判定檔傳回。系統會另外寫出一份套用判定的 SBOM 副本；此次掃描的 SBOM 與報告維持不變。關閉頁面前請先下載您的判定。",
+    "waiting_one": "{{n}} 筆原始碼比對等待判定",
+    "waiting_other": "{{n}} 筆原始碼比對等待判定",
+    "start": "開始檢視",
+    "tier": {
+      "decide": "待判定",
+      "auto": "依證據確認",
+      "reference": "僅供參考"
+    },
+    "reason": {
+      "contest": "多個來源",
+      "partial": "部分複製",
+      "versions": "版本不一致",
+      "license": "找不到授權條款",
+      "copyleft": "Copyleft 授權條款"
+    },
+    "open": "開啟檢視頁面",
+    "upload": "套用判定檔",
+    "applied": "已套用 {{matched}} 筆判定：排除 {{leftOut}} 個元件。",
+    "noMatch": "此檔案中沒有適用於這次掃描的判定。",
+    "invalid": "這不是檢視頁面產生的判定檔。",
+    "failed": "無法套用判定。",
+    "progress": "需判定的 {{total}} 筆中，已完成 {{done}} 筆",
+    "progressLabel": "判定進度",
+    "reviewedLabel": "檢視後的 SBOM：",
+    "reviewedNone": "尚未產生",
+    "none": "找不到相符的原始碼。這不代表沒有複製的程式碼，也可能是資料庫未收錄。",
+    "partialOff": "這次未開啟部分相符的搜尋。",
+    "stillToDecide": "仍待判定的原始碼比對：{{n}} 筆。",
+    "replaces": "套用新的檔案會取代先前套用的檔案。",
+    "resume": "繼續檢視",
+    "openScreen": "開啟檢視畫面",
+    "bodyInApp": "請判定無法依證據確認的複製原始碼。判定會隨時儲存，並可從檢視畫面產生套用判定的 SBOM 副本。"
+  },
+  "matches": {
+    "loading": "正在開啟檢視畫面…",
+    "unknown": "不明",
+    "addReason": "已於檢視時確認：此程式碼為第三方所有",
+    "checkAgainByOther": "需要再次確認",
+    "tab": {
+      "label": "項目清單",
+      "decide": "待判定",
+      "recheck": "重新確認",
+      "decided": "已判定",
+      "auto": "依證據確認",
+      "reference": "僅供參考"
+    },
+    "state": {
+      "decide": "待判定",
+      "recheck": "重新確認",
+      "decided": "已判定",
+      "later": "已標記為稍後處理",
+      "auto": "依證據確認",
+      "reference": "僅供參考"
+    },
+    "class": {
+      "strong": "強 Copyleft",
+      "weak": "弱 Copyleft",
+      "permissive": "寬鬆式",
+      "unknown": "分類不明"
+    },
+    "header": {
+      "items_one": "{{n}} 個項目",
+      "items_other": "{{n}} 個項目",
+      "files_one": "{{n}} 個檔案",
+      "files_other": "{{n}} 個檔案",
+      "reviewer": "檢視者：{{name}}",
+      "noReviewer": "尚未填寫檢視者姓名",
+      "change": "變更",
+      "set": "輸入姓名",
+      "saved": "判定會自動儲存",
+      "stale": "未包含最新的判定",
+      "savedLocal": "判定儲存在此瀏覽器中"
+    },
+    "actions": {
+      "shortcuts": "快速鍵",
+      "file": "判定檔",
+      "export": "下載判定檔",
+      "exportHint": "供您在命令列或其他電腦上繼續判定",
+      "import": "載入判定檔",
+      "importHint": "加入在其他地方所做的判定",
+      "offline": "下載離線檢視頁面",
+      "offlineHint": "不需網頁介面即可使用。內含您的原始碼內容",
+      "make": "產生檢視後的 SBOM"
+    },
+    "list": {
+      "label": "比對結果",
+      "search": "依名稱或檔案搜尋",
+      "hide": "隱藏清單",
+      "show": "顯示清單",
+      "reason": "原因",
+      "sort": "排序：{{by}}",
+      "sortLabel": "排序",
+      "sortBy": {
+        "lines": "相符行數",
+        "files": "檔案數",
+        "name": "名稱"
+      },
+      "count": "顯示 {{n}} 個",
+      "noHit": "沒有符合搜尋或篩選條件的項目。",
+      "emptyTab": "此清單沒有項目。",
+      "versions": "{{v}} 及其他 {{n}} 個",
+      "whole": "整個檔案",
+      "more": "顯示更多（還有 {{n}} 個）",
+      "lines_one": "{{n}} 行",
+      "lines_other": "{{n}} 行",
+      "files_one": "{{n}} 個檔案",
+      "files_other": "{{n}} 個檔案",
+      "candidates_one": "{{n}} 個候選來源",
+      "candidates_other": "{{n}} 個候選來源",
+      "hint": "移動與說明："
+    },
+    "bulk": {
+      "label": "一次判定多個項目",
+      "all": "選取目前顯示的所有項目（{{n}}）",
+      "pick": "選取 {{name}}",
+      "selected": "已選取 {{n}} 個",
+      "hidden": "（其中 {{n}} 個未顯示）",
+      "leftOut": "排除 {{n}} 個：有多個來源，且義務各不相同。",
+      "unsupported": "排除 {{n}} 個：此判定不適用於這些項目。",
+      "clear": "清除選取",
+      "decide": "判定選取的項目",
+      "progress": "正在儲存第 {{done}} 個，共 {{total}} 個",
+      "title_one": "{{what}}：{{n}} 個項目",
+      "title_other": "{{what}}：{{n}} 個項目",
+      "body_one": "此判定會儲存到 {{n}} 個項目，每個項目各記錄一筆。您可以用「復原」撤回。",
+      "body_other": "此判定會儲存到 {{n}} 個項目，每個項目各記錄一筆。您可以用「復原」撤回。",
+      "copyleft_one": "其中 {{n}} 個項目採用 Copyleft 授權條款。繼續之前，請確認它不是取自該來源的程式碼。",
+      "copyleft_other": "其中 {{n}} 個項目採用 Copyleft 授權條款。繼續之前，請確認它們不是取自該來源的程式碼。",
+      "reasonHint": "每個項目都會儲存相同的內容。",
+      "decided_one": "已判定 {{n}} 個項目",
+      "decided_other": "已判定 {{n}} 個項目",
+      "done_one": "已判定 {{n}} 個項目：{{what}}",
+      "done_other": "已判定 {{n}} 個項目：{{what}}",
+      "undone_one": "已復原 {{n}} 筆判定",
+      "undone_other": "已復原 {{n}} 筆判定",
+      "partial": "已儲存 {{done}} 個，共 {{total}} 個。{{why}} 其餘項目仍保持選取，清單已重新載入。",
+      "partialConflict": "已儲存 {{done}} 個，共 {{total}} 個。判定已在其他地方變更，因此重新載入了清單。其餘項目仍保持選取。",
+      "undoConflict": "已復原 {{done}} 個，共 {{total}} 個。判定已在其他地方變更，因此重新載入了清單。",
+      "undoFailed": "已復原 {{done}} 個，共 {{total}} 個。{{why}} 清單已重新載入。",
+      "pickOf": "選取 {{name}} ({{of}})",
+      "cancel": "取消",
+      "capped": "這次儲存 {{n}} 個。其餘 {{rest}} 個仍保持選取，留待下次處理。",
+      "cancelled": "已停止，完成 {{done}} 個，共 {{total}} 個。其餘項目仍保持選取。",
+      "undoAll_one": "復原全部 {{n}} 個",
+      "undoAll_other": "復原全部 {{n}} 個"
+    },
+    "detail": {
+      "source": "來源",
+      "versions": "版本",
+      "best": "最高相符度 {{n}}%",
+      "views": "此項目的檢視方式",
+      "compare": "比較",
+      "files": "檔案",
+      "tree": "原始碼樹",
+      "history": "歷程記錄"
+    },
+    "why": {
+      "title": "需要判定的原因",
+      "partial": "檔案有一部分是從此來源複製而來。",
+      "license": "找不到此來源的授權條款。",
+      "versions": "各檔案相符的版本不同：{{v}}。",
+      "copyleft": "此授權條款帶有 Copyleft 義務。掃描對每個檔案只會列出一個最相符的結果，且可能指向其他專案中的同一份程式碼副本，因此請確認程式碼確實取自此處。",
+      "contest": "相同的程式碼行與多個來源相符。請選擇程式碼實際取自的來源，BomLens 不會自行選擇。",
+      "differs": "各候選來源的授權義務不同，因此請說明您選擇的理由。",
+      "auto": "整個檔案都與單一來源相符，且授權條款已知，因此已依證據確認。您仍可變更。",
+      "reference": "小範圍相符，僅供參考。除非您另行判定，否則不會列入 SBOM。"
+    },
+    "previous": {
+      "title": "先前的判定已不適用",
+      "body": "{{who}} 於 {{date}} 判定為「{{what}}」。此後相符的檔案有所變動：新增 {{added}} 個相符，{{gone}} 個不再相符。",
+      "see": "查看變動的檔案",
+      "repeat": "再次套用相同判定",
+      "missing_one": "先前判定中有 {{n}} 個檔案不再相符。",
+      "missing_other": "先前判定中有 {{n}} 個檔案不再相符。"
+    },
+    "decide": {
+      "add": "新增為第三方程式碼",
+      "ours": "自有程式碼",
+      "coincidence": "巧合",
+      "later": "稍後",
+      "declared": "已用其他名稱宣告",
+      "version": "更正版本",
+      "origin": "取自此來源：{{name}}",
+      "more": "更多",
+      "change": "變更判定",
+      "undo": "復原",
+      "hint": {
+        "declared": "SBOM 已用其他名稱列出此元件",
+        "version": "設定實際使用的版本",
+        "later": "跳到下一個項目"
+      }
+    },
+    "done": {
+      "add": "已新增為第三方程式碼",
+      "ours": "自有程式碼",
+      "coincidence": "巧合",
+      "declared": "已於他處宣告",
+      "version": "已更正版本",
+      "origin": "已選擇來源",
+      "later": "稍後"
+    },
+    "dialog": {
+      "title": "{{what}}：{{name}}",
+      "originTitle": "取自 {{name}}",
+      "declaredAs": "宣告時使用的名稱",
+      "declaredAsHint": "SBOM 中既有的元件名稱",
+      "version": "使用中的版本",
+      "versionHint": "相符的版本：{{v}}",
+      "ours": "原始程式碼的所在位置",
+      "origin": "選擇此來源的理由",
+      "reason": "理由",
+      "optional": "選填",
+      "hint": {
+        "ours": "儲存庫網址、commit 或內部文件",
+        "origin": "例如檔頭、版本字串，或供應者說明的來源",
+        "coincidence": "包含 5 個以上檔案的群組必須填寫理由"
+      },
+      "needName": "請輸入名稱。",
+      "needVersion": "請輸入版本。",
+      "needReason": "請輸入理由。",
+      "weaker": "此來源的義務比另一個候選來源少。這筆判定會標記為需由第二人確認。",
+      "reviewer": "檢視者：{{name}}。",
+      "covers_one": "此判定涵蓋 {{n}} 個檔案。若檔案內容變更，項目會回到「重新確認」。",
+      "covers_other": "此判定涵蓋 {{n}} 個檔案。若檔案內容變更，項目會回到「重新確認」。",
+      "coversContest": "此判定涵蓋這個檔案中相符的程式碼行。若這些行有變更，會再次要求判定。",
+      "save": "儲存",
+      "cancel": "取消",
+      "close": "關閉"
+    },
+    "reviewer": {
+      "title": "檢視者姓名",
+      "label": "您的姓名",
+      "hint": "會隨每筆判定一併儲存，並保留在此瀏覽器中。",
+      "need": "請輸入您的姓名。"
+    },
+    "saved": {
+      "one": "已儲存：{{name}}，{{what}}",
+      "just": "剛才判定：{{name}}，{{what}}",
+      "last": "上一筆判定：{{name}}，{{what}}",
+      "undone": "已復原：{{name}}"
+    },
+    "compare": {
+      "label": "{{path}} 的比較",
+      "ours": "您的檔案",
+      "original": "原始檔案",
+      "fileOf": "第 {{i}} 個檔案，共 {{n}} 個",
+      "prevFile": "上一個檔案",
+      "nextFile": "下一個檔案",
+      "preview": "正在與 {{name}} 的原始檔案比較",
+      "regionOf": "第 {{i}} 個區段，共 {{n}} 個",
+      "prevRegion": "上一個區段",
+      "nextRegion": "下一個區段",
+      "showAll": "顯示整個檔案",
+      "region": "區段 {{i}}",
+      "regionOurs": "您的 {{a}}，{{n}} 行",
+      "regionSame": "您的 {{a}}，原始檔案 {{b}}，{{n}} 行完全相同",
+      "regionDiff": "您的 {{a}}，原始檔案 {{b}}，{{n}} 行中有 {{d}} 行不同",
+      "none": "無",
+      "differs": "不同",
+      "gap": "顯示不相符的行：您的 {{a}}，原始檔案 {{b}}",
+      "gapOurs": "顯示 {{a}} 行不相符的內容",
+      "gapSame_one": "顯示 {{n}} 行相同的內容",
+      "gapSame_other": "顯示 {{n}} 行相同的內容",
+      "earlier": "顯示前面的列（上方還有 {{n}} 列）",
+      "wrapLabel": "過長的行",
+      "wrapOff": "水平捲動",
+      "wrapOn": "自動換行",
+      "more": "顯示更多列（還有 {{n}} 列）",
+      "noOriginTitle": "無法在此顯示原始檔案",
+      "originFile": "原始檔案",
+      "originLines": "原始檔案行號",
+      "openSource": "開啟來源",
+      "originHint": "您可以開啟來源，查看原始檔案中的這些行。若要並排檢視兩者，請下載該發行版本的原始碼，並在此次掃描的結果資料夾中，以命令列加上 --origin 產生檢視頁面（請參閱指南）。",
+      "omitted": {
+        "no_source": "掃描未保留您的原始碼檔案副本。",
+        "unreadable": "無法讀取此檔案。",
+        "file_too_large": "此檔案超過 4 MB 上限，因此未保留內容。",
+        "total_limit": "掃描保留的檔案內容已達 64 MB 上限，因此未保留此檔案。"
+      },
+      "fetching": "正在下載原始檔案",
+      "retry": "重試",
+      "fetch": {
+        "stored": "無法讀取原始檔案。",
+        "disabled": "已關閉原始檔案下載功能（BOMLENS_FETCH_ORIGINALS 或 EXTERNAL_LOOKUP 為 false）。",
+        "offline": "無法連線到存放此檔案的伺服器。請檢查執行 BomLens 的電腦的網路連線。",
+        "upstream": "存放此檔案的伺服器拒絕了要求或發生錯誤。",
+        "not_found": "已知的網址中都沒有此檔案。",
+        "too_large": "原始檔案或其發行壓縮檔超過大小上限。",
+        "hash_mismatch": "已下載檔案，但內容與比對相符的檔案不同，因此不予顯示。",
+        "blocked": "此檔案的網址不是公開的 https 網址，因此未送出要求。",
+        "busy": "仍在下載其他原始檔案。請稍後再試一次。",
+        "other": "無法下載原始檔案。",
+        "page": "此頁面不會下載檔案。請以 --origin 產生頁面，將原始檔案納入其中，或在網頁介面中開啟檢視畫面。"
+      }
+    },
+    "candidates": {
+      "title": "候選來源",
+      "pick": "比較",
+      "license": "授權條款",
+      "class": "分類",
+      "lines": "您的行 / 原始檔案的行",
+      "key": "快速鍵",
+      "differ": "各候選來源的授權義務不同。"
+    },
+    "files": {
+      "path": "檔案",
+      "match": "相符度",
+      "ourLines": "您的行",
+      "originFile": "原始檔案",
+      "originLines": "原始檔案行號",
+      "version": "版本",
+      "state": "狀態",
+      "newly": "新增相符",
+      "more": "顯示更多檔案（還有 {{n}} 個）"
+    },
+    "tree": {
+      "title": "原始碼樹",
+      "ours": "您的原始碼",
+      "origin": "原始發行版本",
+      "originNamed": "原始版本：{{name}}",
+      "none": "未下載原始發行版本的原始碼樹。"
+    },
+    "history": {
+      "empty": "尚無判定。",
+      "emptyBody": "對此項目所做的判定會列在這裡，最新的排在最前面。",
+      "current": "目前",
+      "replaced": "已取代",
+      "needsSecondLook": "需要再次確認",
+      "carriedFrom": "沿用自 {{from}}"
+    },
+    "apply": {
+      "title": "產生檢視後的 SBOM",
+      "body": "寫出一份套用您判定的 SBOM 副本。此次掃描的 SBOM 與報告維持不變，副本不含簽章。",
+      "decided": "已判定的項目",
+      "waiting": "仍待判定的項目（標記為待處理）",
+      "file": "檔案",
+      "make": "產生",
+      "nothing": "請先完成至少一筆判定。",
+      "offlineBody": "此頁面無法寫出 SBOM。請從「判定檔」選單下載判定檔，並以 snippet-decisions.json 為檔名存入掃描的結果資料夾（存放 SBOM 與 _vendored_raw.json 檔案的資料夾）。接著在該資料夾開啟終端機，執行適用於您 shell 的指令。指令會在該處寫出檢視後的 SBOM；若執行失敗，先前的檔案不會受到影響。",
+      "offlineName": "<scan>"
+    },
+    "made": {
+      "title": "檢視後的 SBOM 已就緒",
+      "body": "已套用的判定：{{matched}}。排除的元件：{{leftOut}}。待處理：{{pending}}。元件總數：{{components}}。",
+      "download": "下載 {{file}}"
+    },
+    "imported": "已載入的判定：{{added}}。略過的不完整判定：{{skipped}}。",
+    "empty": {
+      "noneTitle": "這次掃描沒有相符的原始碼",
+      "noneBody": "未發現複製進來的開放原始碼。預設只搜尋整個檔案相符的項目。若要找出取用其他檔案部分內容的檔案，請在「新增掃描」中開啟部分相符，再重新掃描。",
+      "newScan": "新增掃描",
+      "doneTitle": "所有項目皆已判定",
+      "doneBody": "已判定的項目：{{n}}。請產生檢視後的 SBOM，以套用這些判定。"
+    },
+    "keys": {
+      "title": "檢視快速鍵",
+      "move": "下一個或上一個項目",
+      "region": "下一個或上一個相符區段",
+      "file": "上一個或下一個檔案",
+      "add": "新增為第三方程式碼",
+      "ours": "自有程式碼",
+      "coincidence": "巧合",
+      "later": "稍後",
+      "declared": "已用其他名稱宣告",
+      "version": "更正版本",
+      "pick": "比較候選來源（多個來源）",
+      "confirm": "判定為目前比較的候選來源",
+      "undo": "復原上一筆判定。批次判定後，清單底部的「復原全部」可撤回整批判定",
+      "search": "搜尋清單",
+      "save": "儲存開啟中的表單",
+      "close": "關閉開啟中的表單",
+      "help": "此清單",
+      "bulkNote": "判定快速鍵只作用於開啟中的項目，不會作用於勾選的列。若要判定多個項目，請使用清單上方的工具列。"
+    },
+    "error": {
+      "load": "無法載入檢視畫面。",
+      "conflict": "判定已在其他地方變更，因此重新載入了清單。請確認項目後再次判定。",
+      "network": "無法連線到伺服器。",
+      "tooLarge": "儲存的判定過多。",
+      "noMatch": "這裡沒有適用於這次掃描的判定。",
+      "save": "無法儲存判定。",
+      "invalid": "這不是檢視畫面產生的判定檔。",
+      "import": "無法載入判定檔。",
+      "apply": "無法產生檢視後的 SBOM。",
+      "noSbom": "這次掃描沒有 SBOM。",
+      "carry": "無法沿用判定。"
+    },
+    "offline": {
+      "noStorage": "此瀏覽器不允許頁面保留您的判定。關閉頁面前，請先下載判定檔。",
+      "scan": "掃描：{{name}}",
+      "storageFull": "此瀏覽器提供給頁面的儲存空間已滿，因此從現在起所做的判定只會保留到您關閉頁面為止。關閉前請先下載判定檔。"
+    },
+    "carry": {
+      "body": "可沿用 {{name}} 的判定：{{usable}} 筆仍然適用。",
+      "apply_one": "沿用 {{n}} 筆判定",
+      "apply_other": "沿用 {{n}} 筆判定",
+      "dismiss": "暫時不要",
+      "done_one": "已從 {{version}} 沿用 {{n}} 筆判定",
+      "done_other": "已從 {{version}} 沿用 {{n}} 筆判定",
+      "bodyNone_one": "無法沿用 {{name}} 的判定：{{recheck}} 個項目的相符檔案在此之後有所變動，需要在此重新確認。",
+      "bodyNone_other": "無法沿用 {{name}} 的判定：{{recheck}} 個項目的相符檔案在此之後有所變動，需要在此重新確認。",
+      "close": "關閉提示",
+      "bodyRecheck_one": "可沿用 {{name}} 的判定：{{usable}} 筆仍然適用。另有 {{recheck}} 筆需要重新確認，會留在原處。",
+      "bodyRecheck_other": "可沿用 {{name}} 的判定：{{usable}} 筆仍然適用。另有 {{recheck}} 筆需要重新確認，會留在原處。",
+      "what": "沿用自 {{version}}",
+      "sourceChanged": "要沿用的先前掃描已有變更，因此更新了可沿用的內容。請確認後再試一次。"
+    }
+  },
   "appTitle": "BomLens",
-  "subtitle": "單一專案的 SBOM、開放原始碼授權聲明與安全報告——一次執行完成",
+  "subtitle": "一次執行，即可產生單一專案的 SBOM、開放原始碼授權聲明與安全報告",
   "retry": "重試",
   "form": {
     "title": "掃描設定",
@@ -13,18 +425,19 @@
     "advanced": "進階",
     "run": "執行掃描",
     "running": "掃描中…",
-    "demoRunDisabled": "此示範無法執行掃描——這是一個靜態頁面，背後沒有實際運作的機器。",
-    "demoRunDisabledCta": "在您自己的程式碼上執行"
+    "demoRunDisabled": "此示範無法執行掃描。這是一個靜態頁面，背後沒有實際運作的機器。",
+    "demoRunDisabledCta": "在您自己的程式碼上執行",
+    "projectHintDeclare": "使用「輸入模型資訊」時，專案名稱會成為模型名稱，版本則成為模型版本。"
   },
   "source": {
     "label": "掃描目標",
     "currentDir": "目前資料夾",
     "currentDirPath": "目前資料夾",
-    "currentDirHint": "掃描此資料夾（掛載為 /src）中的原始碼。要掃描其他資料夾，請在該資料夾執行 --ui。",
-    "rootfsDir": "目錄 / rootfs",
+    "currentDirHint": "掃描此資料夾（掛載為 /src）中的原始碼。要掃描其他資料夾，請使用「選擇資料夾」圖塊，或從該資料夾啟動 BomLens。",
+    "rootfsDir": "選擇資料夾",
     "yoctoBuildDir": "Yocto 建置目錄",
-    "rootfsPlaceholder": "centos-rootfs/（相對於目前資料夾）",
-    "rootfsHint": "將目前資料夾 (/src) 底下的 OS rootfs 或任一子資料夾當作目錄掃描。Yocto 建置目錄會被自動辨識，並改為分析建置所發佈的映像檔 SBOM，而非建置樹。資料夾以外的路徑會被拒絕——請將 rootfs 放在啟動資料夾底下、以 --mount 掛載，或改用 Docker 映像檔。",
+    "rootfsPlaceholder": "my-project/（目前資料夾的子資料夾）",
+    "rootfsHint": "選擇要掃描的資料夾。專案資料夾會經過建置，以解析完整的相依性樹；若資料夾內含多個專案，則會合併為一份 SBOM。",
     "scanRoot": "掃描位置",
     "scanRootCurrent": "目前資料夾 ({{path}})",
     "scanRootCurrentNoPath": "目前資料夾",
@@ -36,6 +449,12 @@
     "gitUrl": "GitHub URL",
     "gitHint": "公開儲存庫可直接 clone；私有儲存庫請在下方輸入權杖。",
     "gitPlaceholder": "https://github.com/org/repo",
+    "gitRef": "分支、標籤或 commit（選填）",
+    "gitRefPlaceholder": "main、v1.2.0 或 commit ID",
+    "exclude": "要排除的路徑（選填）",
+    "excludePlaceholder": "vendor/legacy\ntest/fixtures",
+    "excludeHint": "每行一個路徑，相對於掃描的資料夾。不接受 .. 與萬用字元。",
+    "gitRefHint": "留空則掃描預設分支。",
     "gitToken": "權杖（私有儲存庫，選填）",
     "gitTokenPlaceholder": "ghp_… (Personal Access Token)",
     "gitTokenHint": "僅私有儲存庫需要。權杖只在 clone 時使用一次，絕不儲存也不記錄。",
@@ -47,16 +466,16 @@
     "firmwareUnavailable": "韌體分析需要 Docker 正在執行（韌體映像檔會以 sibling 容器方式執行）。",
     "siblingPullNotice": "首次執行會下載專用映像檔（檔案較大，僅需下載一次）；之後的執行會沿用。",
     "dockerImage": "Docker 映像檔",
-    "dockerHint": "掃描本機或遠端的 Docker 映像檔（需要 Docker socket）。",
+    "dockerHint": "掃描本機或遠端的 Docker 映像檔（需要 Docker socket）。若使用私有 registry，請先在這台機器上執行 docker login 與 docker pull，再輸入映像檔名稱。若是以 docker save 儲存的映像檔，請先執行 docker load -i <file>.tar，再輸入載入後的名稱。",
     "dockerPlaceholder": "nginx:latest",
     "aiModel": "AI 模型",
-    "aiModelPlaceholder": "google-bert/bert-base-uncased",
-    "aiModelHint": "請以「org/model」格式輸入 HuggingFace 模型 ID（例如 Qwen/Qwen2.5-0.5B），而不是集合名稱或完整 URL。會透過網路取得模型卡後設資料，產生 CycloneDX ML-BOM。",
+    "aiModelPlaceholder": "google-bert/bert-base-uncased、datasets/allenai/tulu-3-sft-mixture 或 figshare.com/articles/.../33412285",
+    "aiModelHint": "可輸入「org/model」格式的 HuggingFace 模型 ID（例如 Qwen/Qwen2.5-0.5B）、「datasets/org/name」格式的 HuggingFace 資料集或其網址，或是 Figshare 項目的頁面 URL、DOI 或項目編號。資料集必須加上「datasets/」前綴，否則會被視為模型 ID。會透過網路取得資料，產生 CycloneDX ML-BOM 與 SPDX 3.0.1 AI 文件。",
     "aiModelUnavailable": "AI 模型 SBOM 需要 Docker 正在執行（AIBOM 映像檔會以 sibling 容器方式執行）。",
     "modelUpload": "模型檔案",
-    "modelUploadHint": "直接讀取模型檔案本身的標頭——不需要 HuggingFace 帳號與網路，因此從未發佈的模型也能掃描。可填入的資訊依格式而異：GGUF 帶有名稱、授權條款與架構，safetensors 通常只有張量形狀。超過 8 GB 的檔案請改用 CLI (--model-file)，它會就地讀取檔案。",
+    "modelUploadHint": "直接讀取模型檔案本身的標頭。不需要 HuggingFace 帳號與網路，因此從未發佈的模型也能掃描。可填入的資訊依格式而異：GGUF 帶有名稱、授權條款與架構，safetensors 通常只有張量形狀。超過 8 GB 的檔案請改用 CLI (--model-file)，它會就地讀取檔案。",
     "hfAuthOn": "已向 HuggingFace 完成身分驗證：私有與受管制 (gated) 的模型儲存庫皆可解析。",
-    "hfAuthOff": "目前以匿名方式執行，只能解析公開模型。若要掃描私有或受管制 (gated) 的儲存庫——例如在發佈前檢視模型——請設定 HF_TOKEN 後重新啟動 UI。",
+    "hfAuthOff": "目前以匿名方式執行，只能解析公開模型。若要掃描私有或受管制 (gated) 的儲存庫（例如在發佈前檢視模型），請設定 HF_TOKEN 後重新啟動 UI。",
     "usageContext": "使用情境",
     "usageUnspecified": "未指定",
     "usageContextHint": "您打算如何使用這個模型。指定後，授權條款評估會以此用途為基準評定。",
@@ -71,12 +490,23 @@
     "browse": "選擇檔案",
     "replaceFile": "更換",
     "removeFile": "移除所選檔案",
-    "uploadingPercent": "上傳中… {{percent}}%"
+    "uploadingPercent": "上傳中… {{percent}}%",
+    "aiDeclare": "輸入模型資訊",
+    "aiDeclareHint": "適用於尚無 HuggingFace 儲存庫或檔案可讀取的模型。只要回答幾個關於模型的問題（基礎模型、訓練所用的資料、發行日期等），BomLens 就會據此產生 SBOM 與 SPDX 3.0.1 AI 文件。以 HuggingFace ID 指定的基礎模型與資料集，會從 Hub 讀取資訊。",
+    "aiDeclareUnavailable": "依宣告內容描述模型需要 SPDX 3.0.1 轉換器，而此映像檔未內含該工具。請使用完整映像檔，或改從 HuggingFace 或檔案掃描模型。",
+    "dropRefused": "此輸入不接受 {{name}} 這種檔案。可接受：{{types}}",
+    "rootfsAdvanced": "將目前資料夾 (/src) 底下的 OS rootfs 或任一子資料夾當作目錄掃描。Yocto 建置目錄會被自動辨識，並改為分析建置所發佈的映像檔 SBOM，而非建置樹。資料夾以外的路徑會被拒絕。請將 rootfs 放在啟動資料夾底下、以 --mount 掛載，或改用 Docker 映像檔。",
+    "rootfsAdvancedTitle": "進階：OS 根檔案系統、/src、Yocto 與 --mount",
+    "currentDirIsOutput": "這是 BomLens 儲存結果的資料夾，不是要掃描的專案。請改選其他資料夾。",
+    "uploadErrorSbomEmpty": "SBOM 檔案是空的（0 位元組）。問題出在檔案本身，而非 BomLens。請要求供應者重新傳送。",
+    "uploadErrorSbomTruncated": "SBOM 檔案的 JSON 內容不完整，很可能是在儲存或傳送時被截斷。請要求供應者重新傳送檔案。",
+    "uploadErrorSbomNotRecognized": "此檔案不是有效的 JSON，因此無法當作 SBOM 讀取。請確認它是 CycloneDX 或 SPDX JSON 檔案，或要求供應者重新匯出。",
+    "sbomLargeFile": "這種大小的檔案可能需要約 {{minutes}} 分鐘或更久才能分析完成。進度畫面會顯示目前的掃描步驟。"
   },
   "options": {
     "notice": "授權聲明",
     "noticeHint": "產生開放原始碼授權聲明 (NOTICE)",
-    "aiNoticeHint": "對 AI 模型而言，聲明會列出模型與資料集的授權條款，並將有使用限制的條款（RAIL、非商業）標記為待檢視——建議保持開啟。",
+    "aiNoticeHint": "對 AI 模型而言，聲明會列出模型與資料集的授權條款，並將有使用限制的條款（RAIL、非商業）標記為待檢視。建議保持開啟。",
     "security": "安全報告",
     "securityHint": "產生 Trivy 弱點報告",
     "deepSource": "解析間接相依",
@@ -85,19 +515,49 @@
     "deepLicenseHint": "除了各套件宣告的授權條款外，還以 ScanCode 掃描您自己的原始碼檔案，找出逐檔的授權條款文字與檔頭（較慢）。",
     "scanMethodHint": "針對沒有套件管理器的原始碼所做的進階分析。若專案使用套件管理器建置（Maven、npm、pip、Go modules…），SBOM 已經完整，這些選項可以保持關閉。",
     "identifyVendored": "偵測複製進來的開放原始碼",
-    "identifyVendoredHint": "以 SCANOSS 找出複製進原始碼樹的第三方開放原始碼（主要是 C/C++）。只會將檔案指紋——而非原始碼——傳送到 OSSKB 服務。",
+    "identifyVendoredHint": "以 SCANOSS 找出複製進原始碼樹的第三方開放原始碼（主要是 C/C++）。只會將檔案指紋傳送到 OSSKB 服務，絕不傳送原始碼。",
+    "matchPartial": "一併找出部分相符的項目",
+    "matchPartialHint": "找出複製到您自有檔案中的幾行程式碼或函式。開啟後，除了檔案雜湊值，也會將原始碼的逐行指紋傳送到比對服務。",
+    "resolveModels": "在 Hugging Face 上查詢程式碼使用的 AI 模型",
+    "resolveModelsHint": "從 Hub 讀取每個被引用模型的授權條款、權重檔案與基礎模型。需要使用網路；私有模型請設定 HF_TOKEN。若需要模型的完整 SBOM，請直接掃描該模型。",
     "scanossTokenPlaceholder": "SCANOSS 權杖（選填）",
-    "scanossTokenHint": "免費的 OSSKB 端點有速率限制——偶爾掃描沒問題，但頻繁執行可能得不到結果。若需經常使用，請至 scanoss.com 取得權杖。權杖只在本次掃描使用一次，絕不儲存也不記錄。",
-    "includeOsv": "更多弱點公告",
-    "includeOsvHint": "在韌體弱點比對中加入 OSV.dev 公告。OSV 資料庫並未內建於映像檔中，因此會在本次執行時從 osv.dev 下載（進度顯示於下方）。",
+    "scanossTokenHint": "免費的 OSSKB 端點有速率限制。偶爾掃描沒問題，但頻繁執行可能得不到結果。若需經常使用，請加入從 scanoss.com 取得的權杖。權杖只在本次掃描使用一次，絕不儲存也不記錄。",
     "deepCve": "深度 CVE 比對 (NVD CPE)",
     "deepCveHint": "另外比對僅存在於 NVD、其他比對方式可能漏掉的公告。所需時間較長，並會一併開啟安全報告。",
+    "reachability": "Go 可達性分析",
+    "reachabilityHint": "針對 Go 原始碼或 Go 執行檔，以 govulncheck 檢查是否會執行到各項 Go 公告所指的程式碼。不會執行到的項目會另外列出，不計入數量。此功能會連線讀取 Go 弱點資料庫，並一併開啟安全報告。",
+    "readLockFile": "讀取鎖定檔，不進行建置",
+    "readLockFileHint": "當 package-lock.json、pnpm-lock.yaml、bun.lock 或 gradle.lockfile 涵蓋整個專案時，BomLens 會直接讀取該檔案：只需幾秒鐘，不必建置，且元件與授權條款相同。關閉後一律透過建置解析相依性（若專案未被這類鎖定檔完整涵蓋，則無論開關都會建置）。",
+    "buildTool": "Maven 與 Gradle 檔案的建置工具",
+    "buildToolHint": "此資料夾同時有 pom.xml 與 build.gradle。「自動」會以 Gradle 建置，與命令列的行為相同。若要改用 pom.xml 建置，請選擇 Maven。",
+    "buildToolAuto": "自動 (Gradle)",
+    "buildToolMaven": "Maven",
+    "buildToolGradle": "Gradle",
+    "readDeclared": "讀取 sbom-declared.cdx.json",
+    "readDeclaredHint": "加入掃描資料夾根目錄中 sbom-declared.cdx.json 所列的元件，例如您自己的建置產出物。適用於原始碼掃描，以及由該檔案依 recipe 宣告元件的 Yocto 建置目錄；其他資料夾的掃描結果不受此選項影響。若要在不使用該檔案的情況下掃描，例如檔案所列的建置產出物尚未產生時，請關閉此選項。",
+    "analyzeCpeIndex": "與 CPE 索引比對",
+    "analyzeCpeIndexHint": "對於 BomLens 產生的 SBOM，也會將其中帶有 bomlens:purlSource=upstream-map 的元件與內建的 CPE 索引比對，做法與產生 SBOM 的掃描相同。其他元件不會比對。預設關閉。",
     "byteStable": "可重現的輸出",
     "byteStableHint": "以相同輸入重新掃描時，會產生逐位元組完全相同的 SBOM，因此輸出可以比對差異並以雜湊值核對。會略過每次執行結果可能不同的網路授權條款查詢。",
+    "conformanceProfile": "符合性檢查標準",
+    "conformanceProfileHint": "選擇符合性檢查要依哪一組門檻評定。",
+    "conformanceProfileAnalyzeHint": "此處預設為 SKT 提交標準，因為這項掃描是為了提交審查而檢查文件。",
+    "conformanceProfileDefault": "預設（PURL 涵蓋率 90%，pkg:generic 僅警告）",
+    "conformanceProfileSktSubmission": "SKT 提交（PURL 涵蓋率 100%，不允許 pkg:generic）",
+    "conformanceProfileBsi": "BSI TR-03183-2（德國，宣告的元件必須具備 BSI 欄位）",
     "upload": "上傳到伺服器",
     "uploadHint": "掃描完成後，將產生的 SBOM 傳送到 Dependency-Track 或 TRUSCA 伺服器。該伺服器 URL 與權杖僅用於本次執行，絕不儲存。",
     "outboundLicense": "對外授權條款（選填）",
-    "outboundLicenseHint": "您的專案對外發行所採用的 SPDX 識別碼，例如 Apache-2.0。指定後會標記條款與其衝突的相依項目。原始碼掃描無法自行推斷這項資訊，未指定時此檢查保持關閉。"
+    "outboundLicenseHint": "您的專案對外發行所採用的 SPDX 識別碼，例如 Apache-2.0。指定後會標記條款與其衝突的相依項目。原始碼掃描無法自行推斷這項資訊，未指定時此檢查保持關閉。",
+    "sbomAuthor": "SBOM 作者（選填）",
+    "sbomAuthorHint": "執行此掃描的組織或個人，不是工具，也不是軟體的作者。請使用完整的法定名稱，不要使用縮寫。若要記錄聯絡方式，請以「Name <email>」格式加上電子郵件，這是 BSI TR-03183-2 標準的必要項目。留空時會將 BomLens 記錄為作者。",
+    "supplier": "產品供應者",
+    "supplierHint": "供應此產品的組織，格式為「Name <https://url>」或「Name <email>」。這是 BSI TR-03183-2 標準的必要項目。留空則不記錄。",
+    "specVersion": "CycloneDX 版本",
+    "specVersionDefault": "CycloneDX 1.6（預設）",
+    "specVersion17": "CycloneDX 1.7",
+    "specVersionHint": "寫出 SBOM 時採用的規格版本。接收端系統要求 1.7 時請選擇 1.7。AI 模型與資料集的 SBOM 一律為 1.7。",
+    "scanossTokenLabel": "SCANOSS API 金鑰（選填）"
   },
   "upload": {
     "target": "目的地",
@@ -113,8 +573,7 @@
   },
   "progress": {
     "title": "執行記錄",
-    "waiting": "掃描開始後，即時記錄會顯示在這裡。",
-    "cvedbDownloading": "正在下載 CVE 資料庫"
+    "waiting": "掃描開始後，即時記錄會顯示在這裡。"
   },
   "result": {
     "title": "結果",
@@ -133,24 +592,50 @@
     "vulnerabilities": "弱點",
     "noSecurity": "未產生安全報告",
     "noSecurityHint": "此次掃描沒有弱點報告，因此這裡的內容未與安全公告資料比對。區段空白不代表沒有弱點。",
-    "aiScanTitle": "AI 模型 SBOM (ML-BOM)",
-    "aiScanBody": "由 HuggingFace 模型後設資料產生。內容以模型與其資料集為中心，因此元件數量比一般軟體掃描少。",
-    "vendoredHintTitle": "找到的元件很少——這是 C/C++ 嵌入式原始碼嗎？",
-    "vendoredHintBody": "沒有套件管理器的 C/C++ 原始碼常會直接納入複製進來的開放原始碼 (vendored)，一般掃描看不到。請在進階掃描選項開啟「偵測複製進來的開放原始碼」後再執行一次。只會傳送檔案指紋——原始碼不會離開本機。",
+    "vendoredHintTitle": "找到的元件很少。這是 C/C++ 嵌入式原始碼嗎？",
+    "vendoredHintBody": "沒有套件管理器的 C/C++ 原始碼常會直接納入複製進來的開放原始碼 (vendored)，一般掃描看不到。請在「結果品質」開啟「偵測複製進來的開放原始碼」後重新掃描。只會傳送檔案指紋，原始碼不會離開本機。",
     "zeroComponentsTitle": "找不到任何元件",
     "zeroComponentsBody": "這是警告，不代表結果乾淨。掃描沒有東西可讀時就會一無所獲：資料夾最上層沒有相依性清單檔（requirements.txt、package.json、pom.xml 之類），或是掃描路徑指向了別處。請確認清單檔與路徑後重新掃描。",
+    "zeroComponentsBodyDegraded": "這是警告，不代表結果乾淨。掃描沒有東西可讀時就會一無所獲：資料夾最上層沒有相依性清單檔（requirements.txt、package.json、pom.xml 之類），或是掃描路徑指向了別處。請確認清單檔與路徑後重新掃描。此外，間接相依性分析器 (cdxgen) 也無法執行，因此這次連直接相依項目都無法解析。",
+    "npmCacheTitle": "版本取自 npm 快取",
+    "npmCacheBody": "這個專案沒有附上鎖定檔，npm registry 也沒有回應，因此相依性是由 BomLens 的 npm 快取解析而得。這裡列出的是快取中 package.json 允許的最新版本，不一定是最新發行的版本，也不一定是您機器上已安裝的版本。若要列出您實際使用的版本，請將鎖定檔納入版本控制，或在 registry 可以連線時重新掃描。",
     "unpinnedTitle": "版本是在掃描當下決定的",
-    "unpinnedBody": "這個專案只寫了版本範圍，也沒有附上鎖定檔，因此這裡列出的版本是現在重新安裝會取得的版本，不一定是您機器上已安裝的版本。弱點結果也是以這些版本為準。要了解自己環境中的風險，請改用有釘住確切版本的清單檔進行掃描。",
+    "unpinnedBody": "這個專案只寫了版本範圍，也沒有附上鎖定檔，因此這裡列出的版本是現在重新安裝會取得的版本（不一定是您機器上已安裝的版本）。弱點結果也是以這些版本為準。要了解自己環境中的風險，請改用有釘住確切版本的清單檔進行掃描。",
     "scanWarningsTitle": "掃描過程中回報的事項",
-    "sbomDegradedTitle": "僅含直接相依項目——未執行深度解析",
+    "firmwareScopeTitle": "韌體分析範圍",
+    "firmwareScopeUnknown": "映像檔的 {{percent}}%（{{bytes}} 位元組）無法辨識為已知格式。",
+    "firmwareScopeFailed_one": "{{count}} 個解包步驟未完成。",
+    "firmwareScopeFailed_other": "{{count}} 個解包步驟未完成。",
+    "firmwareScopeEncrypted_one": "{{count}} 個區域已加密。",
+    "firmwareScopeEncrypted_other": "{{count}} 個區域已加密。",
+    "firmwareScopeMissing": "掃描器映像檔未內含的解包工具：{{tools}}。",
+    "firmwareScopeBody": "映像檔中未能解開的部分，其元件不會列入此 SBOM，因此弱點數量只反映能解開的內容。",
+    "firmwareScopeFormats": "格式：{{formats}}。",
+    "firmwareScopeMore_one": "另有 {{count}} 個名稱未列出。",
+    "firmwareScopeMore_other": "另有 {{count}} 個名稱未列出。",
+    "sbomDegradedTitle": "僅含直接相依項目（未執行深度解析）",
     "sbomDegradedBody": "間接相依性分析器 (cdxgen) 無法執行，因此這份 SBOM 只列出直接相依項目。請確認 Docker 可用後重新掃描，以取得完整的相依關係圖。",
     "sbomDegradedDisk": "間接相依性分析器 (cdxgen) 因 Docker 磁碟空間不足而未能執行，因此這份 SBOM 只列出直接相依項目。請釋出空間（例如「docker system prune」）後重新掃描，以取得完整的相依關係圖。",
+    "sbomDegradedOom": "間接相依性分析器 (cdxgen) 因記憶體不足而遭強制終止，因此這份 SBOM 只列出直接相依項目。請為 Docker 引擎配置更多記憶體（Docker Desktop：Settings > Resources；macOS 上的 Colima：「colima start --memory N」）後重新掃描，以取得完整的相依關係圖。",
+    "sbomDegradedNetwork": "間接相依性分析器 (cdxgen) 無法連線到解析實際相依性樹所需的套件 registry（Maven Central、npm、PyPI…），因此這份 SBOM 只列出直接相依項目。請檢查 Docker 引擎的代理伺服器與防火牆存取設定後重新掃描，以取得完整的相依關係圖。",
+    "sbomDegradedTlsTrust": "套件 registry 出示的憑證不受掃描信任，很可能來自會檢查 HTTPS 流量的代理伺服器，因此這份 SBOM 只列出直接相依項目。請透過 SBOM_EXTRA_CA_CERTS 將貴公司的 CA 以 PEM 檔案提供給 BomLens，然後重新掃描，以取得完整的相依關係圖。",
+    "sbomDegradedRegistryAuth": "套件 registry 拒絕登入（HTTP 401 或 403），因此這份 SBOM 只列出直接相依項目。掃描容器沒有公司套件儲存庫的登入資訊。請在能建置專案的環境或 CI 中掃描專案資料夾，或將完整的鎖定檔納入版本控制後重新掃描。",
+    "sbomDegradedCrash": "掃描工具在解析此專案的相依性時當機，因此這份 SBOM 改為僅依清單檔產生，可能缺少部分間接相依項目。請查看掃描記錄；若持續發生，請加入鎖定檔後重新掃描。",
+    "sbomDegradedNotRun": "此專案所用語言的相依性分析沒有產生結果，因此這份 SBOM 僅依清單檔產生，只列出直接相依項目。原因請見掃描記錄。若掃描無法連線到 Docker，請確認 Docker 可用後重新掃描。",
+    "registryRefusedTitle": "可能缺少部分相依項目（套件 registry 拒絕登入）",
+    "registryRefusedBodyRemote": "解析相依性時，套件 registry 拒絕了部分下載（HTTP 401 或 403），因此這份 SBOM 可能缺少部分相依項目。掃描容器沒有貴公司套件儲存庫的登入資訊。請在能建置專案的機器或 CI 中掃描專案資料夾，或將完整的鎖定檔納入版本控制後重新掃描。",
+    "registryRefusedBodyFolder": "解析相依性時，套件 registry 拒絕了部分下載（HTTP 401 或 403），因此這份 SBOM 可能缺少部分相依項目。npm 與 pip registry 的登入資訊不會傳入掃描容器，因此請在已具備建置設定的 CI 中掃描，或使用完整的鎖定檔。在這台機器上建置過的 Maven 與 Gradle 專案，會從本機儲存庫與快取讀取。",
+    "registryRefusedGuide": "在公司網路中掃描",
+    "sbomGraphEmptyTitle": "相依關係圖是空的",
+    "sbomGraphEmptyBody": "間接相依性分析器已成功執行，但相依關係似乎在後續處理步驟中遺失。若重新掃描後仍然是空的，請回報此問題。",
     "scanossUnavailableTitle": "SCANOSS 搜尋未完成",
-    "scanossUnavailableBody": "OSSKB 查詢被擋下（達到速率限制、沒有網路或沒有權杖）。免費的 OSSKB 端點對匿名使用有速率限制——請在進階掃描選項加入 SCANOSS 權杖後再執行一次，以取得結果。",
-    "scanossNoMatchTitle": "未發現複製進來的開放原始碼",
-    "scanossNoMatchBody": "SCANOSS 搜尋順利完成，但沒有找到直接複製進原始碼的第三方開放原始碼——可能確實沒有，或該程式碼不在 OSSKB 中。",
+    "scanossUnavailableBody": "OSSKB 查詢被擋下（達到速率限制、沒有網路或沒有權杖）。免費的 OSSKB 端點對匿名使用有速率限制。請在「結果品質」加入 SCANOSS 權杖後重新掃描，以取得結果。",
     "vendoredBadge": "已複製納入",
     "vendoredBadgeHint": "SCANOSS 判定為複製進原始碼的開放原始碼",
+    "declaredFirstParty": "自有",
+    "declaredFirstPartyHint": "依宣告檔加入的自有元件 (bomlens:origin first-party)，並非由掃描找到",
+    "declaredThirdParty": "第三方",
+    "declaredThirdPartyHint": "依宣告檔加入的第三方元件 (bomlens:origin third-party)，並非由掃描找到",
     "presenceOnlyVersion": "無版本",
     "presenceOnlyHint": "已由 ELF 結構（程式庫檔案或 NEEDED 項目）證明存在，但沒有留下版本字串。沒有版本就無法在弱點資料庫中查詢，因此弱點結果並未涵蓋此元件。授權義務仍然適用。",
     "vendoredMatch": "相符度 {{pct}}",
@@ -158,9 +643,13 @@
     "severityFilterHint": "點選嚴重程度即可篩選",
     "noVulns": "未發現弱點",
     "noVulnsHint": "掃描已執行，並將識別出的每個元件與安全公告資料比對過。無法識別的元件不在這項檢查範圍內。",
+    "noVulnsIncomplete": "不代表結果乾淨：完整度為 {{grade}}",
+    "noVulnsIncompleteHint": "掃描未能讀取所有內容，因此沒有找到弱點並不能證明什麼。原因與修正方式列於下方。",
+    "noVulnsIncompleteShort": "未回報任何弱點，但不代表結果乾淨（完整度：{{grade}}）",
     "noVulnsAction": "查看已檢查的元件",
-    "securityScanFailed": "安全掃描失敗——未產生任何結果。這裡的數字不代表目標的實際曝險。",
+    "securityScanFailed": "安全掃描失敗。未產生任何結果。這裡的數字不代表目標的實際曝險。",
     "securityScanPartial": "安全掃描器回報錯誤；這些結果可能不完整。",
+    "securityScanOsUnchecked": "未檢查作業系統套件的弱點。其他元件已檢查；這不是完整的結果。",
     "artifacts": "產出物",
     "artifactsEmpty": "未產生任何產出物。",
     "artifactCount": "{{count}} 個產出物 · {{size}}",
@@ -169,7 +658,7 @@
     "copied": "已複製連結",
     "downloadStarted": "已開始下載",
     "signed": "已簽章",
-    "spdxExport": "匯出為 SPDX 2.3",
+    "spdxExport": "匯出為 SPDX {{version}}",
     "spdxExporting": "轉換中…",
     "spdxExportFailed": "無法匯出 SPDX。CycloneDX SBOM 不受影響。",
     "kind": {
@@ -179,19 +668,33 @@
       },
       "sbom": {
         "title": "SBOM (CycloneDX)",
-        "desc": "正規化後的軟體物料清單，格式為 CycloneDX JSON。需要時可隨時匯出 SPDX 2.3 副本。"
+        "desc": "正規化後的軟體物料清單，格式為 CycloneDX JSON。需要時可隨時匯出 SPDX 2.3 或 3.0.1 副本。",
+        "descSpdx23": "正規化後的軟體物料清單，格式為 CycloneDX JSON。需要時可隨時匯出 SPDX 2.3 副本。",
+        "descPlain": "正規化後的軟體物料清單，格式為 CycloneDX JSON。"
+      },
+      "reviewedSbom": {
+        "title": "檢視後的 SBOM",
+        "desc": "套用您的原始碼比對判定後的 SBOM 副本。不含簽章。"
+      },
+      "refusedSbom": {
+        "title": "宣告遭拒後保留的 SBOM",
+        "desc": "宣告檔遭拒之前，掃描所寫出的內容。其中缺少宣告的元件，因此這不是應提交的 SBOM。"
       },
       "notice": {
         "title": "開放原始碼授權聲明",
         "desc": "隨附元件的授權聲明與著作權標示。"
       },
       "conformance": {
-        "title": "符合性報告",
-        "desc": "所提交 SBOM 的格式驗證結果。"
+        "title": "符合性檢查報告",
+        "desc": "此次掃描所產生 SBOM 的符合性檢查結果。"
       },
       "aiProfile": {
         "title": "AI 合規概況",
         "desc": "彙整這個模型的 G7 最低要素、需人工檢視的授權條款與法規對照。"
+      },
+      "vex": {
+        "title": "CVE 判斷",
+        "desc": "您自己所做的受影響、不受影響、已修正、調查中判斷，由這些判斷匯出的 CycloneDX VEX 檔案，以及您匯入的供應者 VEX。"
       },
       "security": {
         "title": "安全報告",
@@ -204,11 +707,30 @@
       "signature": {
         "title": "SBOM 簽章",
         "desc": "用於驗證 SBOM 的 cosign 簽章。"
+      },
+      "spdx3": {
+        "title": "SPDX 3.0.1 AI 文件",
+        "desc": "以 SPDX 3.0.1 的 AI 與 Dataset profile 描述模型、其資料集與沿襲關係，並檢查哪些欄位已填寫。",
+        "draftNote_one": "有 {{count}} 個必要欄位是空的，因此尚未通過 SPDX 驗證。",
+        "draftNote_other": "有 {{count}} 個必要欄位是空的，因此尚未通過 SPDX 驗證。",
+        "uploadNote": "無法再作為 SBOM 輸入上傳。",
+        "behindNote": "寫出此文件後，儲存的宣告或 BomLens 已有變更；請重新產生文件以更新內容。"
+      },
+      "aiDeclaration": {
+        "title": "AI 宣告",
+        "desc": "僅包含您輸入的值，不含掃描填入的內容。您可以在「模型與資料集」使用「填寫空白欄位」於畫面上編輯，也可以編輯檔案後在此重新上傳，或以 --ai-declare 傳給 CLI。"
+      },
+      "componentVersions": {
+        "title": "元件版本範本",
+        "desc": "找不到版本的元件，以 name,version 格式的 CSV 列出，版本留空。填入版本後，請以 --component-versions 傳回檔案。"
+      },
+      "completeness": {
+        "title": "結果完整度",
+        "desc": "此結果的完整程度，以及不完整時的原因。總覽與報告讀取的是同一個檔案。"
       }
     },
     "download": "下載",
-    "view": "檢視",
-    "conformance": "符合性",
+    "conformance": "符合性檢查",
     "verdictPass": "通過",
     "verdictFail": "未通過",
     "riskReport": "開放原始碼風險報告",
@@ -219,7 +741,10 @@
     "tabSourceTree": "原始碼樹",
     "componentsEmpty": "未偵測到任何元件。",
     "componentsEmptyHint": "掃描已結束，但未能識別出任何元件。目標若沒有可辨識的資訊清單 (manifest)、鎖定檔或套件資料庫，通常就會是這種結果。",
-    "componentsSearch": "搜尋名稱、授權、類型…",
+    "componentsSearch": "搜尋元件",
+    "componentsView": "檢視",
+    "componentsTierOf": "授權分類：{{tier}}",
+    "eolWithDate": "自 {{date}} 起已終止支援",
     "allTypes": "所有類型",
     "allLicenses": "所有授權條款",
     "allSeverities": "所有嚴重程度",
@@ -229,8 +754,9 @@
     "licenseMore": "還有 {{count}} 個",
     "licenseRowHint": "點選授權條款即可查看其元件",
     "componentsCount": "共 {{total}} 個元件，顯示 {{shown}} 個",
-    "truncated": "僅顯示前 {{count}} 列",
+    "truncated": "共 {{total}} 個元件，其中 {{left}} 個未在此列出。SBOM 檔案包含所有元件。",
     "noMatch": "沒有符合的資料列。",
+    "noMatchListed": "列出的 {{shown}} 個元件中沒有符合的項目",
     "licenseNone": "不明",
     "filterHasVulns": "有弱點",
     "filterDirectOnly": "僅直接相依",
@@ -245,6 +771,30 @@
     "colLicense": "授權",
     "colSource": "來源 / 下載",
     "colCopyright": "著作權",
+    "colDependents": "使用此元件的項目",
+    "colDependencyPath": "路徑",
+    "colSupplier": "供應者",
+    "colCpeAlternates": "其他 CPE",
+    "colHashes": "雜湊值",
+    "colSbomDetail": "SBOM 詳細資料",
+    "sbomDetailLoading": "正在讀取 SBOM",
+    "sbomDetailFailed": "無法讀取 SBOM",
+    "copyValue": "複製 {{name}}",
+    "valueCopied": "已複製",
+    "noDependencyGraph": "此 SBOM 沒有相依關係圖",
+    "dependentsProjectOnly": "僅專案本身",
+    "dependentsNone": "沒有元件將其列為相依項目",
+    "dependentsMore_one": "及其他 {{count}} 個",
+    "dependentsMore_other": "及其他 {{count}} 個",
+    "dependentsRoot": "這是此 SBOM 的根元件",
+    "copyFailed": "無法複製",
+    "dependencyPathRoot": "專案",
+    "dependencyPathNone": "相依關係圖中沒有將其連到專案的路徑",
+    "filterNoLicense": "沒有授權條款",
+    "filterNoVersion": "沒有版本",
+    "filterNoPurl": "沒有 purl",
+    "filterNoSupplier": "沒有供應者",
+    "filterNoHash": "沒有雜湊值",
     "colSeverity": "嚴重程度",
     "colCve": "CVE",
     "colPackage": "元件",
@@ -263,7 +813,7 @@
     "statusEndOfLife": "已終止支援",
     "statusFixDeferred": "修正延後",
     "statusUnderInvestigation": "調查中",
-    "statusFixedHint": "廠商或安全公告指出此 CVE 已有修正可用。",
+    "statusFixedHint": "已發佈修正版本。在您升級到該版本之前，已安裝的版本仍受影響。",
     "statusAffectedHint": "廠商或安全公告確認已安裝的版本受影響。",
     "statusWillNotFixHint": "廠商已決定不修補此 CVE。",
     "statusEndOfLifeHint": "此元件已終止支援，沒有修正計畫。",
@@ -273,16 +823,46 @@
     "vulnDescription": "說明",
     "vulnReferences": "參考資料",
     "vulnNoDetail": "沒有其他詳細資訊。",
-    "vulnRowToggle": "顯示弱點詳細資訊",
+    "vexSectionTitle": "您的判斷",
+    "vexSectionHint": "您自己的評估，與上方廠商或公告提供的狀態分開記錄。",
+    "vexBadge": "判斷：{{state}}",
+    "vexStateLabel": "判斷",
+    "vexStatePlaceholder": "尚未記錄判斷",
+    "vexStateAffected": "受影響",
+    "vexStateNotAffected": "不受影響",
+    "vexStateFixed": "已修正",
+    "vexStateUnderInvestigation": "調查中",
+    "vexDetailLabel": "備註（選填）",
+    "vexDetailPlaceholder": "做出此判斷的理由",
+    "vexSaveButton": "儲存",
+    "vexSaving": "正在儲存…",
+    "vexSaved": "已儲存判斷",
+    "vexSaveFailed": "無法儲存判斷",
+    "vexExport": "匯出 VEX",
+    "vexExporting": "正在產生 VEX…",
+    "vexExportFailed": "無法將判斷匯出為 VEX。您判斷的元件可能不在 SBOM 中",
+    "vexExportPartial": "有 {{skipped}} 筆判斷未納入 VEX：其元件不在 SBOM 中",
+    "vexImport": "匯入 VEX",
+    "vexImporting": "正在讀取 VEX…",
+    "vexImported": "已匯入 {{imported}} 筆陳述；{{unmatched}} 筆在 SBOM 中找不到相符的元件",
+    "vexImportMismatch": "未匯入：此 VEX 描述的是 {{vex}}，但掃描對象是 {{scan}}",
+    "vexImportNoMatch": "未匯入：此 VEX 中沒有適用於此 SBOM 元件的陳述",
+    "vexImportInvalid": "未匯入：此檔案不是 CycloneDX VEX 文件",
+    "vexImportFailed": "無法匯入 VEX 文件",
+    "vexImportTooLarge": "未匯入：檔案或其陳述清單過大",
+    "vexReceivedBadge": "供應者 VEX：{{state}}",
+    "vexReceivedTitle": "供應者 VEX",
+    "vexReceivedHint": "來自您匯入的 VEX 文件的陳述，與您自己的判斷分開記錄。",
+    "vexReceivedFrom": "來自 {{product}} 的 VEX 文件，與您自己的判斷分開記錄。",
+    "vexReceivedJustification": "理由分類：{{value}}",
+    "vexUpdatedAt": "上次更新：{{date}}",
     "componentRowToggle": "顯示元件詳細資訊",
-    "eolTile": "已終止支援",
     "eolAtRisk": "其中 {{count}} 個另有弱點",
     "eolBadge": "已終止支援",
-    "eolBadgeHint": "上游已終止支援——不會再有安全修補",
+    "eolBadgeHint": "上游已終止支援（不會再有安全修補）",
     "eolSince": "自 {{date}} 起",
     "filterEol": "已終止支援",
     "colEol": "支援狀態",
-    "outdatedTile": "非最新",
     "outdatedBadge": "非最新",
     "outdatedBadgeHint": "同一發行週期已有較新的修補版本",
     "outdatedLatest": "最新：{{version}}",
@@ -295,9 +875,33 @@
     "clearFilters": "清除篩選",
     "colCurrency": "版本新舊",
     "maliciousBadge": "惡意套件",
-    "maliciousBadgeHint": "此套件是為了攻擊安裝者而發佈的。請移除它，並輪替建置過程可能接觸到的所有認證資訊——沒有可升級的版本。",
-    "kernelAdvisories": "另有 {{count}} 筆核心 (kernel) 安全公告列於安全報告中，未計入上方統計。針對核心的公告大多屬於裝置從未編譯進去的子系統，而 SBOM 無法分辨是哪些。",
+    "maliciousBadgeHint": "此套件是為了攻擊安裝者而發佈的。請移除它，並輪替建置過程可能接觸到的所有認證資訊。沒有可升級的版本。",
+    "kernelAdvisories": "另有 {{count}} 筆核心 (kernel) 安全公告列於安全報告中，未計入上方統計",
+    "kernelAdvisoriesWhy": "針對核心的公告大多屬於裝置從未編譯進去的子系統，而 SBOM 無法分辨是哪些。",
+    "upgradeBundlesTitle": "升級一次即可解決多個 CVE",
+    "upgradeBundlesMore": "下方還有 {{count}} 組",
+    "upgradeBundleStep": "僅升級至 {{fixed}}：{{count}} 個",
+    "vulnViews": "預設檢視",
+    "vulnViewAll": "全部",
+    "vulnViewFixable": "已有修正可用",
+    "vulnViewUnfixed": "尚無修正",
+    "vulnViewExploited": "已知遭利用",
+    "vulnViewCriticalHigh": "Critical（嚴重）與 High（高）",
+    "vulnViewFixableSevere": "已有修正可用的 Critical（嚴重）與 High（高）",
+    "vulnLayout": "版面配置",
+    "vulnLayoutList": "清單",
+    "vulnLayoutPackage": "依套件",
+    "pkgGroupCount_one": "{{n}} 個 CVE",
+    "pkgGroupCount_other": "{{n}} 個 CVE",
+    "pkgGroupUpgrade": "升級至 {{fixed}} 可解決 {{count}} 個",
+    "pkgGroupUpgradeSteps": "升級至 {{fixed}} 可解決 {{count}} 個（{{steps}}）",
+    "pkgGroupNoFix": "尚無修正版本",
+    "pkgGroupUnfixed": "{{count}} 個尚無修正",
+    "density": "列高",
+    "densityCompact": "緊密",
+    "densityComfortable": "寬鬆",
     "viewInComponents": "在「元件」中檢視 {{name}}",
+    "viewInDependencies": "在相依性中檢視 {{name}}",
     "viewInVulns": "檢視 {{name}} 的弱點",
     "exportCsv": "匯出 CSV",
     "csvName": "名稱",
@@ -317,7 +921,103 @@
     "csvEpss": "EPSS",
     "csvKev": "已知遭利用",
     "csvTitle": "標題",
-    "artifactFiles": "（{{count}} 個檔案）"
+    "artifactFiles": "（{{count}} 個檔案）",
+    "artifactNotListed_one": "{{count}} 個檔案僅包含在 ZIP 中",
+    "artifactNotListed_other": "{{count}} 個檔案僅包含在 ZIP 中",
+    "tooBig": "此檔案過大，無法預覽（{{size}}）。請改為下載。",
+    "viewFormat": "檢視 {{format}}",
+    "formatTemplate": "範本",
+    "copyLinkOf": "複製 {{name}} 的連結",
+    "emptyForm": "空白表單",
+    "declarationUpload": "上傳宣告檔",
+    "declarationNotJson": "該檔案不是 JSON。",
+    "declarationRefused": "宣告檔遭拒絕：{{reason}}",
+    "checkFormat": "檢查結果 {{format}}",
+    "spdx3Rebuild": "套用已儲存的宣告重新產生",
+    "uncheckedTitle_one": "{{count}} 個元件無法檢查弱點",
+    "uncheckedTitle_other": "{{count}} 個元件無法檢查弱點",
+    "uncheckedHint": "弱點結果未涵蓋這些元件。",
+    "uncheckedList": "顯示元件",
+    "uncheckedName": "名稱",
+    "uncheckedVersion": "版本",
+    "uncheckedReasonCol": "原因",
+    "uncheckedReason": {
+      "noVersion": "沒有版本",
+      "noIdentifier": "沒有識別碼",
+      "repositoryPurl": "儲存庫 purl（Trivy 不會查詢）",
+      "classFingerprint": "僅由類別指紋找到（版本為候選值）",
+      "unknown": "不明"
+    },
+    "uncheckedTruncated": "共 {{count}} 個，僅顯示前 {{shown}} 個。",
+    "uncheckedTile_one": "{{count}} 個未檢查",
+    "uncheckedTile_other": "{{count}} 個未檢查",
+    "advisoriesTitle_one": "{{count}} 筆安全公告沒有 CVE",
+    "advisoriesTitle_other": "{{count}} 筆安全公告沒有 CVE",
+    "advisoriesHint": "弱點資料庫以發行版的公告編號回報這些項目，且未列出對應的 CVE。它們不計入弱點結果，也不計入 --fail-on 門檻。",
+    "advisoriesList": "顯示安全公告",
+    "advisoryId": "安全公告",
+    "advisoryTarget": "發現位置",
+    "advisoriesTruncated": "共 {{count}} 筆，僅顯示前 {{shown}} 筆。",
+    "vulnAliases": "其他公告編號",
+    "noVulnsInChecked": "在已檢查的元件中未發現弱點。",
+    "noVulnsSomeUnchecked_one": "已檢查的元件中沒有弱點；另有 {{count}} 個元件無法檢查",
+    "noVulnsSomeUnchecked_other": "已檢查的元件中沒有弱點；另有 {{count}} 個元件無法檢查",
+    "noVulnsSomeNotReachable_one": "沒有可達的弱點；{{count}} 筆結果判定為不可達",
+    "noVulnsSomeNotReachable_other": "沒有可達的弱點；{{count}} 筆結果判定為不可達",
+    "noReachableVulns": "未發現可達的弱點。",
+    "notReachableTitle_one": "{{count}} 筆結果不可達，未計入上方統計",
+    "notReachableTitle_other": "{{count}} 筆結果不可達，未計入上方統計",
+    "notReachableHint": "govulncheck 發現受影響的 Go 套件不在建置內容中，或其中受影響的函式都未被呼叫（原始碼）或連結（執行檔）。每一筆在可達性 VEX 中都記錄為 not_affected，與安全報告一致。",
+    "notReachableList": "顯示結果",
+    "notReachableWhy": "理由",
+    "notReachableBadge": "不可達",
+    "notReachableTruncated": "共 {{count}} 筆，僅顯示前 {{shown}} 筆。",
+    "notReachableTile_one": "{{count}} 筆不可達",
+    "notReachableTile_other": "{{count}} 筆不可達",
+    "reachedBadge": "可達",
+    "reachedHint": "govulncheck 找到通往受影響 Go 程式碼的呼叫路徑（原始碼），或在執行檔中找到受影響的符號（二進位檔）。",
+    "cpeUnverifiedBadge": "版本未驗證",
+    "cpeUnverifiedHint": "此項目以 CPE 與 NVD 比對而得，但未驗證受影響的版本範圍。可能是因範圍記錄過於寬鬆而造成的誤判。",
+    "cpeUnverifiedHow": "若要以 NVD 目前的版本範圍逐一核對這類比對結果，並剔除範圍外的項目，請設定 SECURITY_NVD_VERIFY=true 與 NVD_API_KEY 後再掃描（需要網路連線）。",
+    "otherLanguageBadge": "其他語言的實作",
+    "otherLanguageHint": "此 CVE 的 GitHub 安全公告只列出這個函式庫的其他語言套件。NVD 將各語言的實作都歸在同一個產品下，因此 CPE 比對會傳回此結果。此項目仍依回報內容列出並計入。",
+    "otherLanguageAdvisory": "安全公告 {{advisory}}（生態系：{{ecosystems}}）。",
+    "otherLanguageChecked": "已於 {{date}} 與 {{source}} 核對。",
+    "vulnCaveatsTitle": "此比對結果的注意事項",
+    "reachabilityJustification": {
+      "codeNotPresent": "受影響的套件不在建置內容中",
+      "codeNotReachable": "未觸及任何受影響的函式",
+      "other": "不可達"
+    },
+    "partial": "部分步驟失敗",
+    "metaScanType": "掃描類型",
+    "metaGenerated": "掃描時間",
+    "metaScanTarget": "掃描對象：{{target}}",
+    "licenseShowAll": "顯示全部 {{count}} 項授權條款",
+    "licenseShowLess": "顯示較少",
+    "colVulnerability": "弱點",
+    "vulnBundleSummary_one": "升級 {{count}} 個套件可解決 {{cves}} 個 CVE",
+    "vulnBundleSummary_other": "升級 {{count}} 個套件可解決 {{cves}} 個 CVE",
+    "vulnViewByPackage": "依套件檢視",
+    "vulnFilterBySeverity": "依嚴重程度篩選",
+    "vulnPackageUrl": "套件 URL",
+    "vulnFixedForBranch": "已安裝版本分支的修正版本",
+    "vulnTruncatedTitle": "並未列出所有結果",
+    "vulnTruncated": "安全報告共有 {{total}} 筆結果，此清單列出其中 {{listed}} 筆。上方的數量以全部 {{total}} 筆計算。其餘結果請開啟安全報告查看。",
+    "vulnViewMenu": "檢視",
+    "vulnColumnsGroup": "欄位",
+    "vulnColumnRows": "{{total}} 列中有 {{shown}} 列有值",
+    "vulnRefsMore": "還有 {{count}} 個",
+    "vulnSeverityChipHint": "選取嚴重程度即可只顯示對應的列。再選一次則顯示全部。",
+    "warnSameFolderScan": "此資料夾的另一次掃描仍在執行，因此本次掃描未更動它的工作檔案。同一資料夾可以同時執行兩次掃描；如果結果看起來不完整，請等前一次掃描完成後再掃描一次。",
+    "colIntroducedBy": "引入來源",
+    "csvIntroducedBy": "引入來源",
+    "introducedDirect": "直接",
+    "introducedNoGraph": "此 SBOM 沒有相依關係圖，因此無法顯示每筆結果是由哪個直接相依項目引入。",
+    "introducedTooLarge": "此 SBOM 過大，無法追溯每筆結果是由哪個直接相依項目引入。",
+    "buildToolTag": "（建置工具）",
+    "buildToolHint": "專案鎖定檔中列出的建置工具（例如 iOS 專案的 Ruby gem）。它不會隨應用程式一起散布。",
+    "licenseClassBasis": "以 {{total}} 個元件中列出的 {{shown}} 個計算。SBOM 檔案包含全部元件。"
   },
   "deps": {
     "loading": "正在載入相依性…",
@@ -332,52 +1032,71 @@
     "expand": "展開",
     "collapse": "收合",
     "treeLabel": "相依關係樹",
-    "expandNamed": "展開 {{name}}",
-    "collapseNamed": "收合 {{name}}",
     "tooLarge": "圖中有 {{count}} 個節點（超過 {{cap}} 個上限），請改用樹狀檢視。",
     "graphError": "無法繪製相依關係圖。",
     "search": "搜尋套件…",
+    "searchNoMatch": "沒有符合此搜尋的套件。",
     "legendTransitive": "間接",
     "legendVuln": "有弱點",
-    "arrowHint": "箭頭由套件指向它所相依的對象。",
-    "interactHint": "將游標移到節點上可追蹤套件的關聯；點一下可查看詳細資訊。",
-    "keyboardHint": "鍵盤使用者：請切換到樹狀檢視進行瀏覽。",
     "graphAria": "相依關係圖（視覺化）。要以鍵盤瀏覽，請切換到樹狀檢視。",
     "hasVuln": "有已知弱點",
     "zoomIn": "放大",
     "zoomOut": "縮小",
     "fit": "調整至視窗大小",
     "savePng": "儲存為 PNG",
-    "legendRoot": "掃描的元件"
+    "legendRoot": "掃描的元件",
+    "autoTreeNote": "此 SBOM 有 {{count}} 個套件，數量過多，不適合以關係圖閱讀，因此改以樹狀檢視顯示。若仍要查看，請切換到關係圖。",
+    "legend": "圖例",
+    "legendArrow": "箭頭：由套件指向其相依項目",
+    "legendHover": "滑鼠移至上方可追蹤連線，點選可查看詳細資訊",
+    "legendKeyboard": "鍵盤操作：請使用樹狀檢視",
+    "viewLabel": "相依性檢視方式",
+    "searchHint": "按 Enter 移至符合的項目。",
+    "packages": "套件"
   },
   "sourceTree": {
+    "filterClear": "清除篩選",
+    "filter": "依檔名篩選",
+    "filterNone": "沒有符合的檔名。",
+    "treeLabel": "原始碼檔案樹",
     "loading": "正在載入原始碼樹…",
     "loadError": "無法載入原始碼檔案樹。",
     "empty": "沒有掃描到原始碼檔案。",
     "noLicenseHint": "執行 ScanCode（深度授權條款）掃描後，才會顯示授權詳細資訊。"
   },
   "sourceViewer": {
+    "summary_one": "已擷取 {{count}} 個檔案。",
+    "summary_other": "已擷取 {{count}} 個檔案。",
+    "linksSummary_one": "{{count}} 個符號連結。",
+    "linksSummary_other": "{{count}} 個符號連結。",
+    "noSnapshot": "此次掃描未儲存檔案內容，僅顯示檔案結構。",
+    "wrap": "自動換行",
+    "paneLabel": "閱讀窗格",
     "selectPrompt": "挑選一個檔案，即可閱讀掃描到的內容。",
-    "summary": "已從掃描的原始碼樹中擷取 {{count}} 個檔案。",
     "summaryOmitted": "{{count}} 個未收錄（二進位檔，或超出擷取上限）。",
     "lines": "{{count}} 行",
     "truncated": "僅顯示部分",
     "truncatedFoot": "此檔案的其餘部分超出擷取上限，未予儲存。",
     "showAll": "顯示其餘 {{count}} 行",
-    "missingBinary": "無法預覽——這是二進位檔，因此只記錄了路徑。",
-    "missingBudget": "無法預覽——擷取在處理到此檔案之前已達大小上限。",
+    "missingBinary": "無法預覽。這是二進位檔，因此只記錄了路徑。",
+    "missingBudget": "無法預覽。擷取在處理到此檔案之前已達大小上限。",
     "missingUnknown": "此檔案未擷取任何內容。",
     "symlink": "符號連結",
-    "symlinkTo": "這是一個符號連結，指向",
-    "linksSummary": "{{count}} 個符號連結。"
+    "symlinkTo": "這是一個符號連結，指向"
   },
   "inputSbom": {
     "loading": "正在載入提交的 SBOM…",
     "loadError": "無法載入所提交 SBOM 的詳細資訊。",
     "intro": "此次掃描讀取的是他人產生的 SBOM。以下是該文件送達時的原貌，尚未轉換為供其他畫面分析使用的 CycloneDX。",
     "unnamed": "提交的 SBOM",
-    "entries": "{{count}} 個項目",
-    "componentsHint": "項目本身連同篩選與風險資訊，列在",
+    "entries_one": "{{count}} 個項目",
+    "entries_other": "{{count}} 個項目",
+    "componentsBefore": "各項目連同篩選與風險資訊列於 ",
+    "componentsAfter": "。",
+    "converted_one": "轉換後為 {{count}} 個元件",
+    "converted_other": "轉換後為 {{count}} 個元件",
+    "copyValue": "複製「{{name}}」",
+    "copied": "已複製",
     "field": {
       "format": "格式",
       "documentName": "文件名稱",
@@ -401,7 +1120,9 @@
   },
   "viewer": {
     "open": "檢視產出物",
-    "close": "關閉"
+    "close": "關閉",
+    "loading": "正在開啟檔案…",
+    "error": "無法開啟檔案"
   },
   "dialog": {
     "cancel": "取消"
@@ -414,7 +1135,6 @@
     "label": "語言"
   },
   "nav": {
-    "label": "區段",
     "collapse": "收合側邊欄",
     "expand": "展開側邊欄",
     "recent": "最近掃描",
@@ -422,7 +1142,7 @@
     "recentScans": "掃描管理",
     "recentEmpty": "尚無最近掃描",
     "recentDelete": "刪除此掃描",
-    "sectionsHint": "執行掃描後，結果區段會顯示在這裡。",
+    "sectionsHint": "開啟掃描後，其區段會顯示在這裡。",
     "group": {
       "inventory": "清冊",
       "ai": "AI",
@@ -434,34 +1154,61 @@
     "components": "元件",
     "dependencies": "相依性",
     "sourceTree": "原始碼樹",
+    "matches": "原始碼比對檢視",
     "vulnerabilities": "弱點",
     "licenses": "授權條款",
-    "conformance": "SBOM 符合性",
+    "conformance": "符合性檢查",
     "models": "模型與資料集",
     "artifacts": "產出物",
     "inputSbom": "提交的 SBOM",
     "help": "說明",
     "helpDocs": "文件",
+    "helpStart": "第一次掃描",
+    "helpShortcuts": "鍵盤快速鍵",
+    "helpWhatsNew": "此版本的新功能",
     "helpDemo": "線上展示",
     "helpVersion": "版本 {{version}}",
     "helpVersionUnknown": "此建置未標記版本",
     "conformanceSplitTitle": "已測量的必要檢查中通過的項數",
-    "lookupTitle": "外部弱點查詢"
+    "lookupTitle": "外部弱點查詢",
+    "helpReport": "回報問題",
+    "depsSaid": "直接 {{direct}} 個，間接 {{transitive}} 個",
+    "confSaid": "{{total}} 項必要檢查中有 {{passed}} 項通過",
+    "opensNewTab": "在新分頁開啟",
+    "pathLabel": "目前位置",
+    "mainLabel": "主選單",
+    "recentAll": "檢視所有掃描"
+  },
+  "shortcuts": {
+    "title": "鍵盤快速鍵",
+    "search": "搜尋目前開啟的掃描",
+    "searchMove": "在搜尋結果間移動",
+    "searchOpen": "開啟選取的結果",
+    "close": "關閉選單或對話方塊",
+    "list": "顯示此清單"
   },
   "shell": {
     "newScan": "新增掃描",
-    "demoGetTool": "取得 BomLens",
     "demoBannerTitle": "唯讀展示",
-    "demoBannerBody": "這些是實際掃描產生的真實結果，已凍結供您四處瀏覽。這裡的掃描、上傳與刪除功能都已停用——在您自己的程式碼上執行 BomLens，就能產生自己的結果。",
-    "demoBannerCta": "如何執行"
+    "demoBannerBody": "這是實際掃描的結果，僅供檢視。您可以開啟「新增掃描」表單查看輸入項目，但執行掃描、上傳與刪除功能都已停用。",
+    "demoBannerCta": "如何執行",
+    "skipToMain": "跳至主要內容",
+    "openingScan": "正在開啟掃描…",
+    "pageTitle": "{{page}} · {{app}}",
+    "scanPageTitle": "{{section}} · {{scan}} · {{app}}",
+    "scanRunning": "掃描進行中"
   },
   "search": {
     "placeholder": "搜尋元件、CVE…",
     "none": "沒有相符項目",
+    "noneListed": "列出的元件中沒有符合的項目。另有 {{left}} 個元件僅包含在 SBOM 檔案中。",
     "components": "元件",
     "vulnerabilities": "弱點",
     "lookupGroup": "外部查詢",
-    "lookupExternal": "在 OSV.dev 查詢「{{term}}」"
+    "lookupExternal": "在 OSV.dev 查詢「{{term}}」",
+    "clear": "清除搜尋",
+    "showAllComponents": "檢視所有元件（{{count}}）",
+    "showAllVulns": "檢視所有弱點（{{count}}）"
   },
   "lookup": {
     "title": "外部弱點查詢",
@@ -500,7 +1247,16 @@
       "rubygems": "RubyGems",
       "packagist": "Packagist",
       "nuget": "NuGet"
-    }
+    },
+    "formats": "可接受的格式：CVE、GHSA、GO、PYSEC、RUSTSEC、OSV、GSD 與 MAL 編號、purl（npm、PyPI、Maven、Go、crates.io、RubyGems、Packagist、NuGet）、name@version，或輸入名稱並選擇生態系與版本。",
+    "results": "查詢結果",
+    "disabledTitle": "此伺服器已關閉外部查詢",
+    "disabledBody": "管理員已關閉會連到這台機器以外的查詢。掃描仍會以本機資料庫檢查弱點。",
+    "goHome": "返回掃描管理",
+    "captionEmpty": "輸入編號、purl 或套件名稱後即可查詢。",
+    "captionPackage": "選擇生態系並輸入版本後即可查詢。",
+    "emptyTitle": "查詢安全公告或套件",
+    "emptyHint": "選擇範例即可填入欄位，接著按「查詢」。"
   },
   "newscan": {
     "title": "您想掃描什麼？",
@@ -508,14 +1264,31 @@
     "source": "來源",
     "settings": "掃描設定",
     "outputs": "產出物",
-    "scanOptions": "進階掃描選項",
-    "upload": "上傳（選填）",
+    "scanOptions": "結果品質",
+    "formatOptions": "輸出格式",
+    "upload": "外部傳輸（選填）",
     "enabledCount": "已啟用 {{n}} 項",
+    "externalMark": "會對外傳送資料",
     "on": "開啟",
     "catCode": "程式碼",
-    "catArtifact": "產出物",
+    "catArtifact": "建置產出物",
     "catSbom": "SBOM",
-    "catAiModel": "AI 模型"
+    "catAiModel": "AI 模型",
+    "startQuestions": "開始回答問題",
+    "more": "更多",
+    "less": "收合",
+    "rescanSeeded": "已填入 {{project}} {{version}} 的設定",
+    "runningTitle_one": "有掃描正在執行",
+    "runningTitle_other": "{{count}} 次掃描正在執行",
+    "runningBody": "開啟掃描即可查看進度或取消。完成後會出現在掃描清單中。",
+    "advisoryTitle": "掃描此資料夾前請先確認",
+    "advisoryMemory": "容器引擎約有 {{gb}} GB 記憶體。Maven 或 Gradle 建置約需 4 GB；記憶體不足時，建置可能遭強制終止，掃描便只能取得直接相依項目。請在引擎設定中提高記憶體（Docker Desktop：Settings > Resources，Colima：colima start --memory 4）。",
+    "advisoryBusy": "目前有另一次掃描正在執行。同時執行的建置會共用記憶體，如果引擎記憶體吃緊，請等它完成後再開始。",
+    "rescanSeededBody": "檔案、權杖與密碼不會沿用。如果此輸入需要，請重新加入。",
+    "aboutOption": "關於「{{name}}」",
+    "lockAnalyze": "分析 SBOM 時，一律會產生授權聲明與安全報告。",
+    "lockDeepCve": "已開啟深度 CVE 比對，因此安全報告一併開啟。",
+    "lockReachability": "已開啟 Go 可達性分析，因此安全報告一併開啟。"
   },
   "run": {
     "stageGenerate": "產生 SBOM",
@@ -526,10 +1299,94 @@
     "stageReport": "報告",
     "failedTitle": "掃描未能完成",
     "failedBody": "掃描完成前發生問題。請查看下方的執行記錄了解詳情，然後再試一次。",
+    "declarationRefusedTitle": "宣告檔遭拒絕",
+    "declarationRefusedBody": "無法加入宣告的元件，因此掃描在 SBOM 完成前停止。目前已寫入的 SBOM 保留為 {{file}}，但不作為掃描結果。",
+    "declarationRefusedFix": "請修正宣告檔後再掃描一次。若要略過宣告檔進行掃描，請在「結果品質」下關閉「讀取 sbom-declared.cdx.json」。",
+    "declarationRefusedView": "檢視遭拒絕的 SBOM",
+    "declarationRefusedDownload": "下載",
     "retry": "重試",
-    "cancel": "取消"
+    "cancel": "取消",
+    "runSteps": "步驟",
+    "stepDone": "完成",
+    "stepActive": "進行中",
+    "stepPending": "等待中",
+    "stepsLabel": "掃描步驟",
+    "logLines_one": "{{count}} 行",
+    "logLines_other": "{{count}} 行",
+    "logFollow": "停留在記錄末端時，畫面會自動跟隨新增的內容。向上捲動閱讀時則停止跟隨。",
+    "serverMessage": "掃描器傳來的訊息（原文）",
+    "noRetryOneShot": "無法提供重試：上傳的檔案或權杖只能用於一次掃描。請開始新的掃描並重新加入。",
+    "cancelTitle": "要取消此掃描嗎？",
+    "cancelBody": "{{name}} 仍在執行。取消後掃描會停止，目前為止找到的內容都不會保留。",
+    "cancelConfirm": "取消掃描",
+    "cancelKeep": "繼續掃描",
+    "cancelled": "掃描已取消",
+    "cancelledElsewhere": "掃描已在另一個分頁中取消",
+    "waitingSameFolder": "正在等待此資料夾的另一次掃描完成。該掃描結束後，此掃描會自動開始；若不想等待，請取消此掃描。",
+    "attachTrimmed_one": "（未顯示先前的 {{count}} 行記錄）",
+    "attachTrimmed_other": "（未顯示先前的 {{count}} 行記錄）",
+    "failGitPrivateCause": "找不到此儲存庫，或它是私有儲存庫。",
+    "failGitPrivateFix": "請檢查 URL。如果是私有儲存庫，請在「權杖（私有儲存庫，選填）」欄位輸入權杖後再掃描一次。",
+    "failGitNetworkCause": "無法連線到儲存庫主機。",
+    "failGitNetworkFix": "請檢查這台機器的網路連線或代理伺服器設定，然後重試。",
+    "fail126Cause": "無法啟動掃描工具（{{tool}}）（結束代碼 126）。",
+    "fail126Fix": "掃描器映像檔無法在這台機器上執行 {{runtime}}，通常是因為映像檔是為其他處理器建置的。請重新下載適用於這台機器的映像檔，或改用 Docker Desktop 掃描，然後重試。",
+    "failInternalCause": "處理 SBOM 時發生內部錯誤，掃描已停止。",
+    "failInternalFix": "請重試一次。如果再次失敗，請開啟下方的「回報問題」並送出摘要。",
+    "failGenericCause": "掃描在完成前停止。",
+    "failGenericFix": "請開啟執行記錄查看原因，然後重試或開始新的掃描。",
+    "failToolUnknown": "掃描器",
+    "failRuntimeUnknown": "所需的執行環境",
+    "stepFailed": "失敗",
+    "cancelBodyNoName": "此掃描仍在執行。取消後掃描會停止，目前為止找到的內容都不會保留。",
+    "logRunning": "執行中",
+    "logDone": "已完成",
+    "logFailed": "失敗",
+    "failTargetHiddenCause": "掃描器看不到您選取的資料夾。",
+    "failTargetHiddenFix": "請確認 Docker 已共用此資料夾（Colima 只共用您的家目錄；Docker Desktop 共用 Settings > Resources > File sharing 下的資料夾），且資料夾不是空的。請將專案移到家目錄下，或共用其所在位置，然後再掃描一次。",
+    "failSbomNotSbomCause": "此檔案是有效的 JSON，但不是 CycloneDX 或 SPDX SBOM，因此無法讀取。",
+    "failSbomFileFix": "請向供應者索取重新提供的 SBOM，再以新檔案開始新的掃描。",
+    "failImageHostCause": "找不到映像檔名稱中的 registry。",
+    "failImageHostFix": "請檢查映像檔名稱中的主機名稱，以及這台機器的網路或 DNS 設定，然後再掃描一次。",
+    "failImageMissingCause": "registry 回應此映像檔或標籤不存在。",
+    "failImageMissingFix": "請檢查映像檔名稱與標籤（例如 repository/name:1.2.3），然後再掃描一次。",
+    "failImageAuthCause": "registry 拒絕存取此映像檔。可能是映像檔不存在，也可能是私有映像檔而需要登入。Docker Hub 與 ghcr.io 對這兩種情況的回應相同。",
+    "failImageAuthFix": "請先檢查名稱。若是私有映像檔，請在這台機器上對該 registry 執行 docker login，或以 docker save 儲存映像檔並掃描該 tar 檔，然後再掃描一次。",
+    "live": {
+      "now": "目前：{{step}}",
+      "elapsed": "此步驟已執行 {{time}}",
+      "quiet": "已有 {{time}} 沒有新的記錄輸出。大型專案的某些步驟可能會持續數分鐘沒有輸出。",
+      "copy": "正在將資料夾複製到可寫入的位置",
+      "pull": "正在下載映像檔",
+      "buildPrep": "正在以專案的建置工具解析相依性",
+      "generate": "正在產生 SBOM",
+      "post": "最後步驟",
+      "normalize": "正在正規化 SBOM",
+      "notice": "正在撰寫授權聲明",
+      "license": "正在讀取授權條款",
+      "security": "正在檢查弱點",
+      "deepCve": "正在進行深度 CVE 比對",
+      "reachability": "正在檢查可達性",
+      "risk": "正在撰寫風險報告",
+      "analyze": "正在分析供應者 SBOM"
+    }
   },
   "overview": {
+    "fields": {
+      "title": "元件資料",
+      "dependencies": "相依性",
+      "direct": "直接 {{n}}",
+      "transitive": "間接 {{n}}",
+      "license": "授權條款",
+      "version": "版本",
+      "purl": "purl",
+      "supplier": "供應者",
+      "hash": "雜湊值",
+      "share": "{{percent}}%（{{total}} 個中的 {{have}} 個）",
+      "showMissing": "{{field}}：顯示缺少此資料的 {{missing}} 個元件",
+      "filesExcluded": "檔案項目不計入。",
+      "basis": "以 {{total}} 個元件中列出的 {{shown}} 個計算。SBOM 檔案包含全部元件。"
+    },
     "needsAttention": "需要注意",
     "allClear": "沒有需要注意的項目",
     "attnConformance": "{{count}} 項必要符合性檢查未通過",
@@ -543,20 +1400,212 @@
       "allHandled": "此映像檔的所有已知 CVE 都已在建置時處理完畢：{{fixed}} 個已修補，{{notAffected}} 個不適用。沒有遺留未處理的項目。",
       "withOpen": "{{open}} 個仍需注意。其餘已在建置時處理：{{fixed}} 個已修補，{{notAffected}} 個不適用。"
     },
+    "detectionStaticFrom": "讀取自鎖定檔（{{file}}），未執行建置",
+    "detectionStatic": "讀取自鎖定檔，未執行建置",
+    "buildWhyRequestedMaven": "依 Maven 選項指定",
+    "buildWhyRequestedGradle": "依 Gradle 選項指定",
+    "buildWhyBothDefaultGradle": "同時找到 pom.xml 與 build.gradle；預設使用 Gradle（若要讀取 pom.xml，請選擇 Maven）",
+    "builtWithMaven": "以 Maven 建置",
+    "builtWithGradle": "以 Gradle 建置",
     "vsPrevious": "相較於 {{label}}",
     "compDelta": "{{delta}} 個元件",
     "compSame": "元件數量無變化",
-    "sevUp": "比先前更嚴重",
-    "sevDown": "嚴重程度低於先前",
-    "sevSame": "嚴重程度無變化",
     "sevTrendLabel": "最高嚴重程度",
+    "compChangeLabel": "元件變更",
+    "compChangeSummary": "新增 {{added}} · 移除 {{removed}} · 更新 {{changed}}",
+    "compAddedHeading": "新增",
+    "compRemovedHeading": "已移除",
+    "compChangedHeading": "版本變更",
+    "compChangedSuffix": "由 {{from}} 變更為 {{to}}",
+    "vulnChangeLabel": "弱點變更",
+    "vulnChangeSummary": "新增 {{added}} · 已解決 {{resolved}}",
+    "vulnNewHeading": "新增",
+    "vulnResolvedHeading": "已解決",
+    "allVulnerabilities": "所有弱點",
+    "diffMore": "還有 {{count}} 個",
+    "diffLoading": "正在計算變更…",
+    "countNew": "新增 {{n}}",
+    "countRemoved": "移除 {{n}}",
+    "countResolved": "已解決 {{n}}",
+    "diffCutComponents": {
+      "prev": "僅顯示移除的元件。前次掃描的元件清單不完整，因此無法得知新增或變更版本的元件。",
+      "curr": "僅顯示新增的元件。本次掃描的元件清單不完整，因此無法得知移除或變更版本的元件。",
+      "both": "未顯示元件變更：兩次掃描的元件清單都不完整。"
+    },
+    "diffCutVulns": {
+      "prev": "僅顯示已解決的弱點。前次掃描的弱點清單不完整，因此無法得知哪些是新增的弱點。",
+      "curr": "僅顯示新增的弱點。本次掃描的弱點清單不完整，因此無法得知哪些弱點已解決。",
+      "both": "未顯示弱點變更：兩次掃描的弱點清單都不完整。"
+    },
     "topRisk": "風險最高的元件",
     "topRiskOf": "共 {{total}} 個有弱點的元件，顯示其中 {{shown}} 個",
     "topRiskAll": "全部元件",
-    "attnMalicious": "{{count}} 個已知惡意套件——請移除並輪替認證資訊",
+    "attnMalicious": "{{count}} 個已知惡意套件：請移除並輪替認證資訊",
     "attnModelRisk": "{{count}} 個模型或資料集需要授權條款或安全檢視",
     "attnConformanceGap": "{{count}} 項符合性要素可以補齊",
-    "depNone": "未記錄任何相依關係"
+    "depNone": "未記錄任何相依關係",
+    "firstChecks": {
+      "title": "優先檢查項目",
+      "note": "瀏覽此掃描結果時的參考順序，並非重要性排名，也不是判定。",
+      "knownExploited": "已知遭利用的弱點 (CISA KEV)",
+      "fixableSevere": "已有修正版本的 Critical（嚴重）或 High（高）等級弱點",
+      "requiredItems": "待填寫的必要符合性項目",
+      "sourceVulns": "來源：此掃描的弱點結果",
+      "sourceVulnsPartial": "來源：弱點結果，以 {{total}} 筆結果中列出的 {{listed}} 筆計算",
+      "sourceConformance": "來源：此掃描的符合性檢查",
+      "asOf": "截至掃描時間 {{time}}"
+    },
+    "summaryLabel": "掃描摘要",
+    "attnEol_one": "{{count}} 個元件已終止支援",
+    "attnEol_other": "{{count}} 個元件已終止支援",
+    "attnOutdated_one": "{{count}} 個元件非最新",
+    "attnOutdated_other": "{{count}} 個元件非最新",
+    "noticeMissingTitle": "此 SBOM 可能缺少部分資訊",
+    "noticeNotesTitle": "閱讀結果時的注意事項",
+    "details": "詳細資訊",
+    "prevScanLink": "在 {{scan}} 中開啟",
+    "notice": {
+      "licenseLookup": {
+        "title": "已略過套件 registry 的授權條款查詢",
+        "short": "授權條款取自鎖定檔與套件後設資料。略過查詢不會移除任何相依項目。"
+      },
+      "pipeline": {
+        "title": "可能缺少部分補充資料",
+        "short": "用來填入終止支援日期等欄位的步驟未完成。"
+      },
+      "warnings": {
+        "title": "掃描提出警告的部分可能不完整",
+        "short": "採信這些數量前，請先查看警告。"
+      },
+      "vendored": {
+        "title": "可能缺少複製到專案中的 C/C++ 原始碼",
+        "short": "一般掃描無法看到複製到 C/C++ 原始碼中的程式碼。"
+      },
+      "completeness": {
+        "title": "結果可能不完整",
+        "short": "掃描無法讀取全部內容。請查看原因與解決方法。"
+      },
+      "degraded": {
+        "title": "未解析間接相依項目",
+        "short": "此 SBOM 僅包含直接相依項目。"
+      },
+      "registryRefused": {
+        "title": "可能缺少部分相依項目",
+        "short": "套件 registry 拒絕了部分下載的登入。"
+      },
+      "graph": {
+        "title": "缺少相依關係",
+        "short": "相依關係在掃描後遺失。"
+      },
+      "scanossUnavailable": {
+        "title": "可能缺少複製到原始碼中的開放原始碼",
+        "short": "複製納入的開放原始碼搜尋未完成。"
+      },
+      "unpinned": {
+        "title": "版本可能與您實際安裝的不同",
+        "short": "此處的版本是現在重新安裝時會取得的版本。"
+      },
+      "npmCache": {
+        "title": "版本取自 npm 快取",
+        "short": "npm registry 沒有回應，因此採用快取中最新的版本。"
+      },
+      "firmware": {
+        "title": "數量未包含映像檔的部分內容",
+        "short": "映像檔有部分無法開啟，因此數量僅涵蓋已開啟的部分。"
+      },
+      "zero": {
+        "title": "未找到任何元件",
+        "short": "找不到可讀取的內容。"
+      }
+    },
+    "noticeCount_one": "{{count}} 則注意事項",
+    "noticeCount_other": "{{count}} 則注意事項",
+    "sevValueUp": "升高",
+    "sevValueDown": "降低",
+    "sevValueSame": "無變更"
+  },
+  "pipelineSteps": {
+    "enrichAibom": "AI 模型後設資料補充",
+    "verifyWeights": "模型權重驗證",
+    "modelSecurity": "模型安全掃描",
+    "conformance": "符合性檢查",
+    "resolvePurl": "依提交的識別碼查詢套件儲存庫",
+    "licenseRegistry": "在套件 registry 查詢授權條款",
+    "cocoapodsLicenses": "在 CocoaPods trunk 查詢授權條款",
+    "describeInput": "輸入 SBOM 說明產生",
+    "suggestVendored": "已複製納入的原始碼偵測",
+    "docmeta": "文件後設資料擷取",
+    "normalize": "SBOM 正規化",
+    "enrichCpe": "CPE 識別碼補充",
+    "enrichOsContext": "作業系統套件背景資訊補充",
+    "enrichMavenCpe": "Maven CPE 識別碼補充",
+    "enrichGithubCpe": "GitHub 來源的 CPE 識別碼補充",
+    "enrichInterpreterCpe": "直譯器 CPE 識別碼補充",
+    "enrichEol": "終止支援資料補充",
+    "enrichMalicious": "已知惡意套件偵測",
+    "enrichStaleness": "元件更新狀態（非最新／最新版本）補充",
+    "assessAiRisk": "AI 模型風險評估",
+    "sourceFileTree": "原始碼檔案樹擷取",
+    "sourceSnapshot": "原始碼快照擷取",
+    "generateNotice": "第三方授權聲明產生",
+    "reachability": "Go 可達性分析",
+    "scanSecurity": "弱點掃描",
+    "generateRiskReport": "風險報告產生",
+    "firmwarePackages": "韌體套件擷取",
+    "firmwareExtraRoots": "額外的韌體根檔案系統擷取",
+    "cargoLockfile": "Cargo 鎖定檔解析",
+    "goModTidy": "Go 模組解析",
+    "bundleLock": "Ruby Bundler lock 解析",
+    "gradleDependencies": "Gradle 相依性解析",
+    "gradlePackages": "Gradle 套件解析",
+    "mavenDependencyTree": "Maven 相依性樹狀結構解析",
+    "mavenDependencyJars": "Maven 相依項目 jar 下載（元件雜湊值）",
+    "mavenDependencyResolve": "Maven 找不到或無法下載某個相依項目（相依項目清單可能不完整）",
+    "androidReleaseClasspath": "Android release classpath 解析",
+    "androidR8Build": "使用 R8 的 Android release 建置",
+    "swiftPackageResolve": "Swift 套件解析",
+    "npmProductionSet": "npm 正式環境相依性解析",
+    "npmInstalledLock": "安裝時寫入的 npm 鎖定檔",
+    "pnpmInstalledLock": "安裝時寫入的 pnpm 鎖定檔",
+    "npmRegistryTlsTrust": "npm registry（憑證不受信任）",
+    "npmRegistryNetwork": "npm registry（無法連線）",
+    "npmOfflineCache": "由快取解析的 npm 相依項目",
+    "pipInstall": "Python 相依項目安裝",
+    "poetryGraph": "Poetry 相依關係圖",
+    "cargoWorkspaceMetadata": "Cargo workspace 成員偵測",
+    "cargoLicenseMetadata": "Rust crate 授權條款查詢",
+    "licenseFetch": "在套件 registry 查詢授權條款",
+    "aiUsage": "AI 使用情形偵測",
+    "resolveModels": "Hugging Face 模型查詢",
+    "composerInstall": "PHP Composer 相依性解析",
+    "pnpmWorkspaceTree": "pnpm workspace 相依性樹狀結構解析",
+    "enrichDistroSupplier": "作業系統套件供應者補充",
+    "declaredSources": "AI 宣告中列出的資料集來源",
+    "declaredService": "AI 宣告中列出的服務",
+    "declaredLinks": "宣告的程式與其載入函式庫之間的連結",
+    "deliveredFiles": "不屬於任何套件的程式清單",
+    "componentVersions": "填入所提供的元件版本",
+    "upstreamPurl": "上游原始碼儲存庫 purl 加入",
+    "javaFingerprint": "以類別指紋偵測 Java 函式庫",
+    "vendoredSubprojects": "複製到 CMake 原始碼中的開放原始碼",
+    "vendoredUpstream": "複製到 C/C++ 原始碼中的開放原始碼的上游名稱與 purl",
+    "matchCpe": "NVD CPE 索引比對",
+    "gradleWrapperJdk": "Gradle wrapper JDK 選擇"
+  },
+  "completeness": {
+    "bannerTitle": "結果完整性：{{grade}}",
+    "badge": "結果完整性：{{grade}}",
+    "fix": "解決方法："
+  },
+  "pipelineNote": {
+    "titleScan": "部分資料可能不完整",
+    "hintScan": "請重新掃描以重試，或查看執行記錄了解詳情。",
+    "titleConformance": "部分符合性檢查可能以不完整的資料為依據",
+    "hintConformance": "產生此 SBOM 時，下列分析步驟失敗，因此此輸入可能不完整。",
+    "supplierHint": "請要求供應者重新產生此文件。",
+    "more": "還有 {{count}} 個",
+    "licenseLookupTitle": "已略過在套件 registry 查詢授權條款",
+    "licenseLookupBody": "此 SBOM 的授權條款取自鎖定檔與套件後設資料。略過查詢不會從 SBOM 移除任何相依項目。掃描能連線到套件 registry 時才會執行查詢；若位於會檢查 HTTPS 的代理伺服器後方，請透過 SBOM_EXTRA_CA_CERTS 將貴公司的 CA 以 PEM 檔提供給 BomLens。"
   },
   "models": {
     "loading": "正在載入模型詳細資訊…",
@@ -571,7 +1620,7 @@
     "integrityYes": "有雜湊值",
     "integrityNo": "無雜湊值",
     "disclosure": "揭露",
-    "disclosureHint": "表示各面向是否記載於模型卡中——並非對模型本身的評斷。",
+    "disclosureHint": "表示各面向是否記載於模型卡中，並非對模型本身的評斷。",
     "axisWeights": "權重",
     "axisArchitecture": "架構",
     "axisTrainingData": "訓練資料",
@@ -586,6 +1635,18 @@
     "dsIntegrity": "完整性",
     "dsSource": "衍生自",
     "dsUnresolved": "無法讀取",
+    "dsSourceOf": "來源，{{relation}}",
+    "dsRelation": {
+      "extended": "擴充",
+      "listed": "列出的來源"
+    },
+    "dsSourceCount_one": "{{count}} 個來源",
+    "dsSourceCount_other": "{{count}} 個來源",
+    "dsListedAbove": "已列於上方",
+    "dsSourceOriginal": "模型卡註明此資料為原創",
+    "dsSourceUnverified": "需要確認",
+    "dsTraceDepthLimit": "未讀取此層級以下的來源（深度上限）",
+    "dsTraceCycle": "其來源又指回上層的資料集",
     "dsNoLicense": "未宣告",
     "dsHashed": "已記錄內容雜湊值",
     "dsNotHashed": "無內容雜湊值",
@@ -607,18 +1668,162 @@
     "usageRedistribute": "微調並再散布",
     "usageOutputsOnly": "僅使用輸出",
     "localScan": "載入時的程式碼執行",
-    "localScan_clean": "pickle 內容中未發現會執行程式碼的全域項目",
-    "localScan_suspicious": "發現需檢視的全域項目",
+    "localScan_clean": "未發現程式碼執行風險",
+    "localScan_suspicious": "發現需檢視的項目",
     "localScan_unsafe": "發現會執行程式碼的全域項目",
     "localScan_not_applicable": "此權重格式在載入時不會執行程式碼",
     "localScan_error": "無法讀取檔案以進行此檢查",
     "customLicenseQuote": "自訂授權條款摘錄",
     "lineageConflict": "宣告的授權條款與上游模型 {{name}} 相衝突。",
-    "disclaimer": "本評估僅供參考，並非法律意見。"
+    "disclaimer": "本評估僅供參考，並非法律意見。",
+    "g7SectionTitle": "此模型揭露的內容",
+    "g7SectionIntro": "對照 G7 最低要素，列出此模型的模型卡或頁面已揭露與未揭露的內容。這衡量的是發佈者自身的揭露程度，而非 BomLens 撰寫的文件。",
+    "service": {
+      "kind": "服務",
+      "declared": "發佈者的宣告",
+      "note": "此服務由模型發佈者宣告，BomLens 未加以查核。",
+      "provider": "提供者",
+      "runs": "執行的模型",
+      "dataFlows": "資料流",
+      "dataFlowCount_one": "{{count}} 個資料流",
+      "dataFlowCount_other": "{{count}} 個資料流",
+      "endpoint": "位址",
+      "externalModels": "呼叫的外部 AI 模型",
+      "noExternal": "未宣告",
+      "notStated": "未註明"
+    },
+    "reason": {
+      "noLicense": "未宣告授權條款（{{verdict}}）",
+      "notInRegistry": "授權條款 {{license}}：不在授權條款資料庫中（{{verdict}}）",
+      "licenseTerms": "授權條款 {{license}}：{{name}}（{{verdict}}）",
+      "licenseTermsFor": "授權條款 {{license}}：{{name}}（{{verdict}}；評估用途：{{usage}}）",
+      "customFound": "自訂授權條款文字：發現限制性用語，{{quote}}（{{verdict}}）",
+      "customNoMatch": "自訂授權條款文字：未比對到已知的限制性用語，仍須由人工閱讀（{{verdict}}）",
+      "lineage": "沿襲關係：可能沿用基礎模型 {{model}} 的條件，但此處未宣告（{{verdict}}）",
+      "hfFlags": "檔案安全：HuggingFace 掃描標記出 {{status}} 內容（{{verdict}}）",
+      "hfSafe": "檔案安全：HuggingFace 掃描回報所有檔案皆安全（{{verdict}}）",
+      "hfStatus": "檔案安全：掃描狀態為 {{status}}（{{verdict}}）",
+      "hfStatusPickle": "檔案安全：掃描狀態為 {{status}}，含有 pickle 格式的權重（{{verdict}}）",
+      "localUnsafe": "檔案安全：本機檔案掃描發現程式碼執行風險（{{verdict}}）",
+      "localUnsafeFindings": "檔案安全：本機檔案掃描發現程式碼執行風險，{{findings}}（{{verdict}}）",
+      "localSuspicious": "檔案安全：本機檔案掃描發現需人工檢視的項目（{{verdict}}）",
+      "localSuspiciousFindings": "檔案安全：本機檔案掃描發現需人工檢視的項目，{{findings}}（{{verdict}}）",
+      "localClean": "檔案安全：本機檔案掃描未發現程式碼執行風險（僅靜態分析，並非惡意軟體掃描）（{{verdict}}）",
+      "localNotApplicable": "檔案安全：此權重格式在載入時不會執行程式碼（{{verdict}}）",
+      "localUnreadable": "檔案安全：本機檔案掃描無法讀取檔案（{{verdict}}）",
+      "datasetSignal": "資料集訊號 {{signal}}（{{verdict}}）",
+      "datasetVisibility": "資料集可見性 {{visibility}}：存取受限（{{verdict}}）",
+      "sourceText": "來源「{{source}}」：不是 Hub 參照，需要確認（{{verdict}}）",
+      "sourcesDepth": "未讀取超過深度上限的來源（{{verdict}}）",
+      "source": "來源 {{source}}：{{why}}（{{verdict}}）",
+      "sourceThrough": "來源 {{source}}（經由 {{through}}）：{{why}}（{{verdict}}）",
+      "sourceUnread": "無法讀取",
+      "sourceWordsOnly": "僅以文字敘述自身的來源",
+      "sourceDepth": "未讀取其超過深度上限的來源",
+      "sourceNoLicense": "未宣告授權條款",
+      "datasets": "資料集：參照 {{count}} 個，最差等級：{{verdict}}",
+      "datasetsNamed": "資料集：參照 {{count}} 個，最差等級：{{verdict}}（{{names}}）",
+      "viaSources": "{{name}}（經由其來源）",
+      "trainingUndisclosed": "未揭露訓練資料：未宣告此模型學習所用資料的條款"
+    },
+    "noVerdict": "無判定",
+    "dsLicenseNotStated": "未註明",
+    "refType": {
+      "website": "網站",
+      "distribution": "下載",
+      "vcs": "原始碼儲存庫",
+      "documentation": "說明文件",
+      "issue-tracker": "議題追蹤",
+      "support": "支援",
+      "license": "授權條款",
+      "advisories": "安全公告",
+      "release-notes": "版本資訊",
+      "model-card": "模型卡",
+      "other": "其他"
+    }
+  },
+  "aiSummary": {
+    "title": "AI 模型 SBOM",
+    "modelsCount": "{{count}} 個模型",
+    "datasetsCount": "{{count}} 個資料集",
+    "riskLabel": "模型風險判定",
+    "riskUnknown": "未評估",
+    "conditionCount": "{{count}} 項條件",
+    "licenseReviewCount": "{{count}} 項授權條款需人工檢視",
+    "g7Label": "G7 最低要素",
+    "g7Value": "{{auto}} 項中具備 {{present}} 項",
+    "g7Detail": "{{gap}} 項缺漏，{{review}} 項需人工檢視",
+    "g7None": "沒有 G7 檢查",
+    "crosswalkLabel": "法規涵蓋範圍",
+    "crosswalkValue": "{{count}} 個框架",
+    "crosswalkDetail": "已對應要素中具備 {{present}}/{{total}} 項",
+    "countLine": "{{models}} 個模型，{{datasets}} 個資料集",
+    "viewModels": "檢視模型詳細資訊",
+    "viewConformance": "檢視符合性檢查",
+    "disclaimer": "這是準備文件的指引，並非法律或合規判定。",
+    "spdx3Open_one": "還有 {{count}} 個必要欄位未填",
+    "spdx3Open_other": "還有 {{count}} 個必要欄位未填",
+    "spdx3Done": "所有必要欄位皆已填寫",
+    "spdx3Fill": "在「模型與資料集」填寫空白欄位",
+    "spdx3View": "在「模型與資料集」中檢視"
+  },
+  "aiUsage": {
+    "title": "程式碼使用的 AI",
+    "count_one": "{{n}} 個項目",
+    "count_other": "{{n}} 個項目",
+    "reviewCount_one": "{{n}} 個需人工檢視",
+    "reviewCount_other": "{{n}} 個需人工檢視",
+    "note": "這些項目僅列出，不列入計算：符合性檢查與 NOTICE 不包含這些項目，模型風險評估也只評定在 Hub 上查詢到的模型。若要檢查模型本身，請執行 AI 模型掃描。對查詢到的模型所做的判定，評定的是其 Hub 授權條款與基礎模型的授權條款，並非 G7 檢查。",
+    "colName": "名稱",
+    "colWhere": "提供者或檔案",
+    "colScope": "範圍",
+    "colReview": "人工檢視",
+    "models": "呼叫的模型：{{models}}",
+    "truncated": "僅顯示前 {{n}} 個項目。SBOM 檔案列出全部項目。",
+    "verdictTitle": "依 Hub 授權條款與基礎模型授權條款所做的模型風險評估",
+    "gated": {
+      "auto": "受管制（自動核准）",
+      "manual": "受管制（人工核准）"
+    },
+    "licence": "授權條款：{{license}}",
+    "weights": "權重：{{formats}}",
+    "pickle": "Pickle 權重：{{count}}",
+    "pickleHelp": "Pickle 權重檔在載入時可能執行程式碼。",
+    "lineage": "基礎模型：{{lineage}}",
+    "hubLink": "在 Hugging Face 上檢視",
+    "resolution": {
+      "unreadable": "無法讀取 Hub (HTTP {{status}})：可能為私有、受管制或已重新命名",
+      "unreadableNoStatus": "無法讀取 Hub：可能為私有、受管制或已重新命名",
+      "unreachable": "無法連線到 Hub",
+      "notAttempted": "未查詢（已達上限）"
+    },
+    "linkedSbom": "已連結至模型 SBOM：{{name}}",
+    "fullSbomHint": "若要取得完整的模型 SBOM：",
+    "kind": {
+      "model": "模型",
+      "aiService": "AI 服務",
+      "mcpServer": "MCP 伺服器",
+      "mcpConfig": "MCP 設定檔",
+      "instructionFile": "代理程式指示檔"
+    },
+    "scope": {
+      "runtime": "執行階段",
+      "development": "開發"
+    },
+    "reason": {
+      "broadFilesystemAccess": "廣泛的檔案存取權",
+      "unpinnedPackage": "未固定版本的套件",
+      "unencryptedTransport": "未加密的連線"
+    },
+    "reasonHelp": {
+      "broadFilesystemAccess": "此 MCP 伺服器取得了檔案系統根目錄或家目錄的存取權。",
+      "unpinnedPackage": "以 npx 或 uvx 執行且未指定版本，因此新版本會未經檢視就執行。",
+      "unencryptedTransport": "透過未加密的 http 連線到另一台主機。"
+    }
   },
   "g7": {
     "empty": "未記錄任何符合性檢查。",
-    "panelIntro": "檢查此 SBOM 符合格式與提交要求的程度。法規對照僅供參考，不構成合規判定。",
+    "panelIntro": "這裡的通過與未通過，是對照所選符合性檢查標準之格式要求的結果，並非法律合規判定。",
     "subtitle": "G7 AI 最低要素",
     "present": "{{present}}/{{total}} 已具備",
     "advisory": "{{count}} 項建議",
@@ -633,7 +1838,12 @@
     "howToFix": "滿足方式：",
     "evidence": "符合佐證：",
     "missing": "缺漏於：",
-    "example": "範例：",
+    "explained": "供應者已說明：",
+    "explainedReason": {
+      "own-code": "自有程式碼",
+      "not-open-source": "非開放原始碼",
+      "version-unknown": "版本不明"
+    },
     "learnMore": "了解更多",
     "cluster": {
       "metadata": "後設資料",
@@ -647,9 +1857,10 @@
     "source": {
       "auto": "自動",
       "inferred": "推斷",
-      "declared": "已宣告",
+      "declared": "需要宣告",
       "na": "需人工檢視",
-      "notApplicable": "不適用"
+      "notApplicable": "不適用",
+      "declaredMet": "發佈者的宣告"
     },
     "help": {
       "g7-meta-author": {
@@ -714,19 +1925,19 @@
       },
       "g7-slp-data-flow": {
         "what": "資料在系統中的流動方式。",
-        "fix": "記錄系統的資料流——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄系統的資料流（沒有自動化來源，需要人工檢視）。"
       },
       "g7-slp-data-usage": {
         "what": "系統使用資料的方式。",
-        "fix": "記錄系統的資料使用方式——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄系統的資料使用方式（沒有自動化來源，需要人工檢視）。"
       },
       "g7-slp-io": {
         "what": "系統的輸入與輸出屬性。",
-        "fix": "記錄系統的輸入與輸出——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄系統的輸入與輸出（沒有自動化來源，需要人工檢視）。"
       },
       "g7-slp-app-area": {
         "what": "系統的預期應用領域。",
-        "fix": "記錄預期應用領域——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄預期應用領域（沒有自動化來源，需要人工檢視）。"
       },
       "g7-model-name": {
         "what": "模型的名稱。",
@@ -794,7 +2005,7 @@
       },
       "g7-ds-content": {
         "what": "資料集的內容。",
-        "fix": "記錄資料集內容——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄資料集內容（沒有自動化來源，需要人工檢視）。"
       },
       "g7-ds-identifier": {
         "what": "資料集的穩定識別碼。",
@@ -802,7 +2013,7 @@
       },
       "g7-ds-hash": {
         "what": "資料集的完整性雜湊值。",
-        "fix": "加入資料集檔案的雜湊值——沒有自動化來源，需要人工檢視。"
+        "fix": "加入資料集檔案的雜湊值（沒有自動化來源，需要人工檢視）。"
       },
       "g7-ds-provenance": {
         "what": "資料集的來源。",
@@ -810,15 +2021,15 @@
       },
       "g7-ds-statistics": {
         "what": "資料集的統計屬性。",
-        "fix": "記錄資料集統計資訊——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄資料集統計資訊（沒有自動化來源，需要人工檢視）。"
       },
       "g7-ds-sensitivity": {
         "what": "資料集中的敏感內容（個人資料或著作權）。",
-        "fix": "記錄資料集的敏感性——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄資料集的敏感性（沒有自動化來源，需要人工檢視）。"
       },
       "g7-ds-dependency": {
         "what": "資料集的相依關係。",
-        "fix": "記錄資料集的相依關係——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄資料集的相依關係（沒有自動化來源，需要人工檢視）。"
       },
       "g7-ds-license": {
         "what": "資料集的授權條款。",
@@ -834,15 +2045,15 @@
       },
       "g7-sec-controls": {
         "what": "套用於系統的安全控制措施。",
-        "fix": "記錄安全控制措施——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄安全控制措施（沒有自動化來源，需要人工檢視）。"
       },
       "g7-sec-compliance": {
         "what": "系統符合的安全合規要求。",
-        "fix": "記錄安全合規情形——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄安全合規情形（沒有自動化來源，需要人工檢視）。"
       },
       "g7-sec-policy": {
         "what": "網路安全政策資訊。",
-        "fix": "記錄網路安全政策——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄網路安全政策（沒有自動化來源，需要人工檢視）。"
       },
       "g7-sec-vulns": {
         "what": "系統所引用的已知弱點。",
@@ -850,14 +2061,14 @@
       },
       "g7-kpi-security": {
         "what": "系統的安全指標。",
-        "fix": "記錄安全指標——沒有自動化來源，需要人工檢視。"
+        "fix": "記錄安全指標（沒有自動化來源，需要人工檢視）。"
       },
       "g7-kpi-operational": {
         "what": "模型的運作效能 KPI。",
         "fix": "設定 modelCard.quantitativeAnalysis.performanceMetrics。"
       },
       "cisa-sbom-author": {
-        "what": "產生此 SBOM 的主體——執行掃描的組織或人員，而非工具。",
+        "what": "產生此 SBOM 的主體：執行掃描的組織或人員，而非工具。",
         "fix": "傳入 --sbom-author（或 SBOM_AUTHOR），讓 metadata.authors 以全名記載該主體。"
       },
       "cisa-sbom-author-signature": {
@@ -873,7 +2084,7 @@
         "fix": "將 specVersion 設為該格式仍在維護的版本。"
       },
       "cisa-sbom-generation-context": {
-        "what": "此 SBOM 所描述的生命週期階段——決定其元件資料代表的意義。",
+        "what": "此 SBOM 所描述的生命週期階段：決定其元件資料代表的意義。",
         "fix": "設定 metadata.lifecycles：掃描原始碼 manifest 屬 pre-build，掃描建置完成的產出物屬 post-build。"
       },
       "cisa-sbom-timestamp": {
@@ -885,7 +2096,7 @@
         "fix": "以全名將工具列入 metadata.tools。"
       },
       "cisa-sbom-tool-version": {
-        "what": "實際執行的是該工具的哪個建置版本——缺少它，工具名稱的意義有限。",
+        "what": "實際執行的是該工具的哪個建置版本。缺少它，工具名稱的意義有限。",
         "fix": "為每個工具項目提供版本，或註明版本不明。"
       },
       "cisa-sbom-version": {
@@ -901,7 +2112,7 @@
         "fix": "為每個元件提供版本，或標註元件存在但版本尚未確定。"
       },
       "cisa-component-producer": {
-        "what": "每個元件的建立者——元件出問題時的聯絡窗口。",
+        "what": "每個元件的建立者：元件出問題時的聯絡窗口。",
         "fix": "設定 publisher、supplier、authors 或 manufacturer，或註明來源不明。"
       },
       "cisa-component-identifiers": {
@@ -917,11 +2128,11 @@
         "fix": "在可取得產出物時加入雜湊值；無法取得時，註明其值不明。"
       },
       "cisa-component-hash-algorithm": {
-        "what": "每個雜湊值由哪個演算法產生——缺少演算法的摘要無法重新計算。",
+        "what": "每個雜湊值由哪個演算法產生。缺少演算法的雜湊值無法重新計算。",
         "fix": "在每個雜湊值上註明演算法，使用其 IANA 雜湊函式文字名稱。"
       },
       "cisa-component-dependency-relationship": {
-        "what": "哪個元件需要哪個元件——讓影響範圍問題得以回答的關係圖。",
+        "what": "哪個元件需要哪個元件：讓影響範圍問題得以回答的關係圖。",
         "fix": "記錄相依關係邊，包含間接相依。"
       },
       "cisa-machine-processable-data": {
@@ -939,7 +2150,7 @@
       },
       "cisa-explicit-unknowns": {
         "what": "空欄位是否說明其為何為空：作者不知道，或刻意保留。",
-        "fix": "在文件層級聲明一次政策——掃描只會產生前一種情況，因此由本管線寫入。"
+        "fix": "在文件層級聲明一次政策。掃描只會產生前一種情況，因此由本管線寫入。"
       },
       "cisa-frequency": {
         "what": "每個軟體版本是否各有自己的 SBOM，且資料變更時會重新發佈更正版。"
@@ -954,7 +2165,8 @@
     "missingMore": "以及另外 {{count}} 項",
     "needsPerson": "應確認事項：",
     "sNa": "不適用",
-    "notApplicable": "{{count}} 項不適用"
+    "notApplicable": "{{count}} 項不適用",
+    "metFold": "符合 {{count}} 項"
   },
   "crosswalk": {
     "title": "法規對照",
@@ -967,34 +2179,34 @@
     "gap": "缺漏",
     "advisory": "建議",
     "review": "需人工檢視",
-    "failed": "未通過"
-  },
-  "aiProfile": {
-    "title": "AI 合規概況",
-    "note": "將 AI SBOM 的分析結果彙整成一覽摘要，供文件檢視使用；不做任何合規判定。",
-    "verdict": {
-      "pass": "通過",
-      "warn": "建議",
-      "fail": "未通過",
-      "unknown": "不明"
-    },
-    "g7Label": "G7 最低要素",
-    "g7Value": "{{auto}} 項中 {{present}} 項具備",
-    "g7Detail": "{{gap}} 項缺漏、{{review}} 項待檢視",
-    "licenseLabel": "授權檢視標記",
-    "licenseValue": "已標記 {{count}} 項",
-    "licenseDetail": "行為限制 {{behavioral}} 項、非商業 {{nonCommercial}} 項",
-    "crosswalkLabel": "法規涵蓋範圍",
-    "crosswalkValue": "{{count}} 個框架",
-    "crosswalkDetail": "已對應要素 {{present}}/{{total}} 項具備"
+    "failed": "未通過",
+    "fw": {
+      "eu-ai-act": {
+        "title": "EU 人工智慧法：附件 IV 技術文件",
+        "source": "Regulation (EU) 2024/1689 第 11 條第 1 項與附件 IV"
+      },
+      "kr-ai-framework-act": {
+        "title": "AI 基本法（韓國）"
+      },
+      "bsi-tr-03183-2": {
+        "title": "BSI TR-03183-2：SBOM 資料欄位 (EU CRA)",
+        "source": "Regulation (EU) 2024/2847 Annex I Part II(1)；BSI TR-03183-2 v2.1.0 (2025-08-20)"
+      },
+      "us-sbom-minimum-elements": {
+        "title": "美國 SBOM 最低要素",
+        "source": "\"2026 Minimum Elements for a Software Bill of Materials (SBOM)\" v2.1 (2026-07-29)，由 CISA、NSA 與 FBI 會同十五個國際夥伴共同撰寫，包括德國 BSI、日本 METI 與韓國 KISA"
+      }
+    }
   },
   "licenses": {
     "empty": "未偵測到任何授權條款。",
-    "emptyHint": "掃描未識別出任何元件，因此沒有可分類的內容；授權檢視畫面讀取的正是同一份元件清單。",
+    "emptyHint": "掃描未識別出任何元件，因此沒有可分類的內容。授權檢視畫面讀取的正是同一份元件清單。",
     "reviewTitle": "授權條款需人工檢視",
-    "reviewHint": "含 AI 限制條款，需要人工檢視。",
+    "reviewHint": "限制性或專有條款：需要人工檢視。",
     "flagBehavioral": "行為限制",
     "flagNonCommercial": "非商業",
+    "flagNoDerivatives": "禁止衍生物",
+    "flagProprietary": "專有",
     "tier": {
       "networkCopyleft": "網路型 Copyleft",
       "strongCopyleft": "強 Copyleft",
@@ -1003,6 +2215,15 @@
       "uncategorized": "未分類",
       "permissive": "寬鬆式"
     },
+    "tierHint": {
+      "networkCopyleft": "使用者僅透過網路使用軟體時也適用，因此以服務形式提供時，可能須公開原始碼。",
+      "strongCopyleft": "如果您散布將其與自有程式碼結合的作品，整個結合作品可能須以相同授權條款公開。",
+      "weakCopyleft": "對函式庫本身的修改須以相同授權條款公開。僅使用該函式庫的自有程式碼通常不受影響。",
+      "reviewNeeded": "此授權條款有使用限制，例如非商業、禁止衍生或行為使用條款，需要人工檢視。",
+      "uncategorized": "掃描無法判斷此授權條款屬於哪個分類。請自行查看授權條款全文。",
+      "permissive": "條件很少，主要是保留著作權與授權聲明。"
+    },
+    "tierHintNote": "此為一般性指引，不構成法律意見。",
     "conflictTitle": "與對外授權條款 ({{license}}) 的衝突",
     "conflictHint": "呈現各相依項目的條款與您散布時採用的授權條款如何相容。這是文件輔助資料，用意在標出需要人工檢視的組合，不做任何法律判定。",
     "conflictIncompatible": "無法滿足",
@@ -1010,7 +2231,72 @@
     "conflictUnknown": "無法判定",
     "conflictCompatible": "無衝突",
     "conflictOffTitle": "未檢查對外授權衝突",
-    "conflictOffHint": "這次掃描未宣告專案散布時採用的授權條款，因此無法據以比對相依項目。以 --license <spdx-id> 重新執行（或設定 PROJECT_LICENSE）即可開啟這項檢查。"
+    "conflictOffHint": "這次掃描未宣告專案散布時採用的授權條款，因此無法據以比對相依項目。請在「新增掃描」表單中設定授權條款並重新掃描，即可開啟這項檢查。",
+    "conflictOffAction": "設定授權條款並重新掃描",
+    "conflictOffCli": "命令列",
+    "conflictOffCliBody": "執行掃描時加上 --license <spdx-id>（或設定 PROJECT_LICENSE）。",
+    "obligationsTitle": "各授權條款要求您做的事",
+    "obligationsComponentCount_one": "{{count}} 個元件",
+    "obligationsComponentCount_other": "{{count}} 個元件",
+    "obligationsHint": "再散布該元件時須遵守的條件，取自公開的授權條款摘要。這是文件輔助資料，不是法律判定。未收錄的授權條款會顯示「需要確認」。",
+    "obligationsUnknown": "需要確認",
+    "obligationsNone": "無條件",
+    "obligationsChooseOne": "擇一適用：",
+    "obligationsAll": "全部適用：",
+    "obligationsShowAll": "顯示全部 {{count}} 種授權條款",
+    "obligationsShowLess": "顯示較少",
+    "obligation": {
+      "includeCopyright": "保留著作權與授權聲明",
+      "includeCopyrightSource": "在原始碼形式中保留聲明",
+      "documentChanges": "標明變更內容",
+      "discloseSource": "公開原始碼",
+      "networkUseDisclose": "向網路使用者提供原始碼",
+      "sameLicense": "採用相同授權條款",
+      "sameLicenseFile": "採用相同授權條款（以檔案為單位）",
+      "sameLicenseLibrary": "採用相同授權條款（程式庫）"
+    },
+    "why": {
+      "permissivePermissive": "兩者皆為寬鬆式授權；請保留聲明。",
+      "permissiveWeak": "檔案或程式庫層級的互惠條款：對該相依項目所做的變更仍適用其授權條款，靜態連結則會增加義務。您自己的程式碼仍可依寬鬆式授權散布。",
+      "permissiveStrong": "散布結合後的著作時，整份著作都必須依 Copyleft 授權條款提供，而所宣告的寬鬆式對外授權條款並未做到這一點。",
+      "permissiveNetwork": "網路型 Copyleft 將互惠義務延伸到透過網路使用服務的使用者，所宣告的寬鬆式對外授權條款無法滿足這項要求。",
+      "unrecognised": "無法識別該相依項目的授權條款。",
+      "weakPermissive": "寬鬆式授權的相依項目不會帶來互惠義務。",
+      "weakWeak": "兩者都是檔案或程式庫層級的互惠授權條款，各自保有適用範圍，因此請確認兩者的界線在結合後的著作中沒有重疊。",
+      "weakStrong": "該相依項目要求結合後的著作依其條款提供，而互惠程度較弱的對外授權條款並未做到這一點。",
+      "weakNetwork": "該相依項目增加了網路使用的互惠義務，而所宣告的對外授權條款並未涵蓋。",
+      "strongPermissive": "依強 Copyleft 授權條款散布時，可以同時滿足寬鬆式授權的條款。",
+      "strongWeak": "通常可以併入強 Copyleft 著作，但部分檔案層級的互惠授權條款需要有明確的相容條款。請查證這組授權條款的相容性。",
+      "strongStrong": "屬於同一系列，但不同版本的相容性不同。特別是 GPL-2.0-only 無法與 GPL-3.0 的程式碼結合。請確認版本。",
+      "strongNetwork": "網路型 Copyleft 會增加所宣告對外授權條款以外的義務，而且只允許單向結合。請確認此處是哪個方向。",
+      "networkPermissive": "依網路型 Copyleft 授權條款散布時，可以同時滿足寬鬆式授權的條款。",
+      "networkWeak": "通常可以併入，但請確認該相依項目的互惠範圍是否有明確的相容條款。",
+      "networkStrong": "AGPL-3.0 與 GPL-3.0 在設計上可以結合，較舊的強 Copyleft 版本則不行。請確認版本。",
+      "networkNetwork": "互惠範圍相同。",
+      "gpl2Apache2": "FSF 認為 Apache-2.0 的專利終止與賠償條款屬於 GPL-2.0 不允許的額外限制。GPL-3.0 沒有這個問題。",
+      "gpl2Apache11": "廣告與名稱使用條款屬於 GPL-2.0 不允許的額外限制。",
+      "noRule": "沒有適用於此組合的規則。",
+      "noLicense": "該元件未宣告授權條款。",
+      "unparsedDeclared": "所宣告的授權條款無法解析為 SPDX 運算式。",
+      "unparsedLicense": "授權條款「{{license}}」無法解析為 SPDX 運算式。",
+      "exception": "該相依項目附有例外條款，其目的正是允許這種組合。請確認例外條款涵蓋您的使用方式。（{{inner}}）"
+    },
+    "sortLabel": "排序方式",
+    "sortCount": "依數量",
+    "sortName": "依名稱",
+    "badTierTitle": "此連結指定的授權分類不存在",
+    "badTierBody": "分類「{{tier}}」不在六種分類之中。目前顯示所有授權條款；請點選上方的分類來篩選。",
+    "unlicensedInert": "沒有授權條款的元件，無法在「元件」中依授權條款篩選。",
+    "conflictOffNoField": "這次掃描讀取的是他人產生的文件（或 AI 模型），因此沒有您的對外授權條款可供比對。這項檢查適用於掃描您自己的原始碼。",
+    "tierFiltered_one": "僅顯示「{{tier}}」：{{count}} 個元件。",
+    "tierFiltered_other": "僅顯示「{{tier}}」：{{count}} 個元件。",
+    "tierEmpty": "這次掃描沒有屬於「{{tier}}」分類的授權條款。",
+    "whyUntranslated": "這項理由沒有翻譯。原文顯示於工具提示中。",
+    "conflictShowAll": "顯示全部 {{count}} 項",
+    "conflictShowLess": "顯示較少",
+    "distributionCount_one": "{{count}} 種授權條款",
+    "distributionCount_other": "{{count}} 種授權條款",
+    "conflictTableLabel": "{{verdict}}：{{reason}}"
   },
   "recent": {
     "title": "掃描管理",
@@ -1031,9 +2317,10 @@
     "sevDown": "比上次掃描更好",
     "delete": "刪除",
     "deleted": "已刪除掃描",
+    "deleteFailed": "無法刪除掃描。請再試一次。",
     "scanNotFound": "找不到掃描「{{id}}」，可能已經被刪除。",
     "confirmDeleteTitle": "要刪除這筆掃描嗎？",
-    "confirmDeleteBody": "{{scan}} 的輸出檔案將從本機移除。其他地方沒有保留副本，因此無法復原。",
+    "confirmDeleteBody": "<b>{{scan}}</b> 的輸出檔案將從本機移除。其他地方沒有保留副本，因此無法復原。",
     "typeAi": "AI 模型",
     "typeSbom": "SBOM",
     "typeSource": "原始碼",
@@ -1041,12 +2328,27 @@
     "typeContainer": "容器",
     "typeRootfs": "RootFS",
     "emptyTitle": "產生您的第一份 SBOM",
+    "emptyDemo": "先看看範例結果",
     "emptyBody": "掃描資料夾、Git 儲存庫、Docker 映像檔、SBOM 或 AI 模型。BomLens 會在本機一次產生軟體物料清單、授權聲明與安全報告。",
     "emptyOutSbom": "SBOM (CycloneDX)",
     "emptyOutNotice": "開放原始碼授權聲明",
     "emptyOutSecurity": "安全報告",
     "source": "刪除檔案後，該筆掃描也會從此清單消失。",
-    "demoSubtitle": "五筆完成的掃描：分別是專案原始碼、容器映像檔、裝置韌體映像檔、AI 模型，以及自供應者收到的 SBOM"
+    "demoSubtitle": "五筆完成的掃描：分別是專案原始碼、容器映像檔、裝置韌體映像檔、AI 模型，以及自供應者收到的 SBOM",
+    "demoCompare": "查看 {{project}} 兩個版本之間的變更",
+    "demoStart": "這些都是實際完成的掃描。開啟任一筆即可查看其 SBOM、弱點與授權條款。可以先從這三筆開始：",
+    "rowMeta_one": "{{count}} 個元件，{{date}}",
+    "rowMeta_other": "{{count}} 個元件，{{date}}",
+    "refused": "宣告遭拒絕",
+    "refusedHint": "由於宣告檔遭拒絕，掃描已停止，因此沒有 SBOM。開啟即可查看原因與遭拒絕的 SBOM。",
+    "moreActions": "{{name}} 的更多動作",
+    "colActions": "動作",
+    "searchChip": "「{{query}}」",
+    "noMatchHint": "請試試其他搜尋字詞或類型。",
+    "cancelled": "已取消",
+    "cancelledHint": "掃描在完成前已取消，因此沒有保留任何內容。",
+    "loading": "正在載入掃描清單…",
+    "keptAfterReinstall": "移除或重新安裝應用程式後，結果仍會保留在此資料夾中。"
   },
   "validation": {
     "required": "請填寫上方標示的必填欄位。",
@@ -1056,7 +2358,12 @@
     "target": "請輸入掃描目標。",
     "uploadUrl": "請輸入上傳伺服器 URL。",
     "uploadToken": "請輸入上傳 API 權杖。",
-    "truscaProjectId": "請輸入 TRUSCA 專案 ID。"
+    "gitRef": "請輸入分支、標籤或 commit ID：只能使用英文字母、數字與 . _ / @ + -，且不可包含「..」。",
+    "exclude": "請使用相對路徑，不可包含 ..、萬用字元或反斜線，每行一個。",
+    "truscaProjectId": "請輸入 TRUSCA 專案 ID。",
+    "requiredList": "請填寫必填欄位：{{fields}}",
+    "formatList": "請檢查以下欄位的格式：{{fields}}",
+    "targetFolder": "請選擇要掃描的資料夾。若清單中沒有資料夾，請使用「新增資料夾」。"
   },
   "provenance": {
     "folder": "掃描的資料夾",
@@ -1065,7 +2372,48 @@
     "image": "容器映像檔",
     "file": "上傳的檔案",
     "sbom": "收到的 SBOM",
-    "model": "AI 模型"
+    "model": "AI 模型",
+    "declaration": "宣告檔"
+  },
+  "androidSdk": {
+    "title": "需要 Android SDK",
+    "why": "為了準確讀取 Android 專案的相依性，BomLens 需要 API 級別 {{api}} 的 Android Software Development Kit (SDK)。BomLens 未隨附 Google 的 SDK，因此會在這台電腦上將它建置成 Docker 映像檔（僅需一次），並在建置期間從 Google 下載。",
+    "termsLink": "閱讀 Google 的 Android SDK 條款（在新分頁開啟）",
+    "consentNote": "若您接受條款，BomLens 會立即建置映像檔 {{image}}，然後以相同設定重新掃描。",
+    "skipNote": "若您略過，這次掃描不會執行，因為沒有 SDK 的掃描可能會遺漏相依性，回報不完整的結果。",
+    "accept": "接受條款並立即準備",
+    "skip": "暫時略過",
+    "consentFailed": "無法儲存您的同意紀錄。請再試一次。",
+    "alreadyAccepted": "您已在這台電腦上接受過 Google 的條款，因此會立即開始建置。",
+    "buildingStart": "正在開始建置…",
+    "buildingStep": "正在建置映像檔：第 {{step}} 步，共 {{steps}} 步",
+    "cancelBuild": "取消建置",
+    "retry": "再試一次",
+    "close": "關閉",
+    "failedTitle": "Android SDK 映像檔未建置完成",
+    "manualIntro": "您也可以用以下指令自行建置：",
+    "manualOnly": "以這種方式執行的 BomLens 無法自行建置映像檔。請用以下指令自行建置，然後重新掃描：",
+    "skipped": "由於未安裝 Android SDK 映像檔，掃描並未執行。請先建置映像檔，然後重新掃描。",
+    "builtRerun": "Android SDK 映像檔已就緒。請從「新增掃描」表單重新開始掃描。",
+    "failed": {
+      "no-consent": "尚未接受 Google 的條款。",
+      "no-build-files": "此應用程式無法取得建置映像檔所需的檔案。",
+      "no-docker": "無法連線到 Docker，因此無法建置映像檔。",
+      "busy": "此 API 級別已有另一個建置正在執行。請等它完成後再試一次。",
+      "cancelled": "建置已取消。",
+      "disk": "建置時磁碟空間不足。請釋出一些空間後再試一次。",
+      "dns": "無法解析 Google 下載伺服器的位址。請檢查網路或 DNS 設定。",
+      "proxy": "連線遭拒絕或攔截，通常與代理伺服器或企業憑證有關。請洽詢網路管理人員。",
+      "auth": "因權限不足，下載遭拒絕。",
+      "build-failed": "映像檔建置失敗。下方的執行記錄列有 Docker 回報的內容。",
+      "sdk-install": "建置期間無法安裝 Android SDK。下方的執行記錄列有原因。",
+      "connection": "建置期間與應用程式的連線中斷。",
+      "unknown": "建置失敗，BomLens 無法識別原因。下方的執行記錄列有 Docker 回報的內容。",
+      "notfound": "registry 中沒有此名稱或標籤的映像檔。請檢查名稱後再試一次。"
+    },
+    "confirmStart": "BomLens 即將建置映像檔 {{image}}。這需要一些時間（數分鐘以上），並會占用這台電腦的磁碟空間（數 GB 以上）。準備好後即可開始，也可以略過。",
+    "startBuild": "開始建置",
+    "manualTagNote": "這份 BomLens 沒有回報其發行版本，因此指令會讀取 main 分支上的建置檔。若您執行的是發行版本，可以將 main 換成該版本的標籤（例如 vX.Y.Z）。"
   },
   "image": {
     "ready": "此輸入所需的映像檔已下載完成。",
@@ -1079,7 +2427,8 @@
       "dns": "無法解析 registry 位址。請檢查網路或 DNS 設定。",
       "proxy": "連線被拒絕或遭攔截，通常是代理伺服器或企業憑證所致。請洽詢網路管理人員。",
       "auth": "權限不足，registry 拒絕了這次下載。",
-      "unknown": "下載失敗。Docker 回報的內容請見上方記錄。"
+      "unknown": "下載失敗。Docker 回報的內容請見上方記錄。",
+      "notfound": "registry 中沒有此名稱或標籤的映像檔。請檢查名稱後再試一次。"
     }
   },
   "cisa": {
@@ -1096,13 +2445,729 @@
       "pass": "已符合",
       "actionable": "可修正",
       "review": "需人工檢視",
-      "na": "不適用"
+      "na": "不適用",
+      "all": "全部"
     },
     "searchPlaceholder": "搜尋檢查項目與參考規範",
     "showingAll": "顯示全部 {{count}} 項檢查。",
     "showingFiltered": "共 {{total}} 項檢查，顯示其中 {{count}} 項。",
     "noMatch": "沒有符合此篩選條件的檢查。",
     "report": "報告 ({{ext}})",
-    "hiddenByFilter": "在其他篩選條件下，還有 {{count}} 項符合這次搜尋。"
+    "qualityPassWarn": "通過，請見下方說明",
+    "submissionJudgedAs": "以 BomLens 韌體、根檔案系統、二進位檔或 Yocto 建置掃描的 SBOM 判定 (bomlens:scanMode={{mode}})，因此部分一般項目會顯示為警告。",
+    "qualityEmptyTitle": "未找到任何軟體元件",
+    "qualityEmptyBody": "此處的「通過」只表示沒有可供評量的必要項目，不代表已找到軟體。若您掃描的是資料夾，請確認其中有相依性清單檔，且掃描路徑正確，然後重新掃描。",
+    "qualityEmptyBodySupplied": "此處的「通過」只表示沒有可供評量的必要項目，不代表已列出軟體。請向供應者索取列有軟體元件的 SBOM。",
+    "qualityLicenseTitle": "沒有任何元件宣告授權條款",
+    "qualityLicenseBody": "已宣告授權條款的軟體元件：{{declared}}/{{total}} ({{pct}}%)。以這份 SBOM 產生的授權聲明幾乎會是空的。部分生態系不會在相依性檔案中記錄授權條款。逐檔授權掃描可以補上部分缺漏。",
+    "hiddenByFilter": "在其他篩選條件下，還有 {{count}} 項符合這次搜尋。",
+    "exampleShow": "顯示範例",
+    "searchAllKinds": "搜尋所有種類",
+    "kinds": "檢查種類",
+    "notices_one": "採用此結果前，有 {{count}} 件事需要確認",
+    "notices_other": "採用此結果前，有 {{count}} 件事需要確認",
+    "unit_one": "個元件",
+    "unit_other": "個元件"
+  },
+  "report": {
+    "open": "回報問題",
+    "intro": "以下是將會複製的全部內容，請先閱讀：不會傳送到任何地方，而是由您自行貼到 issue 中。家目錄的使用者名稱與形似認證資訊的文字已遮蔽，但可能仍留有其他路徑與名稱。",
+    "loading": "正在準備摘要…",
+    "loadFailed": "無法準備摘要。您仍可開啟 issue 表單，說明發生的情況。",
+    "label": "診斷摘要",
+    "copy": "複製摘要",
+    "copied": "已複製摘要",
+    "copyFailed": "此處無法複製。請選取上方的文字並手動複製。",
+    "openIssue": "開啟 issue 表單",
+    "copyLog": "複製執行記錄",
+    "logCopied": "已複製執行記錄",
+    "logHint": "完全依照上方顯示的內容複製執行記錄。形似認證資訊的文字已遮蔽，但路徑與名稱並未遮蔽，貼上前請先閱讀。",
+    "ready": "診斷摘要已備妥，請見下方。",
+    "logCopyFailed": "此處無法複製。請選取上方的執行記錄並手動複製。"
+  },
+  "spdx3": {
+    "draft": "草稿",
+    "complete": "完成",
+    "notAi": "這次掃描沒有可供描述的 AI 模型或資料集。",
+    "writeFailed": "無法寫入 SPDX 3.0.1 文件。",
+    "openFailed": "無法載入問題。請再試一次。",
+    "savedDraft": "已儲存。文件仍是草稿：部分必填欄位尚未填寫。",
+    "savedComplete": "已儲存。所有必填欄位皆已填寫。",
+    "band": {
+      "title": "SPDX 3.0.1 AI 文件",
+      "none": "這次掃描還沒有 SPDX 3.0.1 文件。從 SBOM 產生文件，即可查看哪些欄位已填寫、哪些尚未填寫。",
+      "unavailable": "這次掃描沒有 SPDX 3.0.1 文件，而且這個 BomLens 無法產生。",
+      "write": "產生 SPDX 3.0.1 文件",
+      "fill": "填寫空白欄位",
+      "draftNote_one": "仍有 {{count}} 個必填欄位空白，因此文件尚未通過 SPDX 驗證。BomLens 不會猜測內容來填寫。",
+      "draftNote_other": "仍有 {{count}} 個必填欄位空白，因此文件尚未通過 SPDX 驗證。BomLens 不會猜測內容來填寫。",
+      "completeNote": "所有必填欄位皆已填寫。內容來自掃描或您的宣告，沒有任何猜測的值。",
+      "refused": "已儲存的宣告不再適用於這次掃描，因此產生文件時未採用。請重新填寫欄位，或修正該檔案。",
+      "consumerNote": "對於他人發佈的模型，只有在您自行散布這份文件時才需要填寫這些欄位。",
+      "missingAt": "仍然空白的必填欄位：{{list}}",
+      "missingItem_one": "{{label}}（{{count}} 個）",
+      "missingItem_other": "{{label}}（{{count}} 個）",
+      "documentLabel": "文件",
+      "servicePending": "所宣告的服務與模型資訊已納入 SPDX 3.0.1 文件。重新掃描即可將其納入 CycloneDX SBOM 與 G7 檢查。",
+      "serviceLabel": "服務 {{name}}",
+      "declarationPending": "已儲存的宣告與 CycloneDX SBOM 不一致（模型的輸入與輸出種類或法規相關的值，或已移除的服務）。重新掃描即可將其反映到 CycloneDX SBOM 與 G7 檢查。"
+    },
+    "segment": {
+      "filled": "已填寫",
+      "optional": "選填",
+      "judgment": "由您判斷",
+      "missingRequired": "必填未填"
+    },
+    "status": {
+      "auto": "來自掃描",
+      "declared": "已宣告",
+      "noAssertion": "不明",
+      "missingRequired": "必填未填",
+      "judgment": "由您判斷",
+      "optional": "選填",
+      "omitted": "未記錄",
+      "review": "需要確認"
+    },
+    "table": {
+      "field": "欄位",
+      "value": "值",
+      "status": "狀態",
+      "notFilled": "未填寫",
+      "hubPublisher": "（HuggingFace 發佈者）",
+      "optionalHidden_one": "有 {{count}} 個選填欄位未填寫，未予列出。",
+      "optionalHidden_other": "有 {{count}} 個選填欄位未填寫，未予列出。",
+      "cardDatasets": "模型卡中列出的資料集",
+      "roleOpen": "未註明用於訓練或評估",
+      "caption": "SPDX 3.0.1 文件中的內容",
+      "datasetFields_one": "{{count}} 個資料集的欄位",
+      "datasetFields_other": "{{count}} 個資料集的欄位",
+      "notLegalAdvice": "這項檢查僅供參考，不構成法律意見。",
+      "toggle": "顯示文件的欄位",
+      "declaredDatasets": "宣告中列出的資料集",
+      "datasetMissing_one": "{{count}} 個必填未填",
+      "datasetMissing_other": "{{count}} 個必填未填",
+      "publisherDeclared": "發佈者的宣告",
+      "serviceCaption": "SPDX 3.0.1 文件中執行該模型的服務",
+      "externalModel": "外部 AI 模型：{{name}}"
+    }
+  },
+  "aiDecl": {
+    "stepsLabel": "步驟",
+    "step": {
+      "base": "基礎模型",
+      "model": "模型",
+      "data": "訓練資料",
+      "legal": "由您判斷的項目",
+      "preview": "檢視",
+      "service": "服務（選填）"
+    },
+    "question": {
+      "base": "您是從各基礎模型的哪個修訂版本開始的？",
+      "model": "請提供模型的相關資訊",
+      "data": "您使用了哪些資料？",
+      "legal": "由您判斷的項目",
+      "preview": "檢視並儲存",
+      "service": "您是否在應用程式或 API 等服務中執行此模型？"
+    },
+    "questionHint": {
+      "base": "掃描找到了這些基礎模型。填寫修訂版本可讓模型的沿襲關係得以重現；若不清楚，請留空。",
+      "model": "只會詢問掃描無法填寫的欄位。",
+      "data": "請說明模型如何使用各資料集，並加入 Hub 上沒有的資料。",
+      "legal": "這些是判斷，不是掃描能讀取的事實。請只回答您已確認過的項目。",
+      "preview": "儲存時會依這次掃描檢查宣告，並重新產生 SPDX 3.0.1 文件。",
+      "service": "填寫服務資訊會補齊 G7 的系統要素（系統名稱、資料流、輸入與輸出、應用領域）。您填寫的內容會標示為發佈者的宣告。"
+    },
+    "remaining_one": "還有 {{count}} 個必填欄位",
+    "remaining_other": "還有 {{count}} 個必填欄位",
+    "cancel": "取消",
+    "prev": "上一步",
+    "save": "儲存",
+    "next": "下一步：{{step}}",
+    "whyTitle": "為什麼要問這個問題",
+    "why": {
+      "base": "SPDX 會記錄此模型是以哪個模型為基礎建置的。修訂版本能明確指出是哪個版本，讓其他人可以取得相同的基礎權重。",
+      "model": "SPDX AI 設定檔要求註明文件由誰撰寫，以及模型何時發行。這兩項都無法從 Hub 讀取。",
+      "data": "AI 文件會記錄模型是用哪些資料製作的。收到文件的人會據以查核來源與使用條款。",
+      "legal": "是否使用了個人資料，以及模型的風險有多高，都屬於判斷。本工具絕不會替您填寫。",
+      "preview": "檔案只包含您輸入的內容。若仍有必填欄位空白，文件會維持草稿狀態，您可以稍後再完成。",
+      "baseCreate": "SPDX 會記錄此模型是以哪個模型為基礎建置的。指明基礎模型後，掃描就能讀取其授權條款；若該授權條款會延續至衍生物，也會反映在風險判定中。",
+      "service": "SPDX 3.0.1 會將服務記錄為執行此模型的獨立 AI 套件。法規關注的不只是模型，還有人們實際使用的系統：用途為何、是否有人查核其決策，以及有哪些資料進出。此步驟為選填；若選「否」，文件只會涵蓋模型。"
+    },
+    "side": {
+      "baseTitle": "基礎模型",
+      "baseNote": "僅記錄在基礎模型上；不會複製任何內容到此模型。"
+    },
+    "requiredFailsValidation": "此欄位若留空，將無法通過 SPDX 驗證。此欄位沒有「不明」可選。",
+    "examplePrefix": "例如 {{example}}",
+    "agentPlaceholder": "組織或個人名稱",
+    "agentType": "類別",
+    "agent": {
+      "Organization": "組織",
+      "Person": "個人",
+      "Agent": "其他"
+    },
+    "addAgent": "再新增一個",
+    "addPair": "新增設定",
+    "addLine": "新增一行",
+    "removeRow": "移除 {{name}}",
+    "pairKey": "名稱",
+    "pairValue": "值",
+    "problem": {
+      "date": "請選擇實際存在的日期。",
+      "uri": "請輸入完整位址，例如 https://...",
+      "uriScheme": "請使用以 http、https、s3、gs、ftp、sftp、git 或 hf 開頭的位址。",
+      "tooLong": "內容過長（最多 4,000 個字元）。",
+      "agentName": "每個項目都需要名稱。",
+      "duplicateKey": "設定名稱重複出現。",
+      "emptyKey": "每項設定都需要名稱。",
+      "revision": "請使用 commit 雜湊值或標籤（英文字母、數字、「.」、「_」與「-」）。",
+      "noAssertionMixed": "「不明」不能與其他值同時選取。",
+      "localIncomplete": "請為這筆資料填寫名稱與位址，或將其移除。缺少這些內容就無法儲存宣告。",
+      "hubId": "請使用 HuggingFace ID，例如 owner/name。",
+      "sourceName": "填寫授權條款時，需要一併填寫來源名稱。",
+      "sourceLicense": "請使用 HuggingFace 授權標籤或 SPDX 授權識別碼，例如 cc-by-4.0。",
+      "sourceTwice": "同一個來源重複列出。",
+      "sourceSelf": "資料集不能是自己的來源。",
+      "sourceHubOnLocal": "Hub 上沒有的資料，只能加入以文字描述的來源。",
+      "license": "請使用 HuggingFace 授權標籤或 SPDX 授權識別碼，例如 apache-2.0。",
+      "decimal": "請輸入大於零的數字，例如 3.2e24 或 1500000。",
+      "agentType": "請填寫組織名稱。",
+      "flowMissing": "請選擇資料是流入還是流出。",
+      "classificationMissing": "請說明是什麼資料，例如個人資料。",
+      "externalName": "每個外部 AI 模型都需要名稱。",
+      "externalTwice": "同一個外部 AI 模型重複列出。",
+      "labelTooLong": "內容過長。最多 200 個字元。"
+    },
+    "base": {
+      "revision": {
+        "label": "修訂版本（commit 或標籤，選填）",
+        "example": "a8b602d9dafd3a75d382e62757d83d89fca3be54",
+        "hint": "模型卡或訓練指令碼中的 commit 雜湊值或標籤。若不清楚，請留空。"
+      },
+      "add": {
+        "label": "基礎模型 (HuggingFace ID)",
+        "button": "新增",
+        "hint": "此模型經微調、量化或合併前的原始模型。掃描執行時會從 Hub 讀取其沿襲關係與授權條款。"
+      }
+    },
+    "group": {
+      "use": "用途與範圍（選填）",
+      "training": "訓練方式（選填）",
+      "moreData": "此資料的更多資訊（選填）",
+      "regulatory": "供法規申報使用（選填）",
+      "regulatoryNote": "向主管機關申報時使用的資訊。僅供參考，不構成法律意見：歐盟 AI Act（附件 XI、第 51 條、第 55 條）與韓國 AI 基本法施行令（第 24 條）涵蓋這類資訊。"
+    },
+    "role": {
+      "label": "模型如何使用這份資料？",
+      "hint": "「訓練」表示模型從中學習；「評估」表示僅用來測試模型。",
+      "trainedOn": "訓練",
+      "testedOn": "評估",
+      "other": "其他"
+    },
+    "localTitle": "Hub 上沒有的資料",
+    "addLocal": "新增 Hub 上沒有的資料",
+    "removeLocal": "移除",
+    "autoSupplier": "由 {{value}} 發佈",
+    "preview": {
+      "complete": "所有必填欄位皆已填寫。儲存後文件即完成。",
+      "open_one": "還有 {{count}} 個項目未填寫。",
+      "open_other": "還有 {{count}} 個項目未填寫。",
+      "openInStep_one": "{{count}} 個未填寫",
+      "openInStep_other": "{{count}} 個未填寫",
+      "draftOk": "您可以現在儲存，稍後再完成；在那之前，文件會維持草稿狀態。",
+      "file": "將要儲存的宣告檔",
+      "blocked": "儲存前請先修正上方標示的項目，否則伺服器會拒絕。",
+      "stepDone": "沒有未填項目",
+      "nothing": "未輸入任何內容。",
+      "noBase": "無基礎模型",
+      "revision": "修訂版本 {{revision}}",
+      "noRevision": "無修訂版本",
+      "role": "模型的使用方式",
+      "serviceCreate": "服務資訊也會納入首次掃描的 CycloneDX SBOM。",
+      "serviceFill": "儲存後，服務資訊會立即納入 SPDX 3.0.1 文件。CycloneDX SBOM 與 G7 檢查則要在重新掃描後才會納入。",
+      "service": {
+        "none": "尚未回答服務問題，因此不會記錄任何服務。",
+        "no": "文件只記錄模型。",
+        "later": "目前不會記錄任何服務。",
+        "yes": "您選擇了「是」但沒有填寫內容，因此不會記錄任何服務。"
+      },
+      "modelCreate": "模型的輸入與輸出種類及法規相關的值，也會納入首次掃描的 CycloneDX SBOM。",
+      "modelFill": "儲存後，模型的輸入與輸出種類及法規相關的值會立即納入 SPDX 3.0.1 文件。CycloneDX SBOM 與 G7 檢查則要在重新掃描後才會納入。"
+    },
+    "saveRefused": "宣告遭拒絕。未儲存任何內容。",
+    "saveBusy": "這項掃描正在重新執行。請等它完成後再儲存。",
+    "saveFailed": "無法儲存宣告。",
+    "enum": {
+      "yes": "是",
+      "no": "否",
+      "noAssertion": "不明",
+      "full": "完整權重",
+      "adapter": "僅適配器",
+      "quantized": "量化版",
+      "merged": "合併版",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "serious": "嚴重",
+      "clear": "公開 Clear",
+      "green": "綠 Green",
+      "amber": "琥珀 Amber",
+      "red": "紅 Red",
+      "audio": "音訊",
+      "categorical": "類別",
+      "graph": "圖形結構",
+      "image": "影像",
+      "numeric": "數值",
+      "other": "其他",
+      "sensor": "感測器讀數",
+      "structured": "表格",
+      "syntactic": "句子結構",
+      "text": "文字",
+      "timeseries": "時間序列",
+      "timestamp": "日期與時間",
+      "video": "影片",
+      "model": "模型",
+      "data": "資料",
+      "clickthrough": "接受條款後取得",
+      "directDownload": "直接下載",
+      "query": "透過查詢取得",
+      "registration": "註冊後取得",
+      "scrapingScript": "以擷取指令碼取得",
+      "code": "程式碼",
+      "application": "應用程式"
+    },
+    "document": {
+      "createdBy": {
+        "label": "這份文件由誰撰寫",
+        "hint": "負責這份 AI 文件的組織或個人。",
+        "example": "Acme AI Lab"
+      }
+    },
+    "model": {
+      "name": {
+        "label": "名稱"
+      },
+      "packageVersion": {
+        "label": "版本",
+        "example": "1.0.0"
+      },
+      "downloadLocation": {
+        "label": "下載位址",
+        "example": "https://huggingface.co/acme/model"
+      },
+      "primaryPurpose": {
+        "label": "種類"
+      },
+      "suppliedBy": {
+        "label": "供應者",
+        "hint": "散布此模型的組織或個人。"
+      },
+      "releaseTime": {
+        "label": "發行日期",
+        "hint": "若尚未發佈，請填寫首次投入使用的日期。"
+      },
+      "builtTime": {
+        "label": "建置日期"
+      },
+      "originatedBy": {
+        "label": "模型的製作者",
+        "hint": "若與這份文件的撰寫者相同，請留空。"
+      },
+      "packageUrl": {
+        "label": "套件 URL"
+      },
+      "homePage": {
+        "label": "首頁"
+      },
+      "description": {
+        "label": "描述"
+      },
+      "typeOfModel": {
+        "label": "模型類型"
+      },
+      "limitation": {
+        "label": "已知限制"
+      },
+      "metric": {
+        "label": "評估指標"
+      },
+      "domain": {
+        "label": "適用領域",
+        "example": "客戶支援"
+      },
+      "informationAboutApplication": {
+        "label": "用途",
+        "example": "以韓文回答客戶問題"
+      },
+      "informationAboutTraining": {
+        "label": "訓練方式",
+        "example": "以 ultrachat_200k 與內部客服記錄進行 LoRA 監督式微調，共 3 個 epoch"
+      },
+      "hyperparameter": {
+        "label": "訓練設定",
+        "hint": "例如 learning_rate 2e-5、epochs 3、lora_rank 16。"
+      },
+      "modelDataPreprocessing": {
+        "label": "資料前處理",
+        "example": "遮蔽個人資料後去除重複"
+      },
+      "modelExplainability": {
+        "label": "可解釋性措施"
+      },
+      "standardCompliance": {
+        "label": "遵循的標準",
+        "example": "ISO/IEC 42001"
+      },
+      "useSensitivePersonalInformation": {
+        "label": "是否使用了敏感個人資料？",
+        "hint": "只有在確認過的情況下才選「否」。"
+      },
+      "autonomyType": {
+        "label": "是否在沒有人工確認的情況下運作？",
+        "hint": "若其輸出未經人工檢視即使用，請選「是」。"
+      },
+      "safetyRiskAssessment": {
+        "label": "安全風險等級",
+        "hint": "您自己的評估，例如依歐盟 AI Act 的分類。"
+      },
+      "weightsScope": {
+        "label": "您散布的是哪些權重？",
+        "hint": "適配器需要基礎模型的權重才能執行，因此會記錄為相依性。"
+      },
+      "license": {
+        "label": "模型的授權條款",
+        "hint": "僅記錄在 SPDX 3.0.1 文件中；所掃描模型的風險判定不會採用。請使用 HuggingFace 授權標籤或 SPDX 授權識別碼，或從清單中選擇。",
+        "example": "apache-2.0",
+        "hintCreate": "用於此模型的風險判定；若留空，判定會顯示「需人工檢視」。請使用 HuggingFace 授權標籤或 SPDX 授權識別碼，或從清單中選擇。",
+        "hintDeclared": "風險判定會從此模型的下次掃描開始採用；在那之前，文件會將其列為需人工檢視。"
+      },
+      "inputModality": {
+        "label": "模型接受的輸入",
+        "hint": "可以選擇多項。"
+      },
+      "outputModality": {
+        "label": "模型產生的輸出",
+        "hint": "可以選擇多項。"
+      },
+      "trainingComputeFlops": {
+        "label": "訓練運算量 (FLOPs)",
+        "hint": "訓練模型所用的浮點運算總數，以 3.2e24 這類數字表示。參考：歐盟 AI Act 附件 XI 第 1(2)(d) 點與第 51(2) 條、韓國 AI 基本法施行令第 24 條。",
+        "example": "3.2e24"
+      },
+      "trainingComputeBasis": {
+        "label": "運算量的計算依據",
+        "example": "6 x 參數數量 x 訓練 token 數，取自訓練記錄"
+      },
+      "adversarialTesting": {
+        "label": "是否進行過對抗測試（紅隊演練）？",
+        "hint": "參考：歐盟 AI Act 第 55(1)(a) 條。"
+      }
+    },
+    "dataset": {
+      "name": {
+        "label": "名稱",
+        "example": "2025 年客服記錄"
+      },
+      "downloadLocation": {
+        "label": "位址",
+        "hint": "可取得資料的位置，內部位址也可以。",
+        "example": "https://data.example.com/support-logs"
+      },
+      "primaryPurpose": {
+        "label": "種類"
+      },
+      "originatedBy": {
+        "label": "這份資料的製作者",
+        "hint": "HuggingFace 只提供發佈者資訊。若製作者就是發佈者，請直接填寫發佈者。"
+      },
+      "suppliedBy": {
+        "label": "供應者"
+      },
+      "builtTime": {
+        "label": "製作日期"
+      },
+      "releaseTime": {
+        "label": "首次發行日期",
+        "hint": "若從未發佈，請填寫首次在內部使用的日期。"
+      },
+      "datasetType": {
+        "label": "資料種類",
+        "hint": "可以選擇多項。將指標停在選項上即可查看其含義。"
+      },
+      "packageVersion": {
+        "label": "版本"
+      },
+      "description": {
+        "label": "描述"
+      },
+      "hasSensitivePersonalInformation": {
+        "label": "是否包含個人資料？",
+        "hint": "若有任何可識別個人的資訊，例如姓名、電話號碼或帳號，請選「是」。只有在確認過的情況下才選「否」。"
+      },
+      "datasetAvailability": {
+        "label": "取得方式"
+      },
+      "intendedUse": {
+        "label": "預期用途"
+      },
+      "knownBias": {
+        "label": "已知偏差",
+        "hint": "資料已知偏向某一方的情形。若不清楚，請留空。",
+        "example": "60 歲以上族群的樣本較少"
+      },
+      "confidentialityLevel": {
+        "label": "機密等級 (TLP)"
+      },
+      "dataCollectionProcess": {
+        "label": "蒐集方式"
+      },
+      "anonymizationMethodUsed": {
+        "label": "匿名化方法"
+      },
+      "dataPreprocessing": {
+        "label": "前處理"
+      },
+      "datasetNoise": {
+        "label": "已知雜訊或錯誤"
+      },
+      "datasetUpdateMechanism": {
+        "label": "更新方式"
+      }
+    },
+    "hub": {
+      "add": {
+        "label": "HuggingFace 上的資料集 (ID)",
+        "button": "新增"
+      }
+    },
+    "readAtScan": "掃描時讀取",
+    "startScan": "開始掃描",
+    "questionHintCreate": {
+      "base": "請說明是從頭訓練，還是以其他模型經微調、量化或合併而成。若以基礎模型為起點，請加入該模型的 ID。",
+      "model": "對於未在 Hub 上發佈的模型，Hub 無法提供的資訊。",
+      "data": "請加入用於訓練或評估模型的資料集：可填寫 HuggingFace ID，或新增為 Hub 上沒有的資料。",
+      "legal": "這些是判斷，不是掃描能讀取的事實。請只回答您已確認過的項目。",
+      "preview": "開始掃描後，會從 Hub 讀取您指定的基礎模型與資料集，然後產生 SBOM 與 SPDX 3.0.1 文件。",
+      "service": "填寫服務資訊會補齊 G7 的系統要素（系統名稱、資料流、輸入與輸出、應用領域）。您填寫的內容會標示為發佈者的宣告。"
+    },
+    "sources": {
+      "label": "這份資料的來源",
+      "onRecord": "已有記錄：{{list}}",
+      "none": "這份資料沒有來源記錄。",
+      "name": "以文字描述的來源",
+      "licensePlaceholder": "例如 cc-by-4.0",
+      "rel": {
+        "extended": "由此擴充而成",
+        "other": "其他"
+      },
+      "addHub": "HuggingFace 上的來源 (ID)",
+      "addNamed": "新增以文字描述的來源",
+      "addButton": "新增來源",
+      "nameN": "以文字描述的來源 {{n}}",
+      "licenseN": "來源 {{n}} 的授權條款",
+      "relationN": "來源 {{n}} 的使用方式"
+    },
+    "questionCreate": {
+      "base": "此模型是否以其他模型為起點？"
+    },
+    "origin": {
+      "scratch": "從頭訓練",
+      "base": "以基礎模型為起點",
+      "scratchNote": "記錄為沒有基礎模型：文件不會提及此模型是以哪個模型為基礎建置的。"
+    },
+    "pendingBlocked": "此 ID 的格式不正確，因此仍停留在此步驟。請修正或清除後再繼續。",
+    "fallbackHint": "若留空，會記錄為「不明」。",
+    "adapterNoBase": {
+      "create": "適配器需要基礎模型的權重才能執行。請在「基礎模型」步驟加入基礎模型，否則文件會將此項列為需人工檢視。",
+      "fill": "適配器需要基礎模型的權重才能執行，但掃描未找到基礎模型。文件會將此項列為需人工檢視。"
+    },
+    "enumHint": {
+      "audio": "語音或音樂等錄音",
+      "categorical": "取自固定類別的值，例如國家或產品類型",
+      "graph": "節點與節點之間的連線，例如知識圖譜",
+      "image": "照片或圖畫",
+      "numeric": "測量值或計數等數字",
+      "other": "不屬於其他種類的資料",
+      "sensor": "感測器測得的值，例如溫度或加速度",
+      "structured": "由列與欄組成的表格",
+      "syntactic": "標註了結構的文字，例如詞性標記或剖析樹",
+      "text": "句子或文件",
+      "timeseries": "隨時間記錄的值",
+      "timestamp": "日期與時間的記錄",
+      "video": "錄製的影片",
+      "code": "程式原始碼"
+    },
+    "serviceAnswer": {
+      "yes": "是，我要填寫服務資訊",
+      "no": "否，只記錄模型",
+      "later": "稍後再填寫",
+      "noNote": "文件只記錄模型。",
+      "laterNote": "目前不會記錄任何服務。您可以稍後再回到這個問題。"
+    },
+    "serviceGroup": {
+      "use": "用途與人員參與",
+      "io": "輸入與輸出",
+      "flows": "資料流",
+      "external": "外部 AI 模型",
+      "standards": "標準與公開說明"
+    },
+    "service": {
+      "name": {
+        "label": "服務名稱",
+        "example": "Acme 客服助理"
+      },
+      "packageVersion": {
+        "label": "服務版本",
+        "example": "2.3.0"
+      },
+      "downloadLocation": {
+        "label": "服務位址",
+        "hint": "使用者使用服務的位址，或其 API 位址。",
+        "example": "https://support.example.com/assistant"
+      },
+      "primaryPurpose": {
+        "label": "種類"
+      },
+      "suppliedBy": {
+        "label": "提供者",
+        "hint": "營運此服務的組織。"
+      },
+      "releaseTime": {
+        "label": "發行日期",
+        "hint": "服務推出或首次投入使用的日期。"
+      },
+      "informationAboutApplication": {
+        "label": "這項服務的用途是什麼？",
+        "example": "在網頁聊天中回答客戶問題，並可依要求轉接真人"
+      },
+      "domain": {
+        "label": "應用領域",
+        "example": "客戶支援"
+      },
+      "autonomyType": {
+        "label": "AI 的決策是否有人員參與？",
+        "hint": "若有人檢視結果或做出最終決定，請選「有人員參與」。",
+        "option": {
+          "no": "有人員參與",
+          "yes": "全自動",
+          "noAssertion": "不明"
+        }
+      },
+      "inputModality": {
+        "label": "服務接受的輸入",
+        "hint": "可以選擇多項。"
+      },
+      "outputModality": {
+        "label": "服務產生的輸出",
+        "hint": "可以選擇多項。"
+      },
+      "dataFlows": {
+        "label": "資料流"
+      },
+      "standardCompliance": {
+        "label": "遵循的標準",
+        "example": "ISO/IEC 42001"
+      },
+      "disclosureUrl": {
+        "label": "公開說明頁面",
+        "hint": "向使用者說明服務如何使用 AI 的頁面。",
+        "example": "https://example.com/ai-notice"
+      }
+    },
+    "externalModel": {
+      "intro": "服務透過 API 呼叫、而非自行執行的 AI 模型。只會記錄其提供者與模型資訊。",
+      "n": "外部 AI 模型 {{n}}",
+      "add": {
+        "label": "外部 AI 模型名稱",
+        "button": "新增",
+        "example": "Example Translate"
+      },
+      "name": {
+        "label": "名稱"
+      },
+      "suppliedBy": {
+        "label": "提供者"
+      },
+      "packageVersion": {
+        "label": "版本",
+        "example": "2025-05"
+      },
+      "primaryPurpose": {
+        "label": "種類"
+      },
+      "endpoint": {
+        "label": "API 位址",
+        "example": "https://api.example.com/v1"
+      }
+    },
+    "dataFlow": {
+      "intro": "流入或流出服務的資料。說明是什麼資料即可新增。",
+      "n": "資料流 {{n}}",
+      "add": {
+        "label": "是什麼資料？",
+        "button": "新增資料流",
+        "hint": "例如個人資料、公開資料或內部資料。"
+      },
+      "suggest": {
+        "personal": "個人資料",
+        "public": "公開資料",
+        "internal": "內部資料"
+      },
+      "flow": {
+        "label": "方向",
+        "option": {
+          "inbound": "流入",
+          "outbound": "流出",
+          "bi-directional": "雙向",
+          "unknown": "不明"
+        }
+      },
+      "classification": {
+        "label": "資料內容"
+      },
+      "name": {
+        "label": "名稱（選填）"
+      },
+      "description": {
+        "label": "描述（選填）",
+        "example": "客戶在聊天視窗中輸入的問題"
+      },
+      "source": {
+        "label": "資料來源（位址，選填）",
+        "example": "https://support.example.com/chat"
+      },
+      "destination": {
+        "label": "資料目的地（位址，選填）",
+        "example": "https://api.example.com/v1"
+      }
+    },
+    "organizationPlaceholder": "組織名稱",
+    "autonomyInService": "AI 的決策是否有人員參與，已在服務步驟中回答。",
+    "stepNotOpened": "尚未開啟",
+    "draftKept": "已保留您先前的回答。請從上次中斷的地方繼續。",
+    "discard": {
+      "title": "要捨棄您的回答嗎？",
+      "body": "您在這些問題中填寫的回答沒有保留在其他地方。取消後將會捨棄。",
+      "confirm": "捨棄回答",
+      "keep": "繼續作答"
+    },
+    "notAnswered": "未回答",
+    "decisionsLeft_one": "{{count}} 個判斷項目未回答",
+    "decisionsLeft_other": "{{count}} 個判斷項目未回答"
+  },
+  "filters": {
+    "active": "使用中的篩選條件",
+    "remove": "移除篩選條件：{{label}}"
+  },
+  "startConfirm": {
+    "titleMerged": "此資料夾包含多個專案",
+    "titleOverwrite": "已有同名的掃描",
+    "titleBoth": "掃描前請先確認",
+    "merged": "此資料夾本身沒有專案檔，但包含 {{n}} 個專案 ({{names}})。掃描此資料夾會將它們合併成一份 SBOM。若只要掃描其中一個專案，請將它選為子資料夾。",
+    "mergedMore": "以及另外 {{n}} 個",
+    "overwrite": "{{name}} 已有完成的掃描。您可以覆寫，或兩者都保留。若兩者都保留，新結果會儲存到名稱附有時間後綴的資料夾。",
+    "keepBoth": "兩者都保留",
+    "replace": "覆寫",
+    "continue": "仍要掃描"
   }
 }

@@ -15,7 +15,7 @@
 # limitations under the License.
 
 # ========================================================
-# SBOM Generator - Integration Test Script
+# BomLens - Integration Test Script
 # ========================================================
 
 set -e
@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 TEST_DIR="$SCRIPT_DIR/test-workspace"
 LOG_DIR="$TEST_DIR/logs"
-SCAN_SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCAN_SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 EXAMPLES_DIR="$ROOT_DIR/examples"
 
 # Debug mode (controlled by environment variable)
@@ -181,6 +181,28 @@ assert_root_has_direct_deps() {
     ' "$file" >/dev/null 2>&1
 }
 
+# The dependency graph's shape, for a source scan with components: every
+# dependencies[].ref and every dependsOn target names a component bom-ref or
+# the root, and the root depends on at least one component. Prints what is
+# wrong and returns non-zero, or prints nothing. A lock file node left between
+# the root and the packages showed in the UI as a bare UUID with no direct
+# dependencies.
+graph_shape_problem() {
+    local out grade
+    # A result the scan itself grades partial or unreliable (a failed
+    # resolution step, no lock file) may lack the root's edges; only the
+    # dangling-ref check applies to it.
+    grade=$(jq -r '.grade // empty' "${1%_bom.json}_completeness.json" 2>/dev/null)
+    out=$(jq -r --arg grade "${grade:-complete}" '
+        ([.components[]?["bom-ref"]] + [.metadata.component["bom-ref"]]) as $k
+        | (.metadata.component["bom-ref"] // "") as $r
+        | ([.dependencies[]? | (.ref, .dependsOn[]?) | select(. as $x | $k | index([$x]) == null)] | unique) as $d
+        | if ($d | length) > 0 then "\($d | length) ref(s) name no component: \($d[0:3] | join(", "))"
+          elif $grade == "complete" and ([.dependencies[]? | select(.ref == $r) | .dependsOn[]?] | length) == 0 then "the root has no direct dependency"
+          else empty end' "$1" 2>&1) || out="cannot read ${1}: $out"
+    [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
+}
+
 # Run scan with logging function
 run_scan_with_logs() {
     local test_name=$1
@@ -239,7 +261,7 @@ show_failure_log() {
 }
 
 echo "=========================================="
-echo " SBOM Generator - Integration Test"
+echo " BomLens - Integration Test"
 echo " Version: 1.0.0"
 echo "=========================================="
 
@@ -306,7 +328,7 @@ print_success "Docker check passed"
 
 # Script check
 if [ ! -f "$SCAN_SCRIPT" ]; then
-    print_error "scan-sbom.sh not found: $SCAN_SCRIPT"
+    print_error "bomlens.sh not found: $SCAN_SCRIPT"
     exit 1
 fi
 chmod +x "$SCAN_SCRIPT"
@@ -347,23 +369,27 @@ npm install --package-lock-only > /dev/null 2>&1 || true
 if run_scan_with_logs "test-nodejs" "TestNodeApp" "1.0.0"; then
     if FOUND=$(find_bom_file "TestNodeApp" "1.0.0"); then
         COMP_COUNT=$(cat "$FOUND" | jq '.components | length' 2>/dev/null || echo "0")
-        if [ "$COMP_COUNT" -gt 0 ]; then
-            print_success "Node.js project ($COMP_COUNT components)"
-            ((PASSED++))
+        if [ "$COMP_COUNT" -gt 0 ] && ! GRAPH_PROBLEM=$(graph_shape_problem "$FOUND"); then
+            print_error "Node.js project (dependency graph: $GRAPH_PROBLEM)"
+            show_failure_log "test-nodejs"
+            FAILED=$((FAILED + 1))
+        elif [ "$COMP_COUNT" -gt 0 ]; then
+            print_success "Node.js project ($COMP_COUNT components, dependency graph closed)"
+            PASSED=$((PASSED + 1))
         else
             print_error "Node.js project (SBOM is empty)"
             show_failure_log "test-nodejs"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "Node.js project (SBOM file not generated)"
         show_failure_log "test-nodejs"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Node.js project (Scan failed)"
     show_failure_log "test-nodejs"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 
@@ -390,9 +416,13 @@ EOF
 if run_scan_with_logs "test-python" "TestPythonApp" "1.0.0"; then
     if FOUND=$(find_bom_file "TestPythonApp" "1.0.0"); then
         COMP_COUNT=$(cat "$FOUND" | jq '.components | length' 2>/dev/null || echo "0")
-        if [ "$COMP_COUNT" -gt 0 ]; then
-            print_success "Python project ($COMP_COUNT components)"
-            ((PASSED++))
+        if [ "$COMP_COUNT" -gt 0 ] && ! GRAPH_PROBLEM=$(graph_shape_problem "$FOUND"); then
+            print_error "Python project (dependency graph: $GRAPH_PROBLEM)"
+            show_failure_log "test-python"
+            FAILED=$((FAILED + 1))
+        elif [ "$COMP_COUNT" -gt 0 ]; then
+            print_success "Python project ($COMP_COUNT components, dependency graph closed)"
+            PASSED=$((PASSED + 1))
             # pandas ships its own BSD-3-Clause text with the notices of the
             # libraries it bundles appended, so reading that file whole matches
             # several licenses at once, which is how the wrong one used to end
@@ -405,26 +435,26 @@ if run_scan_with_logs "test-python" "TestPythonApp" "1.0.0"; then
                 "$FOUND" 2>/dev/null || echo "ABSENT")
             if [ "$PANDAS_LIC" = "BSD-3-Clause" ]; then
                 print_success "Python project (pandas license settled on BSD-3-Clause)"
-                ((PASSED++))
+                PASSED=$((PASSED + 1))
             else
                 print_error "Python project (pandas license is '$PANDAS_LIC', expected BSD-3-Clause)"
                 show_failure_log "test-python"
-                ((FAILED++))
+                FAILED=$((FAILED + 1))
             fi
         else
             print_error "Python project (SBOM is empty)"
             show_failure_log "test-python"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "Python project (SBOM file not generated)"
         show_failure_log "test-python"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Python project (Scan failed)"
     show_failure_log "test-python"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -473,32 +503,41 @@ if run_scan_with_logs "test-java-maven" "TestJavaMaven" "1.0.0"; then
         if [ "$COMP_COUNT" -le 0 ]; then
             print_error "Java Maven project (SBOM is empty)"
             show_failure_log "test-java-maven"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         elif ! assert_root_has_direct_deps "$FOUND"; then
             print_error "Java Maven project (root metadata.component has no direct dependsOn — direct deps orphaned)"
             show_failure_log "test-java-maven"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
+        elif ! GRAPH_PROBLEM=$(graph_shape_problem "$FOUND"); then
+            print_error "Java Maven project (dependency graph: $GRAPH_PROBLEM)"
+            show_failure_log "test-java-maven"
+            FAILED=$((FAILED + 1))
         elif jq -e '[.components[]? | select((.purl // "") | test("pkg:maven/(org.junit|org.projectlombok)"))] | length > 0' "$FOUND" >/dev/null 2>&1; then
             print_error "Java Maven project (test/provided deps not filtered — junit/lombok present in SBOM)"
             show_failure_log "test-java-maven"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         elif ! jq -e '[.components[]? | select(.name == "spring-web")] | length > 0' "$FOUND" >/dev/null 2>&1; then
             print_error "Java Maven project (deployable transitive dropped — spring-web missing after scope filter)"
             show_failure_log "test-java-maven"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
+        elif ! jq -e '[.components[]? | select((.purl // "") | startswith("pkg:maven/"))
+                | select([.hashes[]? | select(.alg == "SHA-256")] | length == 0)] | length == 0' "$FOUND" >/dev/null 2>&1; then
+            print_error "Java Maven project (a Maven component has no SHA-256 hash: dependency jars not fetched)"
+            show_failure_log "test-java-maven"
+            FAILED=$((FAILED + 1))
         else
-            print_success "Java Maven project ($COMP_COUNT components, test/provided filtered, runtime closure kept)"
-            ((PASSED++))
+            print_success "Java Maven project ($COMP_COUNT components, test/provided filtered, runtime closure kept, hashes present)"
+            PASSED=$((PASSED + 1))
         fi
     else
         print_error "Java Maven project (SBOM file not generated)"
         show_failure_log "test-java-maven"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Java Maven project (Scan failed)"
     show_failure_log "test-java-maven"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -521,23 +560,27 @@ EOF
 if run_scan_with_logs "test-ruby" "TestRubyApp" "1.0.0"; then
     if FOUND=$(find_bom_file "TestRubyApp" "1.0.0"); then
         COMP_COUNT=$(cat "$FOUND" | jq '.components | length' 2>/dev/null || echo "0")
-        if [ "$COMP_COUNT" -gt 0 ]; then
-            print_success "Ruby project ($COMP_COUNT components)"
-            ((PASSED++))
+        if [ "$COMP_COUNT" -gt 0 ] && ! GRAPH_PROBLEM=$(graph_shape_problem "$FOUND"); then
+            print_error "Ruby project (dependency graph: $GRAPH_PROBLEM)"
+            show_failure_log "test-ruby"
+            FAILED=$((FAILED + 1))
+        elif [ "$COMP_COUNT" -gt 0 ]; then
+            print_success "Ruby project ($COMP_COUNT components, dependency graph closed)"
+            PASSED=$((PASSED + 1))
         else
             print_error "Ruby project (SBOM is empty)"
             show_failure_log "test-ruby"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "Ruby project (SBOM file not generated)"
         show_failure_log "test-ruby"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Ruby project (Scan failed)"
     show_failure_log "test-ruby"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -563,23 +606,27 @@ EOF
 if run_scan_with_logs "test-php" "TestPHPApp" "1.0.0"; then
     if FOUND=$(find_bom_file "TestPHPApp" "1.0.0"); then
         COMP_COUNT=$(cat "$FOUND" | jq '.components | length' 2>/dev/null || echo "0")
-        if [ "$COMP_COUNT" -gt 0 ]; then
-            print_success "PHP project ($COMP_COUNT components)"
-            ((PASSED++))
+        if [ "$COMP_COUNT" -gt 0 ] && ! GRAPH_PROBLEM=$(graph_shape_problem "$FOUND"); then
+            print_error "PHP project (dependency graph: $GRAPH_PROBLEM)"
+            show_failure_log "test-php"
+            FAILED=$((FAILED + 1))
+        elif [ "$COMP_COUNT" -gt 0 ]; then
+            print_success "PHP project ($COMP_COUNT components, dependency graph closed)"
+            PASSED=$((PASSED + 1))
         else
             print_error "PHP project (SBOM is empty)"
             show_failure_log "test-php"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "PHP project (SBOM file not generated)"
         show_failure_log "test-php"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "PHP project (Scan failed)"
     show_failure_log "test-php"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -606,23 +653,27 @@ EOF
 if run_scan_with_logs "test-rust" "TestRustApp" "1.0.0"; then
     if FOUND=$(find_bom_file "TestRustApp" "1.0.0"); then
         COMP_COUNT=$(cat "$FOUND" | jq '.components | length' 2>/dev/null || echo "0")
-        if [ "$COMP_COUNT" -gt 0 ]; then
-            print_success "Rust project ($COMP_COUNT components)"
-            ((PASSED++))
+        if [ "$COMP_COUNT" -gt 0 ] && ! GRAPH_PROBLEM=$(graph_shape_problem "$FOUND"); then
+            print_error "Rust project (dependency graph: $GRAPH_PROBLEM)"
+            show_failure_log "test-rust"
+            FAILED=$((FAILED + 1))
+        elif [ "$COMP_COUNT" -gt 0 ]; then
+            print_success "Rust project ($COMP_COUNT components, dependency graph closed)"
+            PASSED=$((PASSED + 1))
         else
             print_error "Rust project (SBOM is empty)"
             show_failure_log "test-rust"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "Rust project (SBOM file not generated)"
         show_failure_log "test-rust"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Rust project (Scan failed)"
     show_failure_log "test-rust"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -645,29 +696,29 @@ if docker pull alpine:latest > /dev/null 2>&1; then
             SPEC_V=$(cat "$FOUND" | jq -r '.specVersion' 2>/dev/null || echo "?")
             if [ "$COMP_COUNT" -gt 0 ] && [ "$SPEC_V" = "1.6" ]; then
                 print_success "Docker Image ($COMP_COUNT components, CycloneDX $SPEC_V)"
-                ((PASSED++))
+                PASSED=$((PASSED + 1))
             elif [ "$COMP_COUNT" -le 0 ]; then
                 print_error "Docker Image (SBOM is empty)"
                 show_failure_log "test-docker-image"
-                ((FAILED++))
+                FAILED=$((FAILED + 1))
             else
                 print_error "Docker Image (specVersion=$SPEC_V, expected 1.6 — syft spec pin drifted)"
                 show_failure_log "test-docker-image"
-                ((FAILED++))
+                FAILED=$((FAILED + 1))
             fi
         else
             print_error "Docker Image (SBOM file not generated)"
             show_failure_log "test-docker-image"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "Docker Image (Scan failed)"
         show_failure_log "test-docker-image"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Docker Image (Cannot pull alpine:latest - network issue)"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -688,16 +739,16 @@ chmod +x test-binary
 if run_scan_with_logs "test-binary" "TestBinary" "1.0.0" "--target test-binary"; then
     if FOUND=$(find_bom_file "TestBinary" "1.0.0"); then
         print_success "Binary File"
-        ((PASSED++))
+        PASSED=$((PASSED + 1))
     else
         print_error "Binary File (SBOM file not generated)"
         show_failure_log "test-binary"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "Binary File (Scan failed)"
     show_failure_log "test-binary"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -707,28 +758,124 @@ cd "$TEST_DIR" || true
 # ========================================================
 print_test "Test 9/15: RootFS directory analysis"
 
-mkdir -p rootfs-test/usr/bin
+# etc/ plus at least two of bin/sbin/usr/lib/var is what _is_rootfs_dir() looks
+# for (bomlens.sh): etc/ alone, or etc/ plus only one of those, still reads as
+# an ordinary source tree and is routed to SOURCE instead, which would stop
+# this test from exercising the ROOTFS (syft) path it is meant to cover.
+mkdir -p rootfs-test/etc rootfs-test/usr/bin rootfs-test/var
 cd rootfs-test || true
 
 # Create minimal rootfs structure
 echo "test" > usr/bin/test-file
 
 if run_scan_with_logs "test-rootfs" "TestRootFS" "1.0.0" "--target ."; then
-    if FOUND=$(find_bom_file "TestRootFS" "1.0.0"); then
+    if FOUND=$(find_bom_file "TestRootFS" "1.0.0") && grep -q "Mode: ROOTFS" "$LOG_DIR/test-rootfs.log"; then
         print_success "RootFS Directory"
-        ((PASSED++))
+        PASSED=$((PASSED + 1))
     else
-        print_error "RootFS Directory (SBOM file not generated)"
+        print_error "RootFS Directory (SBOM file not generated, or not routed to ROOTFS)"
         show_failure_log "test-rootfs"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
 else
     print_error "RootFS Directory (Scan failed)"
     show_failure_log "test-rootfs"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
+
+# ========================================================
+# Test 9b: a plain source directory named directly with --target must be
+# routed to SOURCE (cdxgen), not ROOTFS (syft) — issue #47. Before the fix,
+# every directory --target (other than a Yocto build dir) was hard-routed to
+# ROOTFS regardless of what it held, so cdxgen never ran and the resulting
+# SBOM carried no resolved dependencies, licenses or hashes.
+# ========================================================
+print_test "Test 9b/15: --target directory routes to SOURCE, not ROOTFS"
+
+mkdir -p dirtarget-src/app
+cat > dirtarget-src/app/package.json <<'EOF'
+{ "name": "dirtarget-app", "version": "1.0.0", "dependencies": { "express": "^4.18.0" } }
+EOF
+
+if run_scan_with_logs "test-dirtarget" "DirTarget" "1.0.0" "--target dirtarget-src/app"; then
+    DT_BOM=$(find_bom_file "DirTarget" "1.0.0" || true)
+    if [ -n "$DT_BOM" ] \
+       && grep -q "Mode: SOURCE" "$LOG_DIR/test-dirtarget.log" \
+       && assert_bom_sane "$DT_BOM" "DirTarget"; then
+        print_success "--target directory (routed to SOURCE, cdxgen ran)"
+        PASSED=$((PASSED + 1))
+    else
+        print_error "--target directory (not routed to SOURCE, or SBOM missing/malformed)"
+        show_failure_log "test-dirtarget"
+        FAILED=$((FAILED + 1))
+    fi
+else
+    print_error "--target directory (Scan failed)"
+    show_failure_log "test-dirtarget"
+    FAILED=$((FAILED + 1))
+fi
+
+# ========================================================
+# Test 9c: a Yocto build directory with no SPDX document (read from its own
+# manifests instead) writes a conformance report for the SBOM read from the
+# build, judged as a Yocto build scan, and the summary does not call it missing.
+# ========================================================
+print_test "Test 9c/15: Yocto manifest fallback writes a conformance report"
+
+mkdir -p yocto-nospdx/tmp/deploy/images/qemux86-64 yocto-nospdx/tmp/deploy/licenses/qemux86-64 yocto-nospdx/tmp/log/cve
+cat > yocto-nospdx/tmp/deploy/images/qemux86-64/core-image-minimal-qemux86-64.rootfs.manifest <<'EOF'
+busybox core2-64 1.36.1
+EOF
+cat > yocto-nospdx/tmp/deploy/licenses/qemux86-64/license.manifest <<'EOF'
+PACKAGE NAME: busybox
+PACKAGE VERSION: 1.36.1
+RECIPE NAME: busybox
+LICENSE: GPLv2
+EOF
+echo '{"package": []}' > yocto-nospdx/tmp/log/cve/cve-summary.json
+
+if run_scan_with_logs "test-yocto-nospdx" "YoctoNoSpdx" "1.0.0" "--target yocto-nospdx"; then
+    YN_BOM=$(find_bom_file "YoctoNoSpdx" "1.0.0" || true)
+    # Not assert_bom_sane: a Yocto manifest BOM's root component is the image
+    # identity read from the build (e.g. "core-image-minimal-qemux86-64"), not
+    # the --project value, the same supplier-identity-is-not-ours-to-overwrite
+    # rule ANALYZE mode follows for a submitted SBOM. Checked directly instead.
+    # The conformance report comes from the scanner image. An image published
+    # before this change cannot write it, so against such an image only the
+    # manifest path is checked; the report and the scan mode are checked once
+    # the image has the feature.
+    YN_IMAGE="${SBOM_SCANNER_IMAGE:-ghcr.io/sktelecom/bomlens:latest}"
+    YN_FEATURE=false
+    if docker run --rm --entrypoint sh "$YN_IMAGE" -c 'grep -q YOCTO_FROM_BUILD /usr/local/bin/run-scan' >/dev/null 2>&1; then
+        YN_FEATURE=true
+    fi
+    YN_OK=false
+    if [ -n "$YN_BOM" ] \
+       && jq -e '.bomFormat == "CycloneDX" and ((.components | type) == "array")' "$YN_BOM" >/dev/null 2>&1 \
+       && grep -q "No SPDX in this build" "$LOG_DIR/test-yocto-nospdx.log"; then
+        YN_OK=true
+        if [ "$YN_FEATURE" = "true" ]; then
+            jq -e '[.metadata.properties[]? | select(.name == "bomlens:scanMode") | .value] == ["YOCTO"]' "$YN_BOM" >/dev/null 2>&1 \
+                && [ -f "$(dirname "$YN_BOM")/YoctoNoSpdx_1.0.0_conformance.json" ] \
+                && ! grep -q "requested but not produced" "$LOG_DIR/test-yocto-nospdx.log" \
+                || YN_OK=false
+        fi
+    fi
+    if [ "$YN_OK" = "true" ]; then
+        print_success "Yocto manifest fallback (manifest path taken; conformance report and scan mode checked: $YN_FEATURE)"
+        PASSED=$((PASSED + 1))
+    else
+        print_error "Yocto manifest fallback (manifest path not taken, no conformance report, or a warning was printed)"
+        show_failure_log "test-yocto-nospdx"
+        FAILED=$((FAILED + 1))
+    fi
+else
+    print_error "Yocto manifest fallback (Scan failed)"
+    show_failure_log "test-yocto-nospdx"
+    FAILED=$((FAILED + 1))
+fi
 
 # ========================================================
 # Test 10: Example projects validation
@@ -740,13 +887,13 @@ EXAMPLE_TOTAL=0
 
 for example in "$EXAMPLES_DIR"/*; do
     if [ -d "$example" ]; then
-        ((EXAMPLE_TOTAL++))
+        EXAMPLE_TOTAL=$((EXAMPLE_TOTAL + 1))
         
         cd "$example"
         
         # Check if README exists
         if [ -f "README.md" ]; then
-            ((EXAMPLE_PASSED++))
+            EXAMPLE_PASSED=$((EXAMPLE_PASSED + 1))
         fi
         
         cd "$TEST_DIR"
@@ -755,10 +902,10 @@ done
 
 if [ $EXAMPLE_TOTAL -eq $EXAMPLE_PASSED ]; then
     print_success "Example Project ($EXAMPLE_PASSED/$EXAMPLE_TOTAL complete)"
-    ((PASSED++))
+    PASSED=$((PASSED + 1))
 else
     print_error "Example Project ($EXAMPLE_PASSED/$EXAMPLE_TOTAL complete)"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -771,7 +918,7 @@ print_test "Test 11/15: ZIP archive ingestion"
 
 if ! command -v zip > /dev/null 2>&1; then
     print_error "ZIP ingestion (zip command unavailable)"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 else
     mkdir -p zip-src/app
     cat > zip-src/app/package.json <<'EOF'
@@ -783,19 +930,19 @@ EOF
         # --all also turns on the SPDX export, which lands next to the CycloneDX BOM.
         ZIP_BOM=$(find_bom_file "TestZipApp" "1.0.0" || true)
         if [ -n "$ZIP_BOM" ] \
-           && [ -f "TestZipApp_1.0.0_risk-report.md" ] \
+           && [ -f "$(dirname "$ZIP_BOM")/TestZipApp_1.0.0_risk-report.md" ] \
            && assert_spdx_sane "$(dirname "$ZIP_BOM")/TestZipApp_1.0.0_bom.spdx.json"; then
             print_success "ZIP ingestion (SBOM + risk-report + SPDX export)"
-            ((PASSED++))
+            PASSED=$((PASSED + 1))
         else
             print_error "ZIP ingestion (SBOM, risk-report or SPDX export missing)"
             show_failure_log "test-zip"
-            ((FAILED++))
+            FAILED=$((FAILED + 1))
         fi
     else
         print_error "ZIP ingestion (Scan failed)"
         show_failure_log "test-zip"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
     fi
     cd "$TEST_DIR" || true
 fi
@@ -870,11 +1017,11 @@ if [ "$bs_ok" = true ] \
    && diff -q "$TEST_DIR/bs1.json" "$TEST_DIR/bs2.json" >/dev/null 2>&1 \
    && assert_bom_sane "$TEST_DIR/bs2.json" "ByteStable"; then
     print_success "Python --byte-stable (two scans byte-identical, metadata sane)"
-    ((PASSED++))
+    PASSED=$((PASSED + 1))
 else
     print_error "Python --byte-stable (non-reproducible or metadata/components invalid)"
     show_failure_log "test-bytestable-2"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -904,11 +1051,11 @@ fi
 
 if [ "$iso_ok" = true ]; then
     print_success "Source scan keeps the tree clean (bundle in Isolation_1.0.0/)"
-    ((PASSED++))
+    PASSED=$((PASSED + 1))
 else
     print_error "Source scan leaked artifacts into the scanned tree"
     show_failure_log "test-isolation"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -934,11 +1081,11 @@ fi
 
 if [ "$od_ok" = true ]; then
     print_success "--output-dir honored ($CUSTOM_OUT/OutDir_1.0.0/)"
-    ((PASSED++))
+    PASSED=$((PASSED + 1))
 else
     print_error "--output-dir not honored"
     show_failure_log "test-outdir"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true
@@ -964,11 +1111,11 @@ fi
 
 if [ "$ts_ok" = true ]; then
     print_success "--timestamp run folder created ($tsdir)"
-    ((PASSED++))
+    PASSED=$((PASSED + 1))
 else
     print_error "--timestamp did not create a timestamped folder"
     show_failure_log "test-timestamp"
-    ((FAILED++))
+    FAILED=$((FAILED + 1))
 fi
 
 cd "$TEST_DIR" || true

@@ -21,14 +21,16 @@ One tool, BomLens, produces both layers; only the input changes. The requirement
 
 ## Common setup
 
-> **Windows**: the commands here are for macOS/Linux. See [Getting started](../start/first-scan.md) for the `scan-sbom.bat` and WSL2 equivalents.
+> **Windows**: the commands here are for macOS/Linux. See [First scan](../start/first-scan.md) for the `bomlens.bat` and WSL2 equivalents.
 
 ```bash
-# Docker 20.10+ required. Pull the scanner image once.
-docker pull ghcr.io/sktelecom/bomlens:latest
+# Docker 20.10+ required. The first scan pulls the scanner image of your release.
 
-# Keep the script path in a variable.
-SBOM=/path/to/bomlens/scripts/scan-sbom.sh
+# Keep the script path in a variable, and send every layer's output to one
+# shared directory (each still lands in its own {project}_{version}/ subfolder
+# under it — see "Where outputs go" in the CLI reference).
+SBOM=/path/to/bomlens/scripts/bomlens.sh
+OUT=/path/to/server-sboms
 ```
 
 ## Layer 1 — OS packages
@@ -39,11 +41,13 @@ Scan the server's rootfs (the extracted root filesystem) or a container image of
 # A rootfs directory:
 $SBOM --project mms-relay-os --version 6.10 \
   --target /path/to/server-rootfs \
+  --output-dir "$OUT" \
   --all --generate-only
 
 # Or, if the server is packaged as a container image:
 $SBOM --project mms-relay-os --version 6.10 \
   --target mms-relay:6.10 \
+  --output-dir "$OUT" \
   --all --generate-only
 ```
 
@@ -55,7 +59,7 @@ Scan the application source after the build. With a package manager (Maven, npm,
 
 ```bash
 cd /path/to/app-source
-$SBOM --project mms-relay-app --version 2.0.0 --all --generate-only
+$SBOM --project mms-relay-app --version 2.0.0 --output-dir "$OUT" --all --generate-only
 ```
 
 Build first. Scanning before the build or install leaves transitive dependencies unresolved. For a pure CMake/Make application with no manifest, the component list is sparse; add `--deep-license` to record the first-party source licenses.
@@ -69,6 +73,7 @@ Analyze the build-output binary or firmware image to catch what tooling can find
 ```bash
 $SBOM --project mms-relay-bin --version 2.0.0 \
   --target /path/to/delivered-binary \
+  --output-dir "$OUT" \
   --all --generate-only
 ```
 
@@ -79,7 +84,10 @@ For what the scan still misses, record the source and version by hand from the b
 Keep the per-layer SBOMs (and the static-link SBOM) as they are. Check each one — not a combined file — so a gap is caught where it belongs. Confirm it is well formed and that its components carry real purls.
 
 ```bash
-for bom in mms-relay-os_6.10_bom.json mms-relay-app_2.0.0_bom.json mms-relay-bin_2.0.0_bom.json; do
+cd "$OUT"
+for bom in mms-relay-os_6.10/mms-relay-os_6.10_bom.json \
+           mms-relay-app_2.0.0/mms-relay-app_2.0.0_bom.json \
+           mms-relay-bin_2.0.0/mms-relay-bin_2.0.0_bom.json; do
   echo "$bom: $(jq '.components | length' "$bom") components, \
 $(jq '[.components[] | select(.purl)] | length' "$bom") with purl"
 done
@@ -95,16 +103,23 @@ Merge only when an external system expects a single product BOM (Dependency-Trac
 
 <!-- runnable -->
 ```bash
+cd "$OUT"
 $SBOM --project mms-relay-server --version 1.0.0 \
-  --merge mms-relay-os_6.10_bom.json \
-          mms-relay-app_2.0.0_bom.json \
-          mms-relay-bin_2.0.0_bom.json \
+  --merge mms-relay-os_6.10/mms-relay-os_6.10_bom.json \
+          mms-relay-app_2.0.0/mms-relay-app_2.0.0_bom.json \
+          mms-relay-bin_2.0.0/mms-relay-bin_2.0.0_bom.json \
   --generate-only
 ```
 
-This writes `mms-relay-server_1.0.0_bom.json` with `metadata.component` set to the server product, plus the notice and risk report over the merged set. Each component keeps a `bomlens:layer` property, so you can still filter by layer (`jq '.components[] | select(.properties[]?.value == "centos")'`).
+This writes `mms-relay-server_1.0.0/mms-relay-server_1.0.0_bom.json` with `metadata.component` set to the server product, plus the notice and risk report over the merged set. Each component keeps a `bomlens:layer` property set to the `--project` of the layer it came from, so you can still filter by layer (`jq '.components[] | select(.properties[]?.value == "mms-relay-os")'`).
 
-The merge preserves each layer's `dependencies` graph (edges unioned by ref), so the merged BOM keeps its transitive-dependency information and passes the conformance check's transitive-dependency item. Cross-ecosystem `bom-ref` collisions are rare; identical refs have their dependsOn lists unioned.
+The merge preserves each layer's `dependencies` graph, so the merged BOM keeps its transitive-dependency information and passes the conformance check's transitive-dependency item. Each layer's own root component stays in the merged SBOM, marked `bomlens:layerRoot`, and the product root (`bomlens-root:<Project>@<Version>`) depends on every layer root, so the graph reaches each layer from the product. When the same package appears in two layers, the edges of the copy that was dropped and the components nested in it move to the one that was kept, and an edge to a component that is in no layer is dropped. When two layers use the same `bom-ref` for different components, the later layer's gets a new one and its edges follow, so the layers stay apart.
+
+Besides components and `dependencies` (`provides` included), the merge carries `services` and `compositions`. What layers disagree about in `compositions`, and the product itself, are stated as `unknown`. A layer's statement about its whole document, one that names no component, is not carried. It does not carry the other sections of a layer: `vulnerabilities`, `annotations`, `formulation`, `declarations`, `definitions`, and the document's own metadata, external references and signature. When two copies of a package differ in other fields, such as the license or the CPE, the first layer's stay. Keep the layer SBOMs when you need any of these.
+
+Add `--merge-type device` (or `firmware`, `operating-system`) when the product is an appliance rather than an application.
+
+A merged SBOM is a combination of files you pass in, so the submission profile's exemption of first-party components from the PURL rows, which holds only for components a declaration added in the same scan, does not carry over into it. When the product is a Linux device, scan the delivered root filesystem once with a declaration file instead (see the [Linux device SBOM guide](linux-device.md)).
 
 ## What makes a server SBOM incomplete
 
@@ -115,7 +130,7 @@ The merge preserves each layer's `dependencies` graph (edges unioned by ref), so
 
 ## Using the web UI
 
-The OS and application layers can also run from the web UI (`$SBOM --ui`). Put the rootfs under the folder where you launch the UI and use the **Directory path** input, or scan a container image with the **Docker image** input. Paths outside the launch folder are rejected for safety; to scan a rootfs stored elsewhere, launch the UI with `--ui --mount <dir>` and the folder appears as a read-only location in the Directory path input. `--mount /` exposes the running host OS itself the same way (pseudo filesystems such as `/proc` and `/sys` are skipped automatically, and results still save under the launch folder). The static-link layer and the optional merge are most direct from the CLI.
+The OS and application layers can also run from the web UI (`$SBOM --ui`). Put the rootfs under the folder where you launch the UI and use the **Choose folder** input, or scan a container image with the **Docker image** input. Paths outside the launch folder are rejected for safety; to scan a rootfs stored elsewhere, launch the UI with `--ui --mount <dir>` and the folder appears as a read-only location in the Directory path input. `--mount /` exposes the running host OS itself the same way (pseudo filesystems such as `/proc` and `/sys` are skipped automatically, and results still save under the launch folder). The static-link layer and the optional merge are most direct from the CLI.
 
 ---
 

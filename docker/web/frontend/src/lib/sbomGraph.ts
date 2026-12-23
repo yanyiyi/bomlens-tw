@@ -25,6 +25,10 @@ export interface RawComponent {
   purl?: string;
   type?: string;
   licenses?: unknown;
+  cpe?: unknown;
+  hashes?: unknown;
+  supplier?: unknown;
+  properties?: { name?: string; value?: string }[];
 }
 
 export interface RawSbom {
@@ -45,7 +49,8 @@ export interface GraphNode {
   direct: boolean;
   /** The document's own component: neither direct nor transitive, it is the
    *  thing that was scanned. Drawn as neither would say it is a dependency of
-   *  itself, and the legend has no colour that means that. */
+   *  itself, and the legend has no colour that means that. The scanned image,
+   *  binary or firmware under a product root (bomlens:scan-target) is one too. */
   root?: boolean;
   /** worst severity of this package's known vulnerabilities, if any. */
   vuln?: Severity;
@@ -99,8 +104,33 @@ function readLicenses(raw: unknown): string[] {
   return out;
 }
 
+const SCAN_TARGET_TYPES = new Set(["container", "firmware", "file", "device", "platform"]);
+
+/** The scanned images, binaries or firmware of an IMAGE, BINARY or FIRMWARE
+ *  scan: the components of an artifact type marked bomlens:scan-target=true
+ *  (stamp-metadata.sh --keep-target moves the artifact under the product root).
+ *  A scan writes one; a merge of several scans carries one per input. Same rule
+ *  as the server's `_scan_targets`. */
+export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
+  return components.filter(
+    (c) =>
+      !!c &&
+      typeof c.type === "string" &&
+      SCAN_TARGET_TYPES.has(c.type) &&
+      Array.isArray(c.properties) &&
+      c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true"),
+  );
+}
+
+/** The scan target when there is exactly one (a scan), else undefined (none, or
+ *  a merge with several). Same rule as the server's `_scan_target`. */
+export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
+  const targets = scanTargetsOf(components);
+  return targets.length === 1 ? targets[0] : undefined;
+}
+
 /** A component's stable key, matching how `dependencies[].ref` addresses it. */
-function refOf(c: RawComponent): string {
+export function refOf(c: RawComponent): string {
   return c["bom-ref"] || c.purl || `${c.group ? c.group + "/" : ""}${c.name}@${c.version}`;
 }
 
@@ -119,12 +149,42 @@ export async function loadSbom(
   return (await res.json()) as RawSbom;
 }
 
-export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
-  const components = Array.isArray(sbom.components) ? sbom.components : [];
+const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();
+
+/** `loadSbom`, fetched and parsed once for all the screens showing one result.
+ *  `owner` is that result's component list: a reloaded or patched result brings a
+ *  new one, so a rewritten SBOM is read again, and the old copy is collected. */
+export function loadSbomCached(id: string | null | undefined, name: string, owner: object): Promise<RawSbom> {
+  let files = sbomCache.get(owner);
+  if (!files) sbomCache.set(owner, (files = new Map()));
+  const key = fileUrl(id, name);
+  let pending = files.get(key);
+  if (!pending) {
+    pending = loadSbom(id, name);
+    files.set(key, pending);
+    // A failure is not kept: the next request tries again.
+    pending.catch(() => files.delete(key));
+  }
+  return pending;
+}
+
+export function parseSbomGraph(
+  sbom: RawSbom,
+  vulnOf?: VulnLookup,
+  /** false leaves `tree` empty, for a caller that needs only nodes and edges. */
+  withTree = true,
+): SbomGraph {
+  const allComponents = Array.isArray(sbom.components) ? sbom.components : [];
+  // The scanned artifact is the thing scanned, not one of its own packages: it
+  // stays out of the component count and the flat list, as on the server.
+  const targets = scanTargetsOf(allComponents);
+  const target = targets.length === 1 ? targets[0] : undefined;
+  const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
+  const components = targets.length ? allComponents.filter((c) => !targets.includes(c)) : allComponents;
 
   // Index every component by both bom-ref and purl so dependency refs resolve.
   const byRef = new Map<string, RawComponent>();
-  for (const c of components) {
+  for (const c of allComponents) {
     if (c["bom-ref"]) byRef.set(c["bom-ref"], c);
     if (c.purl) byRef.set(c.purl, c);
   }
@@ -162,7 +222,7 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
     for (const t of targets) dependedOn.add(t);
   }
 
-  const hasDependencies = adjacency.size > 0 && Array.from(adjacency.values()).some((t) => t.length > 0);
+  let hasDependencies = adjacency.size > 0 && Array.from(adjacency.values()).some((t) => t.length > 0);
 
   // Roots = the metadata component's direct dependencies, or (when the root has
   // no dependency entry) every ref that nothing else depends on. The same set
@@ -176,10 +236,31 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
   // back to "refs nothing depends on" whenever the root yields no children.
   const rootChildren =
     metaRef && adjacency.has(metaRef) ? adjacency.get(metaRef)! : [];
-  const rootRefs =
+  let rootRefs =
     rootChildren.length > 0
       ? rootChildren
       : Array.from(adjacency.keys()).filter((ref) => !dependedOn.has(ref));
+  // An IMAGE, BINARY or FIRMWARE scan reads root -> scan target -> what the
+  // artifact holds. The target's children are the direct dependencies, one
+  // level below the root (the server's `_scope_index` applies the same rule).
+  if (hasDependencies && targetRef && rootRefs.length === 1 && rootRefs[0] === targetRef) {
+    rootRefs = adjacency.get(targetRef) ?? [];
+    // With no other edge, the target's list is the stamp's stand-in for a graph
+    // the scanner never wrote (every component nothing depends on): the SBOM is
+    // flat and has no scope to show.
+    const others = Array.from(adjacency.entries()).some(
+      ([ref, targets]) => targets.length > 0 && ref !== metaRef && ref !== targetRef,
+    );
+    if (!others) {
+      const compRefs = new Set<string>();
+      for (const c of components) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) compRefs.add(c["bom-ref"]);
+      const rootSet = new Set(rootRefs);
+      if (rootSet.size === compRefs.size && Array.from(rootSet).every((r) => compRefs.has(r))) {
+        hasDependencies = false;
+        rootRefs = [];
+      }
+    }
+  }
   const directRefs = new Set<string>(rootRefs);
 
   // ---- flat graph (nodes = all components, edges = dependsOn) ----
@@ -199,7 +280,7 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
       type: m.type,
       licenses: m.licenses,
       direct: directRefs.has(id),
-      root: metaRef ? id === metaRef : false,
+      root: (metaRef ? id === metaRef : false) || (targetRef ? id === targetRef : false),
       vuln: m.vuln,
     };
   });
@@ -210,7 +291,9 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
 
   // ---- hierarchy tree ----
   let tree: TreeNode[];
-  if (!hasDependencies) {
+  if (!withTree) {
+    tree = [];
+  } else if (!hasDependencies) {
     // No dependency graph: flat list of components at depth 0.
     tree = components.map((c) => {
       const ref = refOf(c);
@@ -264,4 +347,74 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
     hasDependencies,
     componentCount: components.length,
   };
+}
+
+/** Where one tree node sits: the dot-joined child-index path `DependencyTree`
+ *  uses as its row key (e.g. "0.2.1" = tree[0].children[2].children[1]), and
+ *  every ancestor's own path, so a caller can expand exactly the branches that
+ *  lead to it without expanding anything else. */
+export interface TreePathResult {
+  /** The matched node's own path (for scrolling/focusing its row). */
+  target: string;
+  /** Every ancestor's path, root-to-parent order (to add to the tree's open
+   *  set). Does not include `target` itself. */
+  ancestors: string[];
+}
+
+/**
+ * Find one path from a root to the first node matching `name` (and `version`,
+ * when given). Cost is proportional to the number of dependency edges, not the
+ * component count: most of a large SBOM's components carry no edges at all
+ * (measured on a 60,126-component firmware scan, only 772 were wired into
+ * `dependencies[]`), so this stays cheap even at that scale, and does not need
+ * pre-computation or a cache: a fresh search per click is fine.
+ *
+ * A package can sit under more than one parent (two direct dependencies both
+ * pulling in the same transitive one). This returns the first path a
+ * depth-first walk finds, not every path, a known, documented limitation
+ * (the same one `DependencyTree`'s own doc comment already notes: "the same
+ * package can sit under two parents").
+ *
+ * Two passes: first requires an exact version match (when `version` is
+ * given), then falls back to a name-only match. This matters when the same
+ * name resolves to two different versions in the tree (e.g. a dependency
+ * conflict where one branch still pulls a vulnerable version while another
+ * already resolved to the fix), so searching for the vulnerable one by name
+ * alone could land on the already-fixed sibling instead.
+ */
+export function findPathToRef(
+  tree: TreeNode[],
+  target: { name: string; version?: string },
+): TreePathResult | null {
+  const exact = findFirstMatch(
+    tree,
+    (node) => node.name === target.name && !!target.version && node.version === target.version,
+  );
+  if (exact) return exact;
+  return findFirstMatch(tree, (node) => node.name === target.name);
+}
+
+/**
+ * Find the first node (depth-first, same order the tree renders) satisfying
+ * `predicate`. The general form `findPathToRef` is built on; also used
+ * directly for the Dependencies tree's own search box, where the match is a
+ * substring on the name rather than an exact name+version pair.
+ */
+export function findFirstMatch(
+  tree: TreeNode[],
+  predicate: (node: TreeNode) => boolean,
+): TreePathResult | null {
+  const walk = (nodes: TreeNode[], prefix: string, ancestors: string[]): TreePathResult | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const path = prefix ? `${prefix}.${i}` : String(i);
+      if (predicate(node)) return { target: path, ancestors };
+      if (!node.cycle) {
+        const found = walk(node.children, path, [...ancestors, path]);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  return walk(tree, "", []);
 }

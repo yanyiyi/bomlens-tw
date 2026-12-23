@@ -73,6 +73,16 @@ export function filterRecent(
  */
 export type ScanType = "ai" | "source" | "firmware" | "container" | "rootfs" | "sbom";
 
+const CANCELLED_TYPE: Record<string, ScanType> = {
+  "docker-image": "container",
+  "firmware-upload": "firmware",
+  "ai-model": "ai",
+  "model-upload": "ai",
+  "ai-declare": "ai",
+  "sbom-upload": "sbom",
+  "scan-target-src": "source",
+};
+
 export function scanType(scan: RecentScan): ScanType {
   if (scan.isAiScan) return "ai";
   // A submitted SBOM is the one case the root component type gets wrong: a
@@ -86,6 +96,9 @@ export function scanType(scan: RecentScan): ScanType {
   // label even though the saved input says exactly what was pointed at — so a
   // folder scan sat in the list as "SBOM" and dropped out of every other filter.
   if (scan.inputSource === "rootfs-dir") return "rootfs";
+  // A cancelled scan wrote no SBOM, so there is no component type to read; what
+  // it was pointed at is all there is.
+  if (scan.cancelled) return CANCELLED_TYPE[scan.inputSource ?? ""] ?? "source";
   switch (scan.componentType) {
     // A model can also be the SBOM's own root component rather than an entry in
     // components[], which is what `isAiScan` reads. Both spellings are the same
@@ -208,10 +221,14 @@ export function scanComparison(
   currentId: string,
 ): ScanComparison | null {
   const current = recent.find((s) => s.id === currentId);
-  if (!current) return null;
+  // A refused or cancelled run has no SBOM, so it has nothing to compare and is
+  // no baseline.
+  if (!current || current.refused || current.cancelled) return null;
   const prev = recent
     .filter(
       (s) =>
+        !s.refused &&
+        !s.cancelled &&
         s.id !== currentId &&
         s.project === current.project &&
         s.generatedAt < current.generatedAt,
@@ -255,4 +272,51 @@ export function formatRelativeTime(
   if (abs < 86_400 * 365)
     return rtf.format(Math.round(diffSec / (86_400 * 30)), "month");
   return rtf.format(Math.round(diffSec / (86_400 * 365)), "year");
+}
+
+/** Types the demo's "start here" strip offers, in the order it lists them. */
+const START_TYPES: ScanType[] = ["source", "container", "ai"];
+
+/**
+ * Up to three scans to recommend to a first-time visitor of the demo: the
+ * newest source project, container image and AI model in the list. Chosen by
+ * type from the loaded list, never by id, so a recapture that renames or
+ * reorders the data cannot break it. A type with no scan is simply skipped.
+ */
+export function pickStartScans(scans: RecentScan[]): RecentScan[] {
+  const picked: RecentScan[] = [];
+  for (const ty of START_TYPES) {
+    const newest = scans
+      .filter((s) => scanType(s) === ty)
+      .sort((a, b) => b.generatedAt - a.generatedAt)[0];
+    if (newest) picked.push(newest);
+  }
+  return picked;
+}
+
+/**
+ * The newest scan of a project that has been scanned more than once, with the
+ * scan it is compared against. The demo uses it to point at the comparison
+ * card, which only appears once a project has two scans. Null when no project
+ * has.
+ */
+export function pickComparedScan(scans: RecentScan[]): RecentScan | null {
+  const newestFirst = [...scans].sort((a, b) => b.generatedAt - a.generatedAt);
+  return newestFirst.find((s) => scanComparison(scans, s.id)) ?? null;
+}
+
+/**
+ * Shorten a long name to at most `max` characters by replacing the middle with
+ * an ellipsis, so both the start (what it is) and the end (often a file
+ * extension or architecture) stay readable. A name that already fits is
+ * returned unchanged. The caller keeps the full name for tooltips and
+ * assistive technology.
+ */
+export function middleEllipsis(name: string, max: number): string {
+  const chars = Array.from(name);
+  if (chars.length <= max || max < 3) return name;
+  const keep = max - 1;
+  const tail = Math.floor(keep / 2);
+  const head = keep - tail;
+  return chars.slice(0, head).join("") + "…" + chars.slice(chars.length - tail).join("");
 }

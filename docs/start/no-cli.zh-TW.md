@@ -69,8 +69,6 @@ flowchart TD
 
 要確認一切就緒，請雙擊解壓後資料夾裡的 `scripts\check-setup.bat`。它會依你的 Windows 顯示語言，檢查 Docker 的安裝與執行狀態、掃描器映像檔以及連接埠狀態。
 
-![第一次執行 sbom-ui.bat 時的主控台視窗，顯示映像檔下載提示](../images/bat-console.png)
-
 ![BomLens 網頁介面](../images/web-ui.png)
 
 ## macOS 顯示應用程式已損毀時 {#if-macos-says-the-app-is-damaged}

@@ -1,3 +1,7 @@
+---
+description: BomLens에 새 프로그래밍 언어나 패키지 매니저 지원을 단계별로 추가하는 방법을 설명한다.
+---
+
 # 패키지 매니저 추가 가이드
 
 새로운 프로그래밍 언어 또는 패키지 매니저 지원을 추가하는 방법을 단계별로 설명합니다.
@@ -23,7 +27,7 @@
 
 ```bash
 # img_for_lang() 예시 — 새 언어 항목 추가
-newlang) echo "ghcr.io/cyclonedx/cdxgen-debian-newlang:$CDXGEN_TAG" ;;
+newlang) echo "${p}cdxgen-debian-newlang:$CDXGEN_TAG" ;;
 ```
 
 ### 2. 의존성 보강이 필요하면 build-prep.sh 수정
@@ -73,7 +77,7 @@ examples/<language>/
 
 ## 예제: Kotlin 지원 추가
 
-Kotlin은 Gradle 빌드 시스템을 사용하며 JVM 기반이므로, `detect_lang()`의 `java` 분기(`*.gradle.kts` 감지)와 `cdxgen-temurin-java21` 이미지를 그대로 재활용합니다.
+Kotlin은 Gradle 빌드 시스템을 사용하며 JVM 기반이므로, `detect_lang()`의 `java` 분기(`*.gradle.kts` 감지)와 Java 이미지 선택 방식(`jvmToolchain(N)`과 래퍼 버전 기준, [Java (Gradle)](../reference/ecosystems.ko.md#java-gradle) 참고)을 그대로 재활용합니다.
 
 ### Gradle 잠금 파일 생성 방법
 

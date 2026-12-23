@@ -39,7 +39,7 @@ newlang) echo "ghcr.io/cyclonedx/cdxgen-debian-newlang:$CDXGEN_TAG" ;;
 在 `examples/` 目錄底下加入範例專案。
 
 ```
-examples/kotlin/
+examples/<語言>/
 ├── README.md              # 範例說明
 ├── build.gradle.kts       # 建置檔案
 ├── gradle.lockfile        # 鎖定檔案（必要！）
@@ -113,7 +113,7 @@ Kotlin 使用 Gradle 建置系統，執行在 JVM 上，因此直接沿用 `dete
 ### 如何產生 Gradle 鎖定檔案
 
 ```bash
-cd examples/kotlin
+cd examples/<語言>
 
 # 在 build.gradle.kts 加上相依項目鎖定設定
 cat >> build.gradle.kts << 'EOF'

@@ -7,16 +7,22 @@ import type { AiProfile, ConformanceCheck } from "./api";
 import {
   baseTally,
   checkKind,
+  conformanceReports,
+  formatMeasure,
+  formConformanceProfile,
   clusterOf,
   crosswalkTotals,
   dedupeMissing,
   elementCoverage,
+  explainedEntries,
   g7Tally,
   groupG7ByCluster,
   kindTally,
   matchesQuery,
   missingOverflow,
   profileCard,
+  profileLabelKey,
+  resultQuality,
   sortByAttention,
   splitChecks,
   verdictTally,
@@ -351,9 +357,21 @@ describe("profileCard", () => {
       licenseTotal: 2,
       licenseBehavioral: 1,
       licenseNonCommercial: 1,
+      licenseNoDerivatives: 0,
+      licenseProprietary: 0,
       frameworkCount: 2,
       crosswalk: { total: 14, present: 8, gap: 4, review: 2, failed: 0 },
     });
+  });
+
+  it("passes the no-derivatives and proprietary counts through when the profile has them", () => {
+    const card = profileCard({
+      ...profile,
+      licenseReview: { total: 5, behavioral: 1, nonCommercial: 1, noDerivatives: 1, proprietary: 2 },
+    });
+    expect(card.licenseTotal).toBe(5);
+    expect(card.licenseNoDerivatives).toBe(1);
+    expect(card.licenseProprietary).toBe(2);
   });
 });
 
@@ -413,5 +431,152 @@ describe("matchesQuery", () => {
   it("requires all words, and an empty query matches everything", () => {
     expect(matchesQuery(row, "BSI 9.9.9")).toBe(false);
     expect(matchesQuery(row, "   ")).toBe(true);
+  });
+});
+
+describe("resultQuality", () => {
+  const base = { result: "pass", checks: [check("timestamp", "pass", { required: true })] };
+
+  it("flags an empty result", () => {
+    const q = resultQuality({ ...base, emptyResult: true, softwareComponentCount: 0,
+      licenseCoverage: { declared: 0, total: 0, pct: null } });
+    expect(q).toEqual({ empty: true, noLicenses: false, license: null });
+  });
+
+  it("flags a non-empty set where no component declares a license", () => {
+    const q = resultQuality({ ...base, emptyResult: false, softwareComponentCount: 157,
+      licenseCoverage: { declared: 0, total: 157, pct: 0 } });
+    expect(q.noLicenses).toBe(true);
+    expect(q.license).toEqual({ declared: 0, total: 157, pct: 0 });
+  });
+
+  it("does not call 1 of 157 (rounded down to 0%) 'none', but keeps the figure", () => {
+    const q = resultQuality({ ...base, emptyResult: false,
+      licenseCoverage: { declared: 1, total: 157, pct: 0 } });
+    expect(q.noLicenses).toBe(false);
+    expect(q.license).toEqual({ declared: 1, total: 157, pct: 0 });
+  });
+
+  it("does not flag partial coverage but keeps the figure", () => {
+    const q = resultQuality({ ...base, emptyResult: false,
+      licenseCoverage: { declared: 30, total: 100, pct: 30 } });
+    expect(q.noLicenses).toBe(false);
+    expect(q.license?.pct).toBe(30);
+  });
+
+  it("shows no figure when the percentage is unknown", () => {
+    const q = resultQuality({ ...base, emptyResult: false,
+      licenseCoverage: { declared: 0, total: 5, pct: null } });
+    expect(q).toEqual({ empty: false, noLicenses: false, license: null });
+  });
+
+  it("yields nothing for a report without the fields", () => {
+    expect(resultQuality(base)).toEqual({ empty: false, noLicenses: false, license: null });
+  });
+
+  it("skips AI documents, whose G7 checks carry the judgement", () => {
+    const q = resultQuality({ ...base, emptyResult: true,
+      licenseCoverage: { declared: 0, total: 2, pct: 0 } }, true);
+    expect(q).toEqual({ empty: false, noLicenses: false, license: null });
+  });
+});
+
+describe("explainedEntries", () => {
+  const row = (explained: unknown): ConformanceCheck =>
+    ({
+      id: "versions-needed",
+      label: "Versions needed",
+      required: true,
+      status: "pass",
+      detail: "0 without a version, 3 explained by the supplier",
+      explained,
+    }) as ConformanceCheck;
+
+  it("lists the explained components of a passing row in report order", () => {
+    expect(
+      explainedEntries(
+        row([
+          { name: "libradius", reason: "own-code" },
+          { name: "vendor-blob", reason: "not-open-source" },
+          { name: "quagga", reason: "version-unknown" },
+        ]),
+      ),
+    ).toEqual([
+      { name: "libradius", reason: "own-code" },
+      { name: "vendor-blob", reason: "not-open-source" },
+      { name: "quagga", reason: "version-unknown" },
+    ]);
+  });
+
+  it("drops unknown reasons, nameless entries and non-objects", () => {
+    expect(
+      explainedEntries(
+        row([
+          { name: "bogus", reason: "made-up" },
+          { name: "", reason: "own-code" },
+          null,
+          "x",
+          { name: "ok", reason: "own-code" },
+        ]),
+      ),
+    ).toEqual([{ name: "ok", reason: "own-code" }]);
+  });
+
+  it("is empty when the row carries no list", () => {
+    expect(explainedEntries(row(undefined))).toEqual([]);
+    expect(explainedEntries(row("not-a-list"))).toEqual([]);
+  });
+});
+
+describe("conformanceReports", () => {
+  it("keeps the readable reports by name and drops the JSON", () => {
+    const files = [
+      { name: "a_1.0_conformance.json" },
+      { name: "a_1.0_conformance.md" },
+      { name: "a_1.0_bom.json" },
+      { name: "a_1.0_conformance.html" },
+    ];
+    expect(conformanceReports(files).map((f) => f.name)).toEqual([
+      "a_1.0_conformance.html",
+      "a_1.0_conformance.md",
+    ]);
+  });
+});
+
+describe("formatMeasure", () => {
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const unit = (n: number) => (n === 1 ? "component" : "components");
+  it("groups digits and localizes the component unit", () => {
+    expect(formatMeasure("4% (2772/60118)", fmt, unit)).toBe("4% (2,772/60,118)");
+    expect(formatMeasure("32/40 component(s)", fmt, unit)).toBe("32/40 components");
+    expect(formatMeasure("0/1 component(s)", fmt, unit)).toBe("0/1 component");
+    expect(formatMeasure("not present in the SBOM", fmt, unit)).toBe("not present in the SBOM");
+  });
+});
+
+describe("profileLabelKey", () => {
+  it("names each profile a scan can record with the scan form's label", () => {
+    expect(profileLabelKey("default")).toBe("options.conformanceProfileDefault");
+    expect(profileLabelKey("skt-submission")).toBe("options.conformanceProfileSktSubmission");
+    expect(profileLabelKey("bsi-tr-03183-2")).toBe("options.conformanceProfileBsi");
+  });
+
+  it("shows nothing for a scan that recorded no profile or an unknown one", () => {
+    expect(profileLabelKey(undefined)).toBeNull();
+    expect(profileLabelKey(null)).toBeNull();
+    expect(profileLabelKey("")).toBeNull();
+    expect(profileLabelKey("eu-cra")).toBeNull();
+  });
+});
+
+describe("formConformanceProfile", () => {
+  it("follows the input chosen now while the user has picked no profile", () => {
+    expect(formConformanceProfile(null, false)).toBe("default");
+    expect(formConformanceProfile(null, true)).toBe("skt-submission");
+  });
+
+  it("keeps a profile the user picked or a re-scan seeded", () => {
+    expect(formConformanceProfile("default", true)).toBe("default");
+    expect(formConformanceProfile("bsi-tr-03183-2", false)).toBe("bsi-tr-03183-2");
   });
 });

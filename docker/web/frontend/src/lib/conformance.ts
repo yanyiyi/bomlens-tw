@@ -9,7 +9,42 @@
  * Pure and unit tested — every count comes from the check statuses and sources,
  * none is invented.
  */
-import type { AiProfile, ConformanceCheck } from "./api";
+import {
+  type AiProfile,
+  type ConformanceCheck,
+  type ConformanceProfile,
+  CONFORMANCE_PROFILES,
+  type ConformanceSummary,
+  type ExplainedComponent,
+  type ExplainedReason,
+} from "./api";
+
+/** i18n label key per conformance-profile value, shared by the scan form and
+ *  the result's conformance screen. */
+export const CONFORMANCE_PROFILE_LABEL_KEY: Record<ConformanceProfile, string> = {
+  default: "options.conformanceProfileDefault",
+  "skt-submission": "options.conformanceProfileSktSubmission",
+  "bsi-tr-03183-2": "options.conformanceProfileBsi",
+};
+
+/** The label key of the profile a scan ran with, or null when the scan did not
+ *  record one (an older scan) or recorded a value this client does not know. */
+export function profileLabelKey(profile: string | null | undefined): string | null {
+  if (!profile || !(CONFORMANCE_PROFILES as string[]).includes(profile)) return null;
+  return CONFORMANCE_PROFILE_LABEL_KEY[profile as ConformanceProfile];
+}
+
+/** The profile the scan form uses: the one the user picked (or a re-scan
+ *  seeded), else the default of the input chosen now, skt-submission for an
+ *  SBOM under review and default for one BomLens generates. Read at each
+ *  render, so switching the input after the form opened changes the default
+ *  too, while a profile the user picked stays. */
+export function formConformanceProfile(
+  chosen: ConformanceProfile | null,
+  isAnalyze: boolean,
+): ConformanceProfile {
+  return chosen ?? (isAnalyze ? "skt-submission" : "default");
+}
 
 export function isG7(check: ConformanceCheck): boolean {
   return check.id.startsWith("g7-");
@@ -108,6 +143,27 @@ export function missingOverflow(check: ConformanceCheck): number {
   if (!m) return 0;
   const total = Number(m[2]) - Number(m[1]);
   return Math.max(0, total - (check.missing?.length ?? 0));
+}
+
+const EXPLAINED_REASONS: readonly ExplainedReason[] = [
+  "own-code",
+  "not-open-source",
+  "version-unknown",
+];
+
+/** The components the supplier explained instead of versioning, in report
+ *  order. Shown whether or not the row passed: a passing versions-needed row
+ *  still asks the reviewer to judge each reason. Entries with an unknown reason
+ *  or no name are dropped, so the panel only ever renders a translatable reason. */
+export function explainedEntries(check: ConformanceCheck): ExplainedComponent[] {
+  const list = Array.isArray(check.explained) ? check.explained : [];
+  return list.filter(
+    (e): e is ExplainedComponent =>
+      !!e &&
+      typeof e.name === "string" &&
+      e.name !== "" &&
+      EXPLAINED_REASONS.includes(e.reason),
+  );
 }
 
 export interface G7Group {
@@ -253,13 +309,16 @@ export function matchesQuery(check: ConformanceCheck, query: string): boolean {
   const hay = [
     check.label,
     check.labelKo ?? "",
+    check.labelZh ?? "",
     check.detail ?? "",
     check.detailKo ?? "",
+    check.detailZh ?? "",
     check.id,
     ...(check.regulations ?? []).flatMap((r) => [
       r.framework ?? "",
       r.short ?? "",
       r.short_ko ?? "",
+      r.shortZh ?? "",
       r.ref ?? "",
     ]),
   ]
@@ -370,6 +429,8 @@ export interface ProfileCardModel {
   licenseTotal: number;
   licenseBehavioral: number;
   licenseNonCommercial: number;
+  licenseNoDerivatives: number;
+  licenseProprietary: number;
   /** How many regulatory frameworks the crosswalk covers. */
   frameworkCount: number;
   /** Aggregate coverage across all crosswalk frameworks. */
@@ -386,7 +447,65 @@ export function profileCard(profile: AiProfile): ProfileCardModel {
     licenseTotal: profile.licenseReview.total,
     licenseBehavioral: profile.licenseReview.behavioral,
     licenseNonCommercial: profile.licenseReview.nonCommercial,
+    licenseNoDerivatives: profile.licenseReview.noDerivatives ?? 0,
+    licenseProprietary: profile.licenseReview.proprietary ?? 0,
     frameworkCount: profile.regulatoryCrosswalk.frameworks.length,
     crosswalk: crosswalkTotals(profile.regulatoryCrosswalk.frameworks),
   };
+}
+
+/** What the report says about the result itself, as opposed to the SBOM's fields:
+ *  whether the scan found any software and how many components declare a
+ *  license. A "pass" verdict cannot express either, since an empty document has
+ *  nothing mandatory to fail. */
+export interface ResultQuality {
+  /** No software components at all. */
+  empty: boolean;
+  /** No component declares a license, over a non-empty set. */
+  noLicenses: boolean;
+  /** Present whenever there are components, so the figure can be shown. */
+  license: { declared: number; total: number; pct: number } | null;
+}
+
+/** `isAi` excludes AI documents: the caller passes `isAiScan(result)`, which
+ *  also covers a dataset document. Their G7 checks carry the judgement, and a
+ *  model document legitimately declares no per-package licenses. A report that
+ *  carries no signal (written before the fields existed, or a format the
+ *  scanner could not measure) yields no warning and no figure. */
+export function resultQuality(conformance: ConformanceSummary, isAi = false): ResultQuality {
+  const lc = conformance.licenseCoverage;
+  const license =
+    !isAi && lc && lc.total > 0 && typeof lc.pct === "number"
+      ? { declared: lc.declared, total: lc.total, pct: lc.pct }
+      : null;
+  return {
+    empty: !isAi && conformance.emptyResult === true,
+    // Not `pct === 0`: 1 of 157 rounds down to 0% but is not "none".
+    noLicenses: license !== null && license.declared === 0,
+    license,
+  };
+}
+
+/** The report files the Conformance screen offers: the HTML, Markdown and other
+ *  renderings of the checks, by name. The machine-readable JSON is not one. */
+export function conformanceReports<T extends { name: string }>(results: readonly T[]): T[] {
+  return results
+    .filter((r) => r.name.includes("_conformance.") && !r.name.endsWith(".json"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * A measurement line for display: the "n/m" counts get digit grouping and the
+ * English "component(s)" the pipeline writes becomes a counted, localized unit
+ * (`unit(m)` returns e.g. "components"). Anything else is left as written.
+ */
+export function formatMeasure(
+  detail: string,
+  fmt: (n: number) => string,
+  unit: (count: number) => string,
+): string {
+  return detail.replace(/(\d+)\/(\d+)( component\(s\))?/g, (_m, a: string, b: string, u?: string) => {
+    const head = `${fmt(Number(a))}/${fmt(Number(b))}`;
+    return u ? `${head} ${unit(Number(b))}` : head;
+  });
 }

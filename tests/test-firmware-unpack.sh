@@ -42,6 +42,8 @@ if [ -z "$body" ]; then
     echo "[ERROR] could not lift comps_of out of scan-firmware.sh (was it renamed?)"; exit 1
 fi
 eval "$body"
+# comps_of reads the scan's work directory.
+export WORK=/tmp/tmp.aBcD
 
 echo "== an identification that found nothing reports nothing =="
 
@@ -291,7 +293,7 @@ fi
 merged="$(jq -n --slurpfile a "$FIX/merge-pkg-comps.json" \
                 --slurpfile b "$FIX/merge-bin-comps.json" \
                 --slurpfile c <(echo '[]') --slurpfile d <(echo '[]') \
-                --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') "$merge_filter")"
+                --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
 
 n=$(printf '%s' "$merged" | jq '[.[] | select(.name == "openssl" and .version == "1.0.2h")] | length')
 if [ "$n" = "1" ]; then
@@ -368,7 +370,7 @@ fi
 store_merge="$(jq -n \
     --slurpfile a "$FIX/merge-pkg-comps.json" \
     --slurpfile b <(echo '[]') --slurpfile c <(echo '[]') --slurpfile d <(echo '[]') \
-    --slurpfile e '/dev/stdin' --slurpfile f <(echo '[]') "$merge_filter" <<'EOF'
+    --slurpfile e '/dev/stdin' --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" <<'EOF'
 [{"type":"library","name":"openssl","version":"1.0.2h",
   "purl":"pkg:deb/debian/openssl@1.0.2h?distro=debian-13",
   "properties":[{"name":"bomlens:purlSource","value":"container-store-distro"},
@@ -434,7 +436,7 @@ with_presence="$(jq -n --slurpfile a "$FIX/merge-pkg-comps.json" \
                        --slurpfile b "$FIX/merge-bin-comps.json" \
                        --slurpfile c "$FIX/elf-presence-comps.json" \
                        --slurpfile d <(echo '[]') \
-                       --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') "$merge_filter")"
+                       --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
 
 if printf '%s' "$with_presence" | jq -e 'any(.[]; .name == "net-snmp")' >/dev/null; then
     pass "a component only the ELF structure proves is carried into the SBOM"
@@ -491,6 +493,19 @@ if printf '%s' "$with_presence" | jq -e '
     fail "the versioned openssl was marked presence-only"
 else
     pass "the versioned entries keep their grade"
+fi
+
+# The signature checker calls dropbear by its CPE product name. A name that only
+# contains it, or that adds "lib" to that product name, is not a repeat.
+dropbear="$(jq -n --slurpfile a <(echo '[]') \
+    --slurpfile b <(echo '[{"type":"library","name":"dropbear_ssh","version":"2024.86"},{"type":"library","name":"libssh","version":"0.10.5"}]') \
+    --slurpfile c <(jq -n '[("dropbear", "libdropbear-ssh", "dropbear-extras", "libssh2") | {type: "library", name: ., properties: [{name: "bomlens:evidenceGrade", value: "presence-only"}]}]') \
+    --slurpfile d <(echo '[]') --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" \
+    | jq -r '[.[] | .name + "@" + (.version // "")] | sort | join(" ")')"
+if [ "$dropbear" = "dropbear-extras@ dropbear_ssh@2024.86 libdropbear-ssh@ libssh2@ libssh@0.10.5" ]; then
+    pass "dropbear is listed once, with its version, and other names stay apart"
+else
+    fail "dropbear and dropbear_ssh in one image" "$dropbear"
 fi
 
 echo "== the ELF reader is wired in and its dependency is declared =="
@@ -558,20 +573,34 @@ echo "== a cap the warning tells you to raise can actually be raised =="
 
 # Both identification passes bound how many files they read, and both say so when
 # they stop: "raise FW_VERSTR_MAX_FILES to cover the rest." That advice was false
-# — scan-sbom.sh forwarded the presentation caps to the container and not these
+# — bomlens.sh forwarded the presentation caps to the container and not these
 # two, so the variable a reader set on the command line never arrived and the pass
 # stopped in the same place as before. Measured on a switch OS image of some
 # 38,000 files, where the version-string pass covered barely half of them.
 for v in FW_VERSTR_MAX_FILES FW_VERSTR_MAX_BYTES FW_ELF_MAX_FILES \
          FW_KERNEL_MAX_FILES FW_KERNEL_MAX_BYTES FW_KERNEL_MAX_VERSIONS \
-         FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS; do
-    if grep -q -- "-e $v=" "$ROOT_DIR/scripts/scan-sbom.sh"; then
+         FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS \
+         FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST FW_LOW_CONFIDENCE_CVE; do
+    if grep -q -- "-e $v=" "$ROOT_DIR/scripts/bomlens.sh"; then
         pass "$v reaches the container"
     else
         fail "$v is never forwarded" \
              "the warning naming it tells the reader to do something that does nothing"
     fi
 done
+
+# The documented switches are forwarded by name, so one that is not set stays
+# unset in the container and its default holds.
+ppenv="$(awk '/^pp_env\(\) \{/{on=1} on{print} on && /^}/{exit}' "$ROOT_DIR/scripts/bomlens.sh")"
+forwarded() {
+    if printf '%s\n' "$ppenv" | grep -qE -- "-e $1( |'|\$)"; then
+        pass "$1 reaches the container"
+    else
+        fail "$1 is documented but never forwarded"
+    fi
+}
+forwarded FW_DROP_OWNED
+forwarded ENRICH_UPSTREAM_PURL
 
 # Those variables are forwarded as `-e NAME=` whether or not anyone set one, so an
 # unset cap arrives as an empty string. A bare int("") raises, which would abort
@@ -640,6 +669,33 @@ if [ -d "$verstr_dir" ] && command -v python3 >/dev/null 2>&1 && command -v jq >
     else
         fail "libtheora lost its CPE or carries the wrong vendor" "$verstr_out"
     fi
+
+    # Past the file cap the files left out must be the same on every run. The
+    # walk is sorted, so with a cap of one the file in the first directory in
+    # name order is the one read, whichever directory was made first.
+    cap_root="$(mktemp -d)"
+    mkdir -p "$cap_root/z" "$cap_root/a"
+    cp "$verstr_dir/lookalikes.bin" "$cap_root/z/x.bin"
+    cp "$verstr_dir/codec-plugin.bin" "$cap_root/a/x.bin"
+    cap_out="$(FW_VERSTR_MAX_FILES=1 python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" \
+               "$cap_root" "$ROOT_DIR/docker/lib/version-string-map.json" 2>/dev/null)"
+    if printf '%s' "$cap_out" | jq -e 'any(.[]; .name == "libkate")' >/dev/null 2>&1; then
+        pass "the files read under the cap come in name order"
+    else
+        fail "the capped walk did not start with the first directory in name order" "$cap_out"
+    fi
+    # The same with the two trees swapped, so one of the two cases fails
+    # whichever way the filesystem lists the directories.
+    cp "$verstr_dir/codec-plugin.bin" "$cap_root/z/x.bin"
+    cp "$verstr_dir/lookalikes.bin" "$cap_root/a/x.bin"
+    cap_out="$(FW_VERSTR_MAX_FILES=1 python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" \
+               "$cap_root" "$ROOT_DIR/docker/lib/version-string-map.json" 2>/dev/null)"
+    if printf '%s' "$cap_out" | jq -e 'any(.[]; .name == "libkate") | not' >/dev/null 2>&1; then
+        pass "the capped walk leaves out the later directory, not the first one"
+    else
+        fail "the capped walk read a later directory before the first in name order" "$cap_out"
+    fi
+    rm -rf "$cap_root"
 fi
 
 # readelf had been arriving as another package's dependency. That is how a
@@ -683,7 +739,7 @@ with_verstr="$(jq -n --slurpfile a "$FIX/merge-pkg-comps.json" \
                      --slurpfile b "$FIX/merge-bin-comps.json" \
                      --slurpfile c "$FIX/elf-presence-comps.json" \
                      --slurpfile d "$FIX/version-string-comps.json" \
-                     --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') "$merge_filter")"
+                     --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
 
 if printf '%s' "$with_verstr" | jq -e '
       any(.[]; .name == "net-tools" and .version == "1.60")' >/dev/null; then
@@ -746,7 +802,7 @@ forms_versioned="$(jq -n '[
 forms_out="$(jq -n --slurpfile a <(echo "$forms_versioned") \
                    --slurpfile b <(echo "$forms_in") \
                    --slurpfile c <(echo '[]') --slurpfile d <(echo '[]') \
-                   --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') "$merge_filter")"
+                   --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
 
 for pair in expat:libexpat zstd:zstandard; do
     bare="${pair%%:*}"; full="${pair#*:}"
@@ -846,10 +902,11 @@ PY
     fi
 
     if printf '%s' "$kernel_out" | jq -e \
-        '[.[] | select(.name == "linux_kernel")] | length == 1' >/dev/null 2>&1; then
-        pass "only the strongest-grade version is reported when a stronger one exists"
+        '([.[] | select(.name == "linux_kernel") | .version] | sort) == ["4.4.153", "5.10.177"]
+         and all(.[]; has("cpe"))' >/dev/null 2>&1; then
+        pass "a second image's banner is reported beside the matching release"
     else
-        fail "more than one kernel version was reported" "$kernel_out"
+        fail "a kernel image's release was lost" "$kernel_out"
     fi
 
     # cpe:/a:, not cpe:/o: -- firmware-cpe-match.py's parser only reads part
@@ -1816,23 +1873,24 @@ echo "== the bundled CPE index is still offered what was identified from a layer
 # path and out of this one, which cost four CVEs on a switch OS — `snmp` and
 # `pkgconf` were reported by the index alone. Components are offered to both;
 # whatever both find is deduplicated on (component, CVE) further downstream.
-cpe_in_filter="$(awk '
-    /^    jq -n --slurpfile c "\$WORK\/merged.json" / { inside = 1; sub(/^[^\x27]*\x27/, ""); }
-    inside { print }
-    inside && /cpe-in.json/ { exit }
-' "$SCRIPT" | sed "s|\x27 > \"\$WORK/cpe-in.json\"||")"
-if [ -z "$cpe_in_filter" ]; then
-    fail "could not lift the CPE index input filter out of scan-firmware.sh" "was it renamed?"
+# The selection lives in vuln-coverage.jq, shared by match-cpe-index.sh and the
+# security report's list of components no check reached.
+COVERAGE_JQ="$ROOT_DIR/docker/lib/vuln-coverage.jq"
+if [ ! -f "$COVERAGE_JQ" ]; then
+    fail "vuln-coverage.jq is missing" "the CPE index input filter lives there"
 else
-    offered="$(jq -n --slurpfile c /dev/stdin "$cpe_in_filter" <<'EOF' | jq -r '[.components[].name] | sort | join(",")'
+    offered="$(jq -r "$(cat "$COVERAGE_JQ")"' [.[] | select(vc_cpe_index_candidate) | .name] | sort | join(",")' <<'EOF'
 [{"name":"no-purl","version":"1.0","cpe":"cpe:2.3:a:x:no-purl:1.0:*:*:*:*:*:*:*"},
  {"name":"generic","version":"1.0","purl":"pkg:generic/generic@1.0"},
+ {"name":"upstream","version":"1.0","purl":"pkg:github/acme/upstream@v1.0"},
+ {"name":"site","version":"1.0","purl":"pkg:sourceforge/site@1.0"},
+ {"name":"openwrt","version":"1.0-1","purl":"pkg:opkg/openwrt@1.0-1"},
  {"name":"real-purl","version":"1.0","purl":"pkg:deb/debian/real-purl@1.0?arch=amd64&distro=debian-13"},
  {"name":"from-layer","version":"1.0","purl":"pkg:deb/debian/from-layer@1.0?distro=debian-13",
   "properties":[{"name":"bomlens:purlSource","value":"container-store-distro"}]}]
 EOF
 )"
-    if [ "$offered" = "from-layer,generic,no-purl" ]; then
+    if [ "$offered" = "from-layer,generic,no-purl,openwrt,site,upstream" ]; then
         pass "a purl written from a layer keeps the component on the CPE index path"
     else
         fail "the CPE index input no longer holds what it needs" "offered: ${offered:-nothing}"
@@ -2164,6 +2222,26 @@ assert m.in_range("UNKNOWN", None, None, None, None, None) is False
 # Real release forms stay usable: letter suffixes and Debian epochs included.
 for v in ("1.0.2h", "2:9.1.1230-2", "1.7.1", "4.9.2-1", "0.11.0"):
     assert m.usable_version(v), v
+
+# The comparator used where cve-bin-tool is not installed (the base image, for
+# rootfs and binary scans) reads letter releases as later and pre-release
+# words as earlier, so an OpenSSL or OpenSSH range bounds the same way there.
+f = m._fallback_cmp
+assert f("1.0.2h", "1.0.2") > 0 and f("1.0.2h", "1.0.2i") < 0 and f("1.0.2h", "1.0.3") < 0
+assert f("1.0.2a", "1.0.2") > 0
+assert f("6.2p2", "6.2") > 0 and f("6.2p2", "7.0") < 0
+assert f("2.0.0rc1", "2.0.0") < 0 and f("2.0.0beta2", "2.0.0beta10") < 0
+assert f("1.00", "1.0") == 0 and f("1.10", "1.9") > 0 and f("2.6.19", "2.6.19.1") < 0
+# Trailing zero components are equal to their absence, in either order, while
+# a pre-release or a further non-zero component after them still orders.
+assert f("1.0", "1.0.0") == 0 and f("1.0.0", "1.0") == 0
+assert f("5.4.0", "5.4") == 0 and f("5.4", "5.4.0.0") == 0
+assert f("5.4.0rc1", "5.4") < 0 and f("5.4", "5.4.0rc1") > 0
+assert f("5.4.0.1", "5.4") > 0 and f("1.0.0a", "1.0") > 0
+assert f("1.0.2", "1.0.2.0h") < 0
+assert m.in_range("1.0", "1.0.0", None, None, None, None) is True
+assert m.in_range("5.4", None, "5.4.0", 1, "5.5", 0) is True
+assert m.in_range("5.4.0", None, None, None, "5.4", 0) is False
 CPEPY
     then
         pass "a prefixed version compares as its number, and a bounded range still bounds"
@@ -2174,12 +2252,1023 @@ else
     echo "  SKIP: python3 not available"
 fi
 
-# The matching runs over the merged component set, so a component named by any
-# pass is offered to it.
-if awk '/^# ④.6 CPE -> CVE matching/,/^fi$/' "$SCRIPT" | grep -q 'merged.json'; then
-    pass "CPE matching reads the merged component set"
+# The matching runs over the final SBOM, after every CPE enrichment step, so a
+# component named by any pass, with a CPE from any step, is offered to it.
+if grep -q 'match-cpe-index.sh" "$OUTPUT_FILE"' "$ROOT_DIR/docker/entrypoint.sh"; then
+    pass "CPE matching reads the final, enriched SBOM"
 else
-    fail "CPE matching does not read the merged set"
+    fail "CPE matching does not read the final SBOM"
+fi
+
+echo "== a failed syft pass leaves its cause in the log and a signal for the SBOM =="
+# syft's stderr used to go to /dev/null and a failure became an empty component
+# list with a one-line warning, so the reason never reached the log and the
+# SBOM carried no trace of the missing packages. Lift the helper both syft
+# passes now go through and drive it with a stub syft.
+body="$(awk '
+    /^(syft_memory_limit|firmware_image_tag|catalog_packages)\(\) \{/ { inside = 1 }
+    inside { print }
+    inside && $0 == "}" { inside = 0 }
+' "$SCRIPT")"
+if [ -z "$body" ]; then
+    fail "could not lift catalog_packages out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    export CDX_SPEC_VERSION=1.6
+    SYFT_FAILED=""; SYFT_SINGLE_TRY=""
+    stub="$(mktemp -d)"
+    cat > "$stub/syft" <<'STUB'
+#!/bin/sh
+if [ "${SYFT_STUB_FAIL:-0}" = 1 ]; then
+    echo "boom: cannot read layer" >&2
+    exit 1
+fi
+echo '{"components":[{"name":"busybox"}]}'
+STUB
+    chmod +x "$stub/syft"
+    out="$(mktemp)"; errlog="$(mktemp)"
+
+    PATH="$stub:$PATH" SYFT_STUB_FAIL=1 catalog_packages /tree "$out" firmware-packages 2>"$errlog"; rc=$?
+    case "$(cat "$errlog")" in
+        *"boom: cannot read layer"*) pass "syft's stderr reaches the scan log" ;;
+        *) fail "syft's stderr was dropped" "$(cat "$errlog")" ;;
+    esac
+    if [ "$rc" -ne 0 ] && [ "$(jq -c . "$out" 2>/dev/null)" = '{"components":[]}' ]; then
+        pass "a failed pass returns non-zero and writes an empty component list"
+    else
+        fail "a failed pass did not leave an empty component list" "rc=$rc out=$(cat "$out")"
+    fi
+    [ "$SYFT_FAILED" = "firmware-packages" ] \
+        && pass "the failed pass is queued for the SBOM signal" \
+        || fail "the failed pass was not queued" "SYFT_FAILED=[$SYFT_FAILED]"
+
+    PATH="$stub:$PATH" SYFT_STUB_FAIL=1 catalog_packages /a "$out" firmware-extra-roots 2>/dev/null
+    PATH="$stub:$PATH" SYFT_STUB_FAIL=1 catalog_packages /b "$out" firmware-extra-roots 2>/dev/null
+    [ "$SYFT_FAILED" = "firmware-packages firmware-extra-roots" ] \
+        && pass "each kind of failed pass is queued once" \
+        || fail "failed passes queued wrongly" "SYFT_FAILED=[$SYFT_FAILED]"
+
+    SYFT_FAILED=""
+    PATH="$stub:$PATH" catalog_packages /c "$out" firmware-packages 2>"$errlog"; rc=$?
+    if [ "$rc" -eq 0 ] && [ -z "$SYFT_FAILED" ] && jq -e '.components[0].name == "busybox"' "$out" >/dev/null 2>&1; then
+        pass "a successful pass keeps syft's output and queues nothing"
+    else
+        fail "a successful pass was mishandled" "rc=$rc SYFT_FAILED=[$SYFT_FAILED] out=$(cat "$out")"
+    fi
+
+    # A pass that fails once is tried once more. The stub crashes on its first
+    # call (counted in a file), or, with SYFT_STUB_NEED_GOGC_OFF=1, whenever the
+    # garbage collector is on, the way syft does under amd64 emulation, where
+    # the scan turns the collector off.
+    cat > "$stub/syft" <<'STUB'
+#!/bin/sh
+n=$(( $(cat "$SYFT_STUB_COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SYFT_STUB_COUNT"
+if [ "${SYFT_STUB_NEED_GOGC_OFF:-0}" = 1 ]; then
+    [ "${GOGC:-}" = off ] || { echo "fatal error: found bad pointer in Go heap" >&2; exit 2; }
+elif [ "$n" = 1 ]; then
+    echo "fatal error: fault" >&2; exit 2
+fi
+echo '{"components":[{"name":"busybox"}]}'
+STUB
+    chmod +x "$stub/syft"
+    export SYFT_STUB_COUNT="$stub/count"
+    # shellcheck source=docker/lib/pipeline-step.sh
+    . "$ROOT_DIR/docker/lib/pipeline-step.sh"
+    printf 'processor\t: 0\nCPU implementer\t: 0x61\nCPU architecture: 8\n' > "$stub/cpuinfo-arm"
+    printf 'processor\t: 0\nvendor_id\t: GenuineIntel\nflags\t\t: fpu sse2\n' > "$stub/cpuinfo-x86"
+
+    SYFT_FAILED=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-x86" \
+        catalog_packages /d "$out" firmware-packages 2>"$errlog"; rc=$?
+    if [ "$rc" -eq 0 ] && [ -z "$SYFT_FAILED" ] && [ "$(cat "$SYFT_STUB_COUNT")" = 2 ] \
+       && jq -e '.components[0].name == "busybox"' "$out" >/dev/null 2>&1 \
+       && ! grep -q "emulation" "$errlog"; then
+        pass "a pass that fails once succeeds on the second try, with no emulation notice on a native host"
+    else
+        fail "the retry was mishandled" "rc=$rc calls=$(cat "$SYFT_STUB_COUNT") SYFT_FAILED=[$SYFT_FAILED] log=$(cat "$errlog")"
+    fi
+
+    SYFT_FAILED=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" SYFT_STUB_NEED_GOGC_OFF=1 BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /e "$out" firmware-packages 2>"$errlog"; rc=$?
+    if [ "$rc" -eq 0 ] && [ -z "$SYFT_FAILED" ] && [ "$(cat "$SYFT_STUB_COUNT")" = 1 ] \
+       && grep -q "under emulation on an arm64 host; syft runs with GOGC=off" "$errlog"; then
+        pass "under amd64 emulation syft runs with GOGC=off from the first try"
+    else
+        fail "the emulated retry was mishandled" "rc=$rc SYFT_FAILED=[$SYFT_FAILED] log=$(cat "$errlog")"
+    fi
+
+    # A syft that fails on every call.
+    printf '#!/bin/sh\necho "fatal error: fault" >&2\nexit 2\n' > "$stub/syft"
+    SYFT_FAILED=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /g "$out" firmware-packages 2>"$errlog"; rc=$?
+    if [ "$rc" -ne 0 ] && [ "$SYFT_FAILED" = "firmware-packages" ] \
+       && grep -q "docker pull --platform linux/arm64 ghcr.io/sktelecom/bomlens-firmware:latest" "$errlog"; then
+        pass "a pass that fails twice under emulation is queued and says to run the native image"
+    else
+        fail "the emulated double failure was mishandled" "rc=$rc SYFT_FAILED=[$SYFT_FAILED] log=$(cat "$errlog")"
+    fi
+    SYFT_FAILED=""
+    PATH="$stub:$PATH" BOMLENS_UNAME_M=aarch64 catalog_packages /h "$out" firmware-packages 2>"$errlog"
+    grep -q "emulation" "$errlog" \
+        && fail "a native arm64 host was taken for emulation" "$(cat "$errlog")" \
+        || pass "a native host gets no emulation notice"
+
+    # A pass that ran out of time (124) or was killed (137) is not tried again.
+    # The stub exits with SYFT_STUB_RC and writes the GOGC and GOMEMLIMIT it ran
+    # with to SYFT_STUB_ENV.
+    cat > "$stub/syft" <<'STUB'
+#!/bin/sh
+n=$(( $(cat "$SYFT_STUB_COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SYFT_STUB_COUNT"
+echo "${GOGC:-} ${GOMEMLIMIT:-}" > "$SYFT_STUB_ENV"
+if [ "${SYFT_STUB_RC:-0}" != 0 ]; then echo "stub: exit $SYFT_STUB_RC" >&2; exit "$SYFT_STUB_RC"; fi
+echo '{"components":[{"name":"busybox"}]}'
+STUB
+    chmod +x "$stub/syft"
+    export SYFT_STUB_ENV="$stub/env"
+    # Memory as the scan reads it: a cgroup v2 limit of 1 GiB on an 8 GB machine.
+    mkdir -p "$stub/cg2" "$stub/cg-max" "$stub/cg1/memory"
+    echo 1073741824 > "$stub/cg2/memory.max"
+    echo max > "$stub/cg-max/memory.max"
+    echo 9223372036854771712 > "$stub/cg1/memory/memory.limit_in_bytes"
+    printf 'MemTotal:        8000000 kB\nMemFree:         100 kB\n' > "$stub/meminfo"
+    for rc_case in 124 137; do
+        SYFT_FAILED=""; SYFT_SINGLE_TRY=""; rm -f "$SYFT_STUB_COUNT"
+        PATH="$stub:$PATH" SYFT_STUB_RC=$rc_case BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-x86" \
+            catalog_packages /t "$out" firmware-packages 2>"$errlog"; rc=$?
+        if [ "$rc" -ne 0 ] && [ "$(cat "$SYFT_STUB_COUNT")" = 1 ] && [ "$SYFT_FAILED" = firmware-packages ] \
+           && grep -q "not trying again" "$errlog" && ! grep -q "trying once more" "$errlog"; then
+            pass "a pass that ends with exit $rc_case is not tried again, and is queued"
+        else
+            fail "exit $rc_case was retried or mishandled" "rc=$rc calls=$(cat "$SYFT_STUB_COUNT") SYFT_FAILED=[$SYFT_FAILED] log=$(cat "$errlog")"
+        fi
+    done
+    SYFT_FAILED=""; SYFT_SINGLE_TRY=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" SYFT_STUB_RC=2 BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-x86" \
+        catalog_packages /t "$out" firmware-packages 2>/dev/null
+    [ "$(cat "$SYFT_STUB_COUNT")" = 2 ] \
+        && pass "an ordinary crash (exit 2) is still tried twice" \
+        || fail "exit 2 was tried $(cat "$SYFT_STUB_COUNT") times"
+
+    # Under emulation the collector is off with a memory limit of 75% of the
+    # container's, and once a pass has failed for good the next one (an extra
+    # root) runs once.
+    SYFT_FAILED=""; SYFT_SINGLE_TRY=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" SYFT_STUB_RC=2 BOMLENS_CGROUP_ROOT="$stub/cg2" BOMLENS_MEMINFO_FILE="$stub/meminfo" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /r "$out" firmware-packages 2>"$errlog"
+    if [ "$(cat "$SYFT_STUB_COUNT")" = 2 ] && [ "$(cat "$SYFT_STUB_ENV")" = "off 786432KiB" ] && [ "$SYFT_SINGLE_TRY" = 1 ]; then
+        pass "under emulation syft gets GOGC=off with GOMEMLIMIT at 75% of the cgroup limit, and a pass failing twice ends the retries"
+    else
+        fail "emulated settings" "calls=$(cat "$SYFT_STUB_COUNT") env=[$(cat "$SYFT_STUB_ENV")] single=[$SYFT_SINGLE_TRY] log=$(cat "$errlog")"
+    fi
+    rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" SYFT_STUB_RC=2 BOMLENS_CGROUP_ROOT="$stub/cg2" BOMLENS_MEMINFO_FILE="$stub/meminfo" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /x "$out" firmware-extra-roots 2>/dev/null
+    [ "$(cat "$SYFT_STUB_COUNT")" = 1 ] && [ "$SYFT_FAILED" = "firmware-packages firmware-extra-roots" ] \
+        && pass "after that, an extra root runs once and is queued" \
+        || fail "the extra root after a failed pass" "calls=$(cat "$SYFT_STUB_COUNT") SYFT_FAILED=[$SYFT_FAILED]"
+    SYFT_SINGLE_TRY=""
+    # The limit read: cgroup v2 "max" and a v1 "no limit" fall back to MemTotal,
+    # nothing readable gives no limit.
+    [ "$(BOMLENS_CGROUP_ROOT="$stub/cg-max" BOMLENS_MEMINFO_FILE="$stub/meminfo" syft_memory_limit)" = 6000000KiB ] \
+        && [ "$(BOMLENS_CGROUP_ROOT="$stub/cg1" BOMLENS_MEMINFO_FILE="$stub/meminfo" syft_memory_limit)" = 6000000KiB ] \
+        && [ -z "$(BOMLENS_CGROUP_ROOT="$stub/none" BOMLENS_MEMINFO_FILE="$stub/none" syft_memory_limit)" ] \
+        && pass "memory.max of max, or a v1 limit near 2^63, uses 75% of MemTotal; nothing readable sets no limit" \
+        || fail "syft_memory_limit" "max=$(BOMLENS_CGROUP_ROOT="$stub/cg-max" BOMLENS_MEMINFO_FILE="$stub/meminfo" syft_memory_limit) v1=$(BOMLENS_CGROUP_ROOT="$stub/cg1" BOMLENS_MEMINFO_FILE="$stub/meminfo" syft_memory_limit)"
+
+    # With timeout installed the emulated pass runs under it; without it the
+    # pass still runs, with no time limit, and the log says so. A stand-in
+    # timeout records its arguments; the second PATH has no timeout at all.
+    printf '#!/bin/sh\necho "$@" > "%s/timeout-args"\nshift 3\nexec "$@"\n' "$stub" > "$stub/timeout"
+    chmod +x "$stub/timeout"
+    SYFT_FAILED=""; rm -f "$SYFT_STUB_COUNT" "$stub/timeout-args"
+    PATH="$stub:$PATH" BOMLENS_CGROUP_ROOT="$stub/cg2" BOMLENS_MEMINFO_FILE="$stub/meminfo" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /k "$out" firmware-packages 2>"$errlog"; rc=$?
+    [ "$rc" -eq 0 ] && grep -q '^-k 10 1800 env GOGC=off GOMEMLIMIT=786432KiB syft dir:/k' "$stub/timeout-args" 2>/dev/null \
+        && grep -q "and a 30-minute limit" "$errlog" \
+        && pass "with timeout installed the emulated pass runs under a 30-minute limit" \
+        || fail "the timeout path" "rc=$rc args=$(cat "$stub/timeout-args" 2>&1) log=$(cat "$errlog")"
+    nt="$stub/no-timeout"; mkdir -p "$nt"
+    for t in sh env mktemp rm tail sed cat head awk tr grep uname; do
+        p="$(command -v "$t")" && ln -sf "$p" "$nt/$t"
+    done
+    cp "$stub/syft" "$nt/syft"
+    SYFT_FAILED=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$nt" BOMLENS_CGROUP_ROOT="$stub/cg2" BOMLENS_MEMINFO_FILE="$stub/meminfo" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /n "$out" firmware-packages 2>"$errlog"; rc=$?
+    [ "$rc" -eq 0 ] && [ "$(cat "$SYFT_STUB_ENV")" = "off 786432KiB" ] \
+        && grep -q "no time limit: timeout is not installed" "$errlog" \
+        && pass "without timeout the emulated pass still runs with GOGC=off, and the log says there is no time limit" \
+        || fail "the no-timeout path" "rc=$rc env=[$(cat "$SYFT_STUB_ENV")] log=$(cat "$errlog")"
+
+    # armv7 cores are "arm", for which there is no linux/arm64 image to point to.
+    printf 'processor\t: 0\nmodel name\t: ARMv7 Processor rev 4 (v7l)\nCPU implementer\t: 0x41\nCPU architecture: 7\n' > "$stub/cpuinfo-armv7"
+    [ "$(BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-armv7" emulated_host_arch)" = arm ] \
+        && [ "$(BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" emulated_host_arch)" = arm64 ] \
+        && ! BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-x86" emulated_host_arch >/dev/null \
+        && pass "CPU architecture 8 is arm64, 7 is arm, an x86 cpuinfo is no emulation" \
+        || fail "emulated_host_arch" "armv7=$(BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-armv7" emulated_host_arch)"
+    SYFT_FAILED=""; SYFT_SINGLE_TRY=""; rm -f "$SYFT_STUB_COUNT"
+    PATH="$stub:$PATH" SYFT_STUB_RC=2 BOMLENS_CGROUP_ROOT="$stub/cg2" BOMLENS_MEMINFO_FILE="$stub/meminfo" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-armv7" \
+        catalog_packages /v "$out" firmware-packages 2>"$errlog"
+    grep -q "under emulation on an arm host" "$errlog" && ! grep -q "linux/arm64" "$errlog" \
+        && pass "a pass failing under emulation on armv7 says so without pointing to linux/arm64" \
+        || fail "armv7 notice" "$(cat "$errlog")"
+    # The image named in the notice carries this image's release version.
+    SYFT_FAILED=""; SYFT_SINGLE_TRY=""
+    PATH="$stub:$PATH" SYFT_STUB_RC=2 BOMLENS_VERSION=1.13.3 BOMLENS_CGROUP_ROOT="$stub/cg2" BOMLENS_MEMINFO_FILE="$stub/meminfo" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$stub/cpuinfo-arm" \
+        catalog_packages /w "$out" firmware-packages 2>"$errlog"
+    grep -q "Use the linux/arm64 image instead (for example docker pull --platform linux/arm64 ghcr.io/sktelecom/bomlens-firmware:1.13.3)" "$errlog" \
+        && [ "$(BOMLENS_VERSION=latest-0a1b2c3 firmware_image_tag)" = latest ] && [ "$(BOMLENS_VERSION='' firmware_image_tag)" = latest ] \
+        && pass "the notice names the image of this release (1.13.3), and latest for a main build or an unknown version" \
+        || fail "the image tag in the notice" "log=$(cat "$errlog") main=$(BOMLENS_VERSION=latest-0a1b2c3 firmware_image_tag)"
+    SYFT_FAILED=""; SYFT_SINGLE_TRY=""
+    unset SYFT_STUB_ENV
+    unset SYFT_STUB_COUNT
+    rm -rf "$stub" "$out" "$errlog"
+fi
+
+# Both syft passes go through the helper, and the signal is written only after
+# the final SBOM exists, so it cannot be overwritten.
+n_direct=$(grep -c 'syft "dir:' "$SCRIPT")
+[ "$n_direct" -eq 1 ] \
+    && pass "the only direct syft call is the one inside catalog_packages" \
+    || fail "a syft call bypasses catalog_packages" "found $n_direct direct calls"
+write_line=$(grep -n '> "\$OUTPUT"$' "$SCRIPT" | tail -1 | cut -d: -f1)
+mark_line=$(grep -n 'mark_pipeline_warning "\$OUTPUT"' "$SCRIPT" | head -1 | cut -d: -f1)
+if [ -n "$write_line" ] && [ -n "$mark_line" ] && [ "$mark_line" -gt "$write_line" ]; then
+    pass "failed passes are recorded after the SBOM is written"
+else
+    fail "the SBOM signal is not written after the SBOM" "write=$write_line mark=$mark_line"
+fi
+
+echo "== analysis scope: totals from the unpacker's own report =="
+# Totals come from unblob --report. Everything called "unrecognized" is measured at
+# the top level against the input file, so one sentence never mixes bases: the
+# fixture has 250000 of 1000000 bytes outside any recognized region (25%), plus
+# one nested unrecognized region that is counted apart. Two steps did not
+# complete (an extractor that ran and failed, and one whose dependency is
+# missing), and one region is encrypted.
+SUMJQ="$ROOT_DIR/docker/lib/summarize-unblob-report.jq"
+sum=$(jq -c -f "$SUMJQ" "$FIX/unblob-report-partial.json" 2>/dev/null)
+chk() { [ "$(printf '%s' "$sum" | jq -c "$1")" = "$2" ] && pass "$3" || fail "$3" "$1 -> $(printf '%s' "$sum" | jq -c "$1")"; }
+chk '.unknown_top_percent' 25 "top-level unrecognized share is measured against the input file"
+chk '.unknown_bytes' 250000 "unrecognized bytes are the top-level bytes outside any recognized region"
+chk '.unknown_chunks' 2 "unrecognized regions are counted at the top level"
+chk '.nested_unknown_chunks' 1 "a nested unrecognized region is counted apart"
+chk '.encrypted_chunks' 1 "encrypted regions are counted"
+chk '.extract_failed' 2 "a failed extractor and a missing dependency each count as a step that did not complete"
+chk '.extract_failed_formats' '["squashfs_v4_le","ubi"]' "the formats whose extraction did not complete are named"
+chk '.missing_extractors' '["sasquatch"]' "a missing extractor dependency is named"
+# The input size must not depend on where the root task sits in the array.
+rev=$(jq -c 'reverse' "$FIX/unblob-report-partial.json" | jq -c -f "$SUMJQ" | jq -c '[.input_bytes,.unknown_top_percent]')
+[ "$rev" = "[1000000,25]" ] && pass "a reordered report gives the same input size and share" || fail "reordered report" "$rev"
+# A sliver of unrecognized bytes rounds up, so it never reads as "0%" beside a
+# nonzero byte count.
+tiny=$(jq -c -f "$SUMJQ" <<'EOF2'
+[{"task":{"path":"/w/a","depth":0},"reports":[{"path":"/w/a","size":16777216,"__typename__":"StatReport"},
+  {"id":"1:1","handler_name":"tar","start_offset":0,"end_offset":16772216,"size":16772216,"is_encrypted":false,"extraction_reports":[],"__typename__":"ChunkReport"}]}]
+EOF2
+)
+[ "$(printf '%s' "$tiny" | jq -c '[.unknown_bytes,.unknown_top_percent]')" = "[5000,0.1]" ] \
+    && pass "a few unrecognized bytes show as 0.1%, not 0%" || fail "tiny unrecognized share" "$tiny"
+# An image no handler recognized has no unrecognized-region record to count, yet
+# all of it is unrecognized: the share comes from what was covered, not from a
+# count of unknown records.
+none=$(jq -c -f "$SUMJQ" <<'EOF2'
+[{"task":{"path":"/w/a","depth":0},"reports":[{"path":"/w/a","size":5000,"__typename__":"StatReport"}]}]
+EOF2
+)
+[ "$(printf '%s' "$none" | jq -c '[.unknown_bytes,.unknown_top_percent,.unknown_chunks]')" = "[5000,100,0]" ] \
+    && pass "an image nothing recognized is 100% unrecognized" || fail "unrecognized-only image" "$none"
+# A report with nothing wrong reports zero, not absence.
+clean=$(jq -c -f "$SUMJQ" <<'EOF2'
+[{"task":{"path":"/w/a","depth":0},"reports":[{"path":"/w/a","size":100,"__typename__":"StatReport"},
+  {"id":"1:1","handler_name":"tar","start_offset":0,"end_offset":100,"size":100,"is_encrypted":false,"extraction_reports":[],"__typename__":"ChunkReport"}]}]
+EOF2
+)
+[ "$(printf '%s' "$clean" | jq -c '[.unknown_chunks,.extract_failed,.unknown_top_percent]')" = "[0,0,0]" ] \
+    && pass "a fully recognized image summarizes to zeros" || fail "clean report summary" "$clean"
+grep -q 'unblob-summary.json' "$SCRIPT" && grep -q -- '--report "\$UNBLOB_REPORT"' "$SCRIPT" \
+    && pass "the scan asks unblob for its report and reads the summary" || fail "scan-firmware.sh does not request --report"
+
+echo "== files a package database owns are not listed again =="
+# shellcheck source=docker/lib/package-owned.sh
+. "$ROOT_DIR/docker/lib/package-owned.sh"
+grep -q '^\. "\$SCRIPT_DIR/package-owned.sh"' "$SCRIPT" \
+    && pass "scan-firmware.sh reads the ownership rules from package-owned.sh" \
+    || fail "scan-firmware.sh does not source package-owned.sh"
+OWN="$(mktemp -d)"
+# An apk package owning one module, an opkg package owning another (its .list
+# file), and a third module nothing owns.
+mkdir -p "$OWN/root/usr/lib/opkg/info"
+printf '/lib/modules/6.1.0/e1000.ko\n/usr/lib/libold.so.1\n' > "$OWN/root/usr/lib/opkg/info/kmod-e1000.list"
+cat > "$OWN/pkg.syft.json" <<'EOF2'
+{"artifacts":[{"name":"kmod-bnx2","version":"6.1.0-r1","type":"apk","purl":"pkg:apk/openwrt/kmod-bnx2@6.1.0-r1","metadata":{"files":[{"path":"/lib/modules"},{"path":"/lib/modules/6.1.0/bnx2.ko"}]}},
+              {"name":"libc","version":"1.2.5","type":"apk","metadata":{"files":[{"path":"/lib/libc.so"}]}}]}
+EOF2
+kmod() {
+    printf '{"type":"library","name":"%s","purl":"pkg:generic/%s","bom-ref":"pkg:generic/%s?package-id=1","properties":[{"name":"syft:location:0:path","value":"/lib/modules/6.1.0/%s.ko"},{"name":"syft:metadata:kernelVersion","value":"6.1.0"},{"name":"syft:package:type","value":"linux-kernel-module"}]}' "$1" "$1" "$1" "$1"
+}
+printf '{"components":[%s,%s,%s,{"type":"library","name":"kmod-bnx2","version":"6.1.0-r1","purl":"pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"},{"type":"library","name":"libc","version":"1.2.5"},{"type":"library","name":"kmod-e1000","version":"6.1.0-1","purl":"pkg:opkg/kmod-e1000@6.1.0-1"}]}' \
+    "$(kmod bnx2)" "$(kmod e1000)" "$(kmod oot)" > "$OWN/pkg.json"
+owned_set "$OWN/pkg.syft.json" "$OWN/root" "$OWN/owned.json" "$OWN/pkg.json"
+settle_kernel_modules "$OWN/pkg.json" "$OWN/owned.json"
+got=$(jq -c '[.components[] | [.name, .version, .purl]]' "$OWN/pkg.json")
+[ "$got" = '[["oot","6.1.0","pkg:generic/oot@6.1.0"],["kmod-bnx2","6.1.0-r1","pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"],["libc","1.2.5",null],["kmod-e1000","6.1.0-1","pkg:opkg/kmod-e1000@6.1.0-1"]]' ] \
+    && pass "kernel modules an apk or opkg package owns are dropped; an unowned one gets the kernel version and a versioned purl" \
+    || fail "kernel module settlement" "$got"
+printf '[{"name":"musl","evidence":{"occurrences":[{"location":"lib/libc.so"}]}},
+         {"name":"half","evidence":{"occurrences":[{"location":"usr/lib/libold.so.1"},{"location":"usr/lib/libnew.so.2"}]}},
+         {"name":"bare"}]' > "$OWN/elf.json"
+drop_owned_presence "$OWN/elf.json" "$OWN/owned.json"
+got=$(jq -c 'map(.name)' "$OWN/elf.json")
+[ "$got" = '["half","bare"]' ] \
+    && pass "a presence-only library is dropped only when a package owns every file it was found in" \
+    || fail "presence-only ownership" "$got"
+# A version string that repeats an installed package of the same project and
+# release (glibc in libc6, net-tools in net-tools) is dropped. Another release,
+# another project's package, or a package of a similar release is kept.
+cat > "$OWN/deb.json" <<'EOF2'
+{"components":[{"type":"library","name":"libc6","version":"2.41-12+rpt1","purl":"pkg:deb/debian/libc6@2.41-12%2Brpt1","properties":[{"name":"syft:metadata:source","value":"glibc"}]},
+               {"type":"library","name":"net-tools","version":"1:2.10-1.3","purl":"pkg:deb/debian/net-tools@1:2.10-1.3"},
+               {"type":"library","name":"libavcodec61","version":"7:7.1.1-1","purl":"pkg:deb/debian/libavcodec61@7:7.1.1-1?upstream=ffmpeg"},
+               {"type":"library","name":"mediaplayer","version":"3.0","purl":"pkg:deb/debian/mediaplayer@3.0"},
+               {"type":"library","name":"orc","version":"0.4.400"},
+               {"type":"library","name":"hydra","version":"9.5","properties":[{"name":"bomlens:identifiedBy","value":"version-string"}]}]}
+EOF2
+vs() { printf '{"name":"%s","version":"%s","properties":[{"name":"bomlens:identifiedBy","value":"%s"}]}' "$1" "$2" "${3:-version-string}"; }
+printf '[%s,%s,%s,%s,%s,%s,%s,%s]' "$(vs glibc 2.41)" "$(vs net-tools 2.10)" "$(vs ffmpeg 7.1.1)" "$(vs glibc 2.17)" \
+    "$(vs ffmpeg 6.1)" "$(vs orc 0.4.40)" "$(vs hydra 9.5)" "$(vs linux_kernel 2.41 kernel-signature)" > "$OWN/vs.json"
+drop_known_versioned "$OWN/vs.json" "$OWN/deb.json"
+got=$(jq -c 'map(.name + "@" + .version)' "$OWN/vs.json")
+[ "$got" = '["glibc@2.17","ffmpeg@6.1","orc@0.4.40","hydra@9.5","linux_kernel@2.41"]' ] \
+    && pass "a version string is dropped only when an installed package of the same project has the same release" \
+    || fail "version string beside an installed package" "$got"
+grep -q 'drop_known_versioned "\$VERSTR_COMPS" "\$PKG_SBOM"' "$SCRIPT" \
+    && pass "the firmware scan drops version strings an installed package repeats" \
+    || fail "scan-firmware.sh does not call drop_known_versioned"
+# No package database at all: nothing owned, nothing dropped (a bare busybox rootfs).
+printf '{"components":[%s]}' "$(kmod bnx2)" > "$OWN/bare.json"
+owned_set "$OWN/none.syft.json" "$OWN/empty" "$OWN/none.json" "$OWN/bare.json"
+settle_kernel_modules "$OWN/bare.json" "$OWN/none.json"
+[ "$(jq -c '[.components[] | .version]' "$OWN/bare.json")" = '["6.1.0"]' ] \
+    && pass "with no package database every module stays, versioned" \
+    || fail "no package database" "$(cat "$OWN/bare.json")"
+# A merged-/usr root (Debian 12): dpkg lists /lib/modules/..., the module is
+# read at /usr/lib/modules/... because /lib links to usr/lib.
+mkdir -p "$OWN/merged/usr/lib/modules/6.1.0"
+ln -s usr/lib "$OWN/merged/lib"
+cat > "$OWN/deb.syft.json" <<'EOF2'
+{"artifacts":[{"id":"p1","name":"linux-image-6.1.0","version":"6.1.0-1","type":"deb","metadata":{"files":[{"path":"/lib/modules/6.1.0/kernel/e1000.ko"}]}}]}
+EOF2
+umod() {
+    printf '{"type":"library","name":"%s","purl":"pkg:generic/%s","bom-ref":"km-%s","properties":[{"name":"syft:location:0:path","value":"/usr/lib/modules/6.1.0/%s.ko"},{"name":"syft:metadata:kernelVersion","value":"6.1.0"},{"name":"syft:package:type","value":"linux-kernel-module"}]}' "$1" "$1" "$1" "$2"
+}
+KIMG='{"type":"library","name":"linux-image-6.1.0","version":"6.1.0-1","bom-ref":"kimg"}'
+printf '{"components":[%s,%s,'"$KIMG"'],"dependencies":[{"ref":"root","dependsOn":["km-e1000","km-vendor"]},{"ref":"km-e1000","dependsOn":[]}]}' \
+    "$(umod e1000 kernel/e1000)" "$(umod vendor extra/vendor)" > "$OWN/deb.json"
+owned_set "$OWN/deb.syft.json" "$OWN/merged" "$OWN/deb-owned.json" "$OWN/deb.json"
+settle_kernel_modules "$OWN/deb.json" "$OWN/deb-owned.json"
+got=$(jq -c '[[.components[] | .name], .dependencies]' "$OWN/deb.json")
+[ "$got" = '[["vendor","linux-image-6.1.0"],[{"ref":"root","dependsOn":["km-vendor"]}]]' ] \
+    && pass "on a merged-/usr root a module the package lists under /lib is owned at /usr/lib, and its graph entries go too" \
+    || fail "merged-/usr ownership" "$got"
+# Without the link the /usr form is not owned: a separate /usr/lib tree keeps its module.
+mkdir -p "$OWN/split/lib" "$OWN/split/usr/lib"
+owned_set "$OWN/deb.syft.json" "$OWN/split" "$OWN/split-owned.json" "$OWN/deb.json"
+[ "$(jq -c 'keys' "$OWN/split-owned.json")" = '["lib/modules/6.1.0/kernel/e1000.ko"]' ] \
+    && pass "a root without a merged /usr owns only the listed path" \
+    || fail "split /usr ownership" "$(cat "$OWN/split-owned.json")"
+# A ROOTFS or IMAGE scan reads the package records syft wrote beside the SBOM.
+# With no directory at hand (an image), the "contains" relationship names the
+# file by its real path.
+printf '%s' '{"artifacts":[{"id":"p1","name":"linux-image-6.1.0","version":"6.1.0-1","type":"deb","metadata":{"files":[{"path":"/lib/modules/6.1.0/kernel/e1000.ko"}]}}],"files":[{"id":"f1","location":{"path":"/usr/lib/modules/6.1.0/kernel/e1000.ko"}}],"artifactRelationships":[{"parent":"p1","child":"f1","type":"contains"}]}' > "$OWN/img.syft.json"
+printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" > "$OWN/img.json"
+settle_scanned_modules "$OWN/img.json" "" image "$OWN/img.syft.json" > "$OWN/img.log"
+[ "$(jq -c '[.components[] | .name]' "$OWN/img.json")" = '["linux-image-6.1.0"]' ] && grep -q 'left out 1 kernel module' "$OWN/img.log" \
+    && pass "an image scan drops a module syft's package records own, and says so" \
+    || fail "image scan module settlement" "$(cat "$OWN/img.json" "$OWN/img.log")"
+# A package the SBOM does not list owns nothing: neither a .list file it left
+# behind nor syft's record of it. A file component is no owner either.
+mkdir -p "$OWN/stale/usr/lib/opkg/info"
+printf '/usr/lib/modules/6.1.0/extra/vendor.ko\n' > "$OWN/stale/usr/lib/opkg/info/stale.list"
+printf '{"components":[%s,%s,{"type":"file","name":"/usr/lib/modules/6.1.0/kernel/e1000.ko"},{"type":"library","name":"kept","version":"1","purl":"pkg:opkg/kept@1"}]}' \
+    "$(umod e1000 kernel/e1000)" "$(umod vendor extra/vendor)" > "$OWN/stale.json"
+settle_scanned_modules "$OWN/stale.json" "$OWN/stale" rootfs "$OWN/deb.syft.json" > "$OWN/stale.log"
+[ "$(jq -c '[.components[] | .name]' "$OWN/stale.json")" = '["e1000","vendor","/usr/lib/modules/6.1.0/kernel/e1000.ko","kept"]' ] && [ ! -s "$OWN/stale.log" ] \
+    && pass "a module stays when the package that lists it is not in the SBOM" \
+    || fail "stale ownership record" "$(cat "$OWN/stale.json" "$OWN/stale.log")"
+# Recorded at two places, owned at one of them: it stays. The same module at the
+# owned place alone goes, so the second place is what keeps it. The SBOM also
+# holds syft's file entry for the owned place, which changes nothing.
+printf '{"components":[%s,%s,%s,{"type":"file","name":"/usr/lib/modules/6.1.0/kernel/e1000.ko"}]}' \
+    "$(umod e1000 kernel/e1000)" "$(umod single kernel/e1000)" "$KIMG" \
+    | jq -c '.components[0].properties += [{"name":"syft:location:1:path","value":"/opt/vendor/e1000.ko"}]' > "$OWN/two.json"
+settle_scanned_modules "$OWN/two.json" "" image "$OWN/img.syft.json" > /dev/null
+[ "$(jq -c '[.components[] | select(.type != "file") | .name]' "$OWN/two.json")" = '["e1000","linux-image-6.1.0"]' ] \
+    && pass "a module found at a second place no package owns stays; at the owned place alone it goes" \
+    || fail "module with two locations" "$(cat "$OWN/two.json")"
+printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" > "$OWN/off.json"
+cp "$OWN/off.json" "$OWN/off.before.json"; cp "$OWN/off.json" "$OWN/on.json"
+FW_DROP_OWNED=false settle_scanned_modules "$OWN/off.json" "" image "$OWN/img.syft.json" > "$OWN/off.log"
+FW_DROP_OWNED=true settle_scanned_modules "$OWN/on.json" "" image "$OWN/img.syft.json" > /dev/null
+[ ! -s "$OWN/off.log" ] && cmp -s "$OWN/off.json" "$OWN/off.before.json" \
+    && [ "$(jq -c '[.components[] | .name]' "$OWN/on.json")" = '["linux-image-6.1.0"]' ] \
+    && pass "FW_DROP_OWNED=false leaves a ROOTFS or IMAGE SBOM as syft wrote it; with it on the same module goes" \
+    || fail "FW_DROP_OWNED=false" "$(cat "$OWN/off.log" "$OWN/off.json" "$OWN/on.json")"
+# A .list file counts only for a package of its own kind. syft reads opkg's
+# status file with its dpkg reader, so an opkg package has the type deb too and
+# is told apart by where it was read.
+pkgcomp() {  # pkgcomp <name> <status file> [purl]
+    jq -nc --arg n "$1" --arg s "$2" --arg p "${3:-}" '{type: "library", name: $n, version: "1", properties: [
+        {name: "syft:package:type", value: "deb"}, {name: "syft:location:0:path", value: $s}]}
+        + (if $p == "" then {} else {purl: $p} end)'
+}
+settled() {  # settled <root> <package component>: the kernel modules left
+    printf '{"components":[%s,%s]}' "$(umod vendor extra/vendor)" "$2" > "$OWN/kind.json"
+    settle_scanned_modules "$OWN/kind.json" "$1" rootfs "$OWN/none.syft.json" > /dev/null
+    jq -c '[.components[] | select(any(.properties[]?; .value == "linux-kernel-module")) | .name]' "$OWN/kind.json"
+}
+mkdir -p "$OWN/kind/usr/lib/opkg/info"
+printf '/usr/lib/modules/6.1.0/extra/vendor.ko\n' > "$OWN/kind/usr/lib/opkg/info/pkg.list"
+got="$(settled "$OWN/kind" "$(pkgcomp pkg /var/lib/dpkg/status 'pkg:deb/debian/pkg@1?arch=amd64')") $(settled "$OWN/kind" "$(pkgcomp pkg /usr/lib/opkg/status)")"
+[ "$got" = '["vendor"] []' ] \
+    && pass "an opkg file list needs an opkg package: a Debian package of the same name does not vouch for it" \
+    || fail "opkg list and package type" "$got"
+# Every part of the path is resolved inside the root, the folders as well.
+mkdir -p "$OWN/outside/info" "$OWN/linked/usr/lib" "$OWN/inside/usr/lib" "$OWN/inside/data/opkg/info"
+printf '/usr/lib/modules/6.1.0/extra/vendor.ko\n' | tee "$OWN/outside/info/pkg.list" > "$OWN/inside/data/opkg/info/pkg.list"
+ln -s "$OWN/outside" "$OWN/linked/usr/lib/opkg"
+ln -s /data/opkg "$OWN/inside/usr/lib/opkg"
+got="$(settled "$OWN/linked" "$(pkgcomp pkg /usr/lib/opkg/status)") $(settled "$OWN/inside" "$(pkgcomp pkg /usr/lib/opkg/status)")"
+[ "$got" = '["vendor"] []' ] \
+    && pass "a package folder linked to a place outside the root is not read; one linked to the root's own is" \
+    || fail "linked package folder" "$got"
+# dpkg writes no md5sums for a package built without them; its .list is used then.
+mkdir -p "$OWN/dpkg/var/lib/dpkg/info"
+printf '/.\n/usr\n/usr/lib/modules/6.1.0/extra/vendor.ko\n' > "$OWN/dpkg/var/lib/dpkg/info/pkg:amd64.list"
+got="$(settled "$OWN/dpkg" "$(pkgcomp pkg /var/lib/dpkg/status 'pkg:deb/debian/pkg@1?arch=amd64')") $(settled "$OWN/dpkg" "$(pkgcomp other /var/lib/dpkg/status 'pkg:deb/debian/other@1?arch=amd64')")"
+[ "$got" = '[] ["vendor"]' ] \
+    && pass "a dpkg package with a .list and no md5sums owns the files listed, when the SBOM has it" \
+    || fail "dpkg .list" "$got"
+grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "\$TARGET_DIR" rootfs "\$PACKAGE_SYFT_JSON"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "" image "\$PACKAGE_SYFT_JSON"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && pass "the ROOTFS and IMAGE scans settle kernel modules too" \
+    || fail "entrypoint.sh does not settle kernel modules in ROOTFS and IMAGE"
+rm -rf "$OWN"
+
+echo "== a component's location is a path in the firmware, never one on the scanning machine =="
+
+# cve-bin-tool gives each component the place where a directory of the same name
+# sits on the machine running it (its own Python path, /usr/local/lib and the
+# like), or "NotFound". zstandard 1.3.6, read out of an OpenWrt image's GRUB
+# tool, was listed at the scanner image's own site-packages/zstandard.
+body="$(lift_fn scanned_locations_only)"
+if [ -z "$body" ]; then
+    fail "could not lift scanned_locations_only out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    LOC="$(mktemp -d)"
+    mkdir -p "$LOC/rootfs/usr/sbin"
+    cat > "$LOC/bin.json" <<JSON
+{"components":[
+ {"name":"zstandard","version":"1.3.6","evidence":{"occurrences":[{"location":"/usr/local/lib/python3.12/site-packages/zstandard"}]}},
+ {"name":"busybox","version":"1.37.0","evidence":{"occurrences":[{"location":"NotFound"}]}},
+ {"name":"grub2","version":"2.12","evidence":{"occurrences":[{"location":"$LOC/rootfs/usr/sbin/grub-bios-setup"},{"location":"/usr/lib/grub"}]}},
+ {"name":"CVEBINTOOL-rootfs","type":"application"}
+]}
+JSON
+    scanned_locations_only "$LOC/bin.json" "$LOC/rootfs"
+    got=$(jq -c '[.components[] | [.name, .version, ([.evidence.occurrences[]?.location])]]' "$LOC/bin.json")
+    want='[["zstandard","1.3.6",[]],["busybox","1.37.0",[]],["grub2","2.12",["/usr/sbin/grub-bios-setup"]],["CVEBINTOOL-rootfs",null,[]]]'
+    [ "$got" = "$want" ] \
+        && pass "a location outside the scanned tree is dropped, the component kept, and one inside it is made relative" \
+        || fail "cve-bin-tool locations" "$got"
+    [ "$(jq '[.components[] | select(has("evidence"))] | length' "$LOC/bin.json")" = 1 ] \
+        && pass "a component left with no location carries no empty evidence" \
+        || fail "empty evidence kept" "$(cat "$LOC/bin.json")"
+    grep -q 'scanned_locations_only "\$BIN_SBOM" "\$ROOTFS"' "$SCRIPT" \
+        && pass "cve-bin-tool's SBOM goes through the filter" \
+        || fail "scan-firmware.sh no longer filters cve-bin-tool's locations"
+    rm -rf "$LOC"
+fi
+
+echo "== unblob's copy of the rootfs is not read a second time =="
+
+# The carve pass opens a squashfs image (<image>.extracted) that unblob may also
+# have unpacked (<image>_extract/, or its chunk at offset 0). That second copy
+# was catalogued again as a filesystem beside the rootfs. It is skipped when it
+# can hold nothing the rootfs lacks, and read as before when unblob unpacked an
+# archive inside it.
+body="$(lift_fn rootfs_twin)
+$(lift_fn docker_data_dirs)
+$(lift_fn package_db_roots)
+$(lift_fn language_package_roots)
+$(lift_fn extra_scan_roots)"
+if ! printf '%s' "$body" | grep -q 'rootfs_twin()'; then
+    fail "could not lift rootfs_twin out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    TWIN="$(mktemp -d)"
+    make_fs() { mkdir -p "$1/etc" "$1/lib/apk/db" "$1/usr/bin"; : > "$1/etc/passwd"; : > "$1/lib/apk/db/installed"; : > "$1/usr/bin/x"; }
+    # shellcheck disable=SC2034
+    EXTRACT="$TWIN"
+    img="$TWIN/fw.img.gz_extract/gzip.uncompressed"
+    : > "$img"
+    make_fs "$img.extracted"
+    # shellcheck disable=SC2034
+    ROOTFS="$img.extracted"
+    for layout in chunk whole; do
+        rm -rf "${img:?}_extract"
+        if [ "$layout" = chunk ]; then
+            copy="${img}_extract/0-6098944.squashfs_v4_le_extract"
+            mkdir -p "${img}_extract"; : > "${img}_extract/6098944-109051904.padding"
+        else
+            copy="${img}_extract"
+        fi
+        make_fs "$copy"
+        mkdir -p "$copy/usr/lib/python3/site-packages/a-1.0.dist-info"
+        mkdir -p "$ROOTFS/usr/lib/python3/site-packages/a-1.0.dist-info"
+        ROOTFS_TWIN="$(rootfs_twin)"
+        [ "$ROOTFS_TWIN" = "$copy" ] && [ -z "$(extra_scan_roots)" ] \
+            && pass "unblob's copy ($layout layout) and the trees in it are not offered again" \
+            || fail "unblob's copy ($layout layout) is still read" "twin=${ROOTFS_TWIN:-none} roots=$(extra_scan_roots)"
+        mkdir -p "$copy/lib/apk/db/scripts.tar.gz_extract/gzip.uncompressed_extract"
+        ROOTFS_TWIN="$(rootfs_twin)"
+        [ -z "$ROOTFS_TWIN" ] && [ "$(extra_scan_roots | cut -f1)" = "$copy" ] \
+            && pass "a copy holding an archive unblob unpacked ($layout layout) is still read" \
+            || fail "a copy with an unpacked archive ($layout layout) was skipped" "twin=${ROOTFS_TWIN:-none}"
+    done
+    # More in unblob's copy than in the rootfs: read it.
+    rm -rf "${img:?}_extract"; cp -R "$ROOTFS" "${img}_extract"; : > "${img}_extract/usr/bin/only-here"
+    [ -z "$(rootfs_twin)" ] \
+        && pass "a copy with more entries than the rootfs is still read" \
+        || fail "a copy with more entries than the rootfs was skipped"
+    # A rootfs unblob opened itself has no twin.
+    # shellcheck disable=SC2034
+    ROOTFS="${img}_extract"
+    [ -z "$(rootfs_twin)" ] \
+        && pass "a rootfs that is not the carve pass's copy has no twin" \
+        || fail "a twin was found for unblob's own rootfs"
+    rm -rf "$TWIN"
+    ROOTFS_TWIN=""
+fi
+
+# cve-bin-tool's sqlite checker downloads a version map from sqlite.org when it
+# starts and, without network, stops before scanning anything. The image bakes
+# the map and the scan copies it in, so a scan never needs that download.
+echo
+echo "== cve-bin-tool runs from the version map baked into the image =="
+DOCKERFILE="$ROOT_DIR/docker/Dockerfile"
+BAKE="$ROOT_DIR/docker/bake-sqlite-version-map.py"
+if grep -qF 'python3 /tmp/bake-sqlite-version-map.py' "$DOCKERFILE" \
+   && grep -qF 'from cve_bin_tool.checkers.sqlite import SqliteChecker' "$BAKE" \
+   && grep -qF 'UPDATE latest_update_sqlite SET datestamp = ?' "$BAKE" \
+   && grep -qF 'NO_REFRESH_UNTIL = 4102444800' "$BAKE"; then
+    pass "the firmware image bakes the sqlite version map and holds off its refresh"
+else
+    fail "the Dockerfile no longer bakes the sqlite version map, or lets it refresh online"
+fi
+# shellcheck disable=SC2016
+if grep -qF 'cp "$BUNDLED_VERSION_MAP" "$CVE_HOME/.cache/cve-bin-tool/version_map.db"' "$SCRIPT" \
+   && grep -qF 'cve-bin-tool --update=never --disable-version-check' "$SCRIPT"; then
+    pass "scan-firmware.sh copies the map into the scan's cache and skips the version check"
+else
+    fail "scan-firmware.sh does not give cve-bin-tool the baked map, or lets it check PyPI"
+fi
+
+# The warning names why cve-bin-tool stopped. Its Rich log handler writes ERROR
+# lines to stdout and the traceback to stderr; both land in one log.
+echo
+echo "== the no-SBOM warning names cve-bin-tool's own error =="
+cause_fn="$(awk '
+    /^cbt_failure_cause\(\) \{/ { inside = 1 }
+    inside { print }
+    inside && $0 == "}" { exit }
+' "$SCRIPT")"
+eval "$cause_fn"
+CAUSE_DIR="$(mktemp -d)"
+cat > "$CAUSE_DIR/both.log" <<'EOF'
+[14:20:01] INFO     cve_bin_tool - Checkers loaded                       cli.py:812
+[14:20:02] ERROR    cve_bin_tool - An error occurred while fetching https://www.sqlite.org/changes.html: NameResolutionError   util.py:306
+╭───────────────────── Traceback (most recent call last) ─────────────────────╮
+│ /usr/local/lib/python3.12/site-packages/cve_bin_tool/checkers/sqlite.py:34   │
+│ ❱  34 │   lines = response.splitlines()                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+AttributeError: 'NoneType' object has no attribute 'splitlines'
+
+EOF
+got="$(cbt_failure_cause "$CAUSE_DIR/both.log")"
+[ "$got" = "ERROR cve_bin_tool - An error occurred while fetching https://www.sqlite.org/changes.html: NameResolutionError" ] \
+    && pass "the last ERROR line is named, without its time and source line" \
+    || fail "the ERROR line was not picked or not cleaned" "got: $got"
+sed '/ERROR/d' "$CAUSE_DIR/both.log" > "$CAUSE_DIR/trace.log"
+got="$(cbt_failure_cause "$CAUSE_DIR/trace.log")"
+[ "$got" = "AttributeError: 'NoneType' object has no attribute 'splitlines'" ] \
+    && pass "with no ERROR line, the exception the traceback ends with is named" \
+    || fail "the traceback's last line was not picked" "got: $got"
+printf '╭──────╮\n│ x │\n╰──────╯\n' > "$CAUSE_DIR/box.log"
+got="$(cbt_failure_cause "$CAUSE_DIR/box.log")"
+[ "$got" = "x" ] \
+    && pass "a line of box-drawing characters alone is skipped" \
+    || fail "box-drawing characters were left in the cause" "got: $got"
+: > "$CAUSE_DIR/empty.log"
+[ -z "$(cbt_failure_cause "$CAUSE_DIR/empty.log")" ] && [ -z "$(cbt_failure_cause "$CAUSE_DIR/missing.log")" ] \
+    && pass "an empty or missing log gives no cause" \
+    || fail "an empty or missing log gave a cause"
+rm -rf "$CAUSE_DIR"
+
+echo "== a self-built C library states its release in its name and its banner =="
+
+if command -v python3 >/dev/null 2>&1; then
+    LIBC_TREE="$(mktemp -d)"
+    mkdir -p "$LIBC_TREE/name" "$LIBC_TREE/banner" "$LIBC_TREE/other" \
+             "$LIBC_TREE/p1_extract/lib" "$LIBC_TREE/p2_extract/lib"
+    printf '\177ELF\0GNU C Library\0' > "$LIBC_TREE/name/libc-2.31.so"
+    printf '\177ELF\0GNU C Library (GNU libc) stable release version 2.27.\0' > "$LIBC_TREE/banner/libc.so.6"
+    printf '\177ELF\0nothing\0' > "$LIBC_TREE/other/libc.so.6"
+    printf '\177ELF\0musl libc (x86_64)\0Version 1.2.4\0' > "$LIBC_TREE/other/libc-1.2.so"
+    printf '\177ELF\0uClibc\0' > "$LIBC_TREE/other/libuClibc-1.0.1.so"
+    printf '\177ELF\0GNU C Library stable release version 2.17.\0' > "$LIBC_TREE/p1_extract/lib/libc.so.6"
+    printf '\177ELF\0GNU C Library stable release version 2.19.\0' > "$LIBC_TREE/p2_extract/lib/libc.so.6"
+    libc_out="$(python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" "$LIBC_TREE" 2>/dev/null)"
+    if printf '%s' "$libc_out" | jq -e '
+          [.[] | select(.name == "glibc") | .version] | sort == ["2.17", "2.19", "2.27", "2.31"]' >/dev/null; then
+        pass "glibc is read from a GNU library's name or banner, in every partition"
+    else
+        fail "glibc releases are wrong" "$libc_out"
+    fi
+    printf '%s' "$libc_out" | jq -e 'all(.[] | select(.name == "glibc");
+          .cpe == ("cpe:2.3:a:gnu:glibc:" + .version + ":*:*:*:*:*:*:*"))' >/dev/null \
+        && pass "each glibc release carries its CPE" || fail "a glibc CPE is wrong" "$libc_out"
+    rm -rf "$LIBC_TREE"
+fi
+
+echo "== a tool version is replaced by the release the image states =="
+
+if command -v python3 >/dev/null 2>&1; then
+    REL_TREE="$(mktemp -d)"
+    mkdir -p "$REL_TREE/usr/bin"
+    printf "#!/bin/sh\nversion='5.7.99'\n" > "$REL_TREE/usr/bin/mysql_config"
+    jq -n '[{name:"mysql",version:"14.14",type:"application",purl:"pkg:generic/mysql@14.14",
+             cpe:"cpe:2.3:a:oracle:mysql:14.14:*:*:*:*:*:*:*",
+             properties:[{name:"syft:location:0:path",value:"/usr/bin/mysql"}]},
+            {name:"other",version:"14.14",cpe:"cpe:/a:x:other:14.14"}]' > "$REL_TREE/comps.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+    if jq -e '.[0] | .version == "5.7.99" and .purl == "pkg:generic/mysql@5.7.99"
+               and .cpe == "cpe:2.3:a:oracle:mysql:5.7.99:*:*:*:*:*:*:*"
+               and any(.properties[]; .name == "bomlens:toolVersion" and .value == "14.14")' \
+        "$REL_TREE/comps.json" >/dev/null; then
+        pass "version, cpe and purl take the release"
+    else
+        fail "the release was not applied" "$(cat "$REL_TREE/comps.json")"
+    fi
+    jq -e '.[1].version == "14.14"' "$REL_TREE/comps.json" >/dev/null \
+        && pass "a product with no entry is left alone" \
+        || fail "an unlisted product was changed"
+    mkdir -p "$REL_TREE/usr/include/mysql"
+    printf '#define MYSQL_SERVER_VERSION "8.0.1"\n' > "$REL_TREE/usr/include/mysql/mysql_version.h"
+    rel_run() {
+        jq -n --arg p "$1" '[{name:"mysql",version:"14.14",evidence:{occurrences:[{location:$p}]}}]' > "$REL_TREE/comps.json"
+        python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+        jq -r '.[0].version' "$REL_TREE/comps.json"
+    }
+    [ "$(rel_run usr/bin/mysql)" = "14.14" ] \
+        && pass "sources that disagree change nothing" \
+        || fail "a release was picked from disagreeing sources" "$(cat "$REL_TREE/comps.json")"
+    rm "$REL_TREE/usr/include/mysql/mysql_version.h"
+    [ "$(rel_run opt/other/bin/mysql)" = "14.14" ] \
+        && pass "a program of another installation keeps its version" \
+        || fail "a release crossed installations" "$(cat "$REL_TREE/comps.json")"
+    for other in "10.6.1-MariaDB" "5.7.42-46"; do
+        printf "version='%s'\n" "$other" > "$REL_TREE/usr/bin/mysql_config"
+        [ "$(rel_run usr/bin/mysql)" = "14.14" ] \
+            && pass "a $other source changes nothing" \
+            || fail "another distribution's release was applied" "$other"
+    done
+    rm -rf "$REL_TREE"
+fi
+
+echo "== a module built for another kernel is listed but not matched =="
+
+if command -v python3 >/dev/null 2>&1; then
+    KM_TREE="$(mktemp -d)"
+    mkdir -p "$KM_TREE/lib/modules/5.4.1" "$KM_TREE/usr/lib/extra"
+    printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/a.ko"
+    printf '\0vermagic=3.2.9 SMP\0' > "$KM_TREE/usr/lib/extra/old.ko"
+    km_run() { python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null; }
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'length == 2 and all(.[]; has("cpe"))' >/dev/null \
+        && pass "a modules directory alone excludes nothing" \
+        || fail "a release was excluded with no kernel image" "$km_out"
+    printf '%s' "$km_out" | jq -e 'all(.[]; any(.properties[];
+          .name == "bomlens:kernelInferredFrom" and .value == "module"))' >/dev/null \
+        && pass "a release only modules name is marked as inferred from them" \
+        || fail "the module-inferred mark is missing" "$km_out"
+    printf '\0Linux version 5.4.1 (a@b) (gcc 12) #1 Mon\0' > "$KM_TREE/vmlinux"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "5.4.1" and has("cpe"))
+          and any(.[]; .version == "3.2.9" and (has("cpe") | not)
+              and any(.properties[]; .name == "bomlens:kernelMatch"))' >/dev/null \
+        && pass "the banner's release keeps its CPE; a module of another has none" \
+        || fail "the leftover module's release still carries a CPE" "$km_out"
+    printf '\0Linux version 6.1.2 (a@b) (gcc 12) #1 Mon\0' > "$KM_TREE/vmlinux"
+    rm "$KM_TREE/usr/lib/extra/old.ko"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e '([.[].version] | sort) == ["5.4.1", "6.1.2"] and all(.[]; has("cpe"))' >/dev/null \
+        && pass "a banner no module matches is kept beside the modules' release" \
+        || fail "the banner or the module release was dropped" "$km_out"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "6.1.2"
+          and (any(.properties[]; .name == "bomlens:kernelInferredFrom") | not))' >/dev/null \
+        && pass "the image's release is not marked as inferred" || fail "a banner release was marked" "$km_out"
+    km_out="$(FW_KERNEL_MAX_VERSIONS=1 km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
+        && pass "the version cap counts banner and module releases together" \
+        || fail "the cap was applied per group" "$km_out"
+    mkdir -p "$KM_TREE/lib/modules/4.9.1"
+    for m in b c; do printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/$m.ko"; done
+    for m in a b c; do printf '\0vermagic=4.9.1 SMP\0' > "$KM_TREE/lib/modules/4.9.1/$m.ko"; done
+    printf '\0vermagic=6.1.2 SMP\0' > "$KM_TREE/usr/lib/extra/new.ko"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'length == 2 and .[0].version == "6.1.2"' >/dev/null \
+        && pass "releases with more modules do not push out the image's release" \
+        || fail "the image's release was dropped by the default cap" "$km_out"
+    km_out="$(FW_KERNEL_MAX_VERSIONS=1 km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
+        && pass "a cap of one keeps the image's release" \
+        || fail "the image's release was dropped by a cap of one" "$km_out"
+    # A boot log quoted in a document or a configuration archive has the banner's
+    # shape but names no compiler: it is not a kernel image.
+    printf 'hdr\0\0Linux version 1.0.9 (quinlan@phaze) #1 Sat May 14 01:51:54 EDT 1994\n' > "$KM_TREE/gzip.uncompressed"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] | index("1.0.9") == null' >/dev/null \
+        && pass "a banner that names no compiler is not taken for a kernel" \
+        || fail "a quoted banner was reported as a kernel" "$km_out"
+    rm "$KM_TREE/gzip.uncompressed"
+    rm -rf "$KM_TREE/lib/modules"
+    mkdir -p "$KM_TREE/outside/5.4.1" "$KM_TREE/root/lib"
+    ln -s ../../outside "$KM_TREE/root/lib/modules"
+    km_dirs="$(python3 -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("k",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(len(m.module_dir_versions(sys.argv[2])))' "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE/root")"
+    [ "$km_dirs" = "0" ] && pass "a linked modules directory is not read" \
+        || fail "the modules directory lookup followed a link" "$km_dirs"
+    printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/usr/lib/extra/a.ko"
+    # The other pass's CPE for the same release goes in the merge.
+    km_merged="$(jq -n --slurpfile a <(echo '[]') \
+        --slurpfile b <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","cpe":"cpe:/a:linux:linux_kernel:3.2.9"}]') \
+        --slurpfile c <(echo '[]') \
+        --slurpfile d <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","properties":[{"name":"bomlens:kernelMatch","value":"other-build"}]}]') \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
+    printf '%s' "$km_merged" | jq -e 'length == 1 and (.[0] | has("cpe") | not)' >/dev/null \
+        && pass "the merged record of another build carries no CPE" \
+        || fail "the merge put a CPE back" "$km_merged"
+    rm -rf "$KM_TREE"
+fi
+
+echo "== a name/version string with no file of the product is low confidence =="
+
+if command -v python3 >/dev/null 2>&1; then
+    LC_TREE="$(mktemp -d)"
+    mkdir -p "$LC_TREE/usr/sbin"
+    : > "$LC_TREE/usr/sbin/webd"
+    sig='[{"name":"php","version":"5.0.0","cpe":"cpe:/a:php:php:5.0.0"}]'
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$LC_TREE" "$LC_TREE/c.json" 2>/dev/null
+    jq -e '.[0] | (has("cpe") | not) and .evidence.identity[0].confidence < 0.5
+           and any(.properties[]; .name == "bomlens:confidence" and .value == "low")
+           and any(.properties[]; .name == "bomlens:suppressedCpe")' "$LC_TREE/c.json" >/dev/null \
+        && pass "the component is marked low confidence and keeps no CPE" \
+        || fail "the header string still carries a CPE" "$(cat "$LC_TREE/c.json")"
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    FW_LOW_CONFIDENCE_CVE=true python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" \
+        confidence "$LC_TREE" "$LC_TREE/c.json" 2>/dev/null
+    jq -e '.[0] | has("cpe")' "$LC_TREE/c.json" >/dev/null \
+        && pass "FW_LOW_CONFIDENCE_CVE=true keeps the CPE" \
+        || fail "the opt-in did not keep the CPE"
+    : > "$LC_TREE/usr/sbin/php-cgi"
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$LC_TREE" "$LC_TREE/c.json"
+    jq -e '.[0] | has("cpe") and (has("evidence") | not)' "$LC_TREE/c.json" >/dev/null \
+        && pass "a file of the product leaves the component as it was" \
+        || fail "a corroborated component was marked" "$(cat "$LC_TREE/c.json")"
+    rm -rf "$LC_TREE"
+fi
+
+echo "== runtimes and vendored packages are read from their own files =="
+
+if command -v python3 >/dev/null 2>&1; then
+    RT_TREE="$(mktemp -d)"
+    mkdir -p "$RT_TREE/usr/lib/python3.9/site-packages/tool/_vendor" "$RT_TREE/usr/include/python3.9" \
+             "$RT_TREE/usr/include/node" "$RT_TREE/usr/lib/perl5/5.30.1" "$RT_TREE/opt/jre/lib"
+    : > "$RT_TREE/usr/lib/python3.9/os.py"
+    printf '#define PY_VERSION "3.9.7"\n' > "$RT_TREE/usr/include/python3.9/patchlevel.h"
+    printf '#define NODE_MAJOR_VERSION 18\n#define NODE_MINOR_VERSION 2\n#define NODE_PATCH_VERSION 0\n' \
+        > "$RT_TREE/usr/include/node/node_version.h"
+    : > "$RT_TREE/usr/lib/perl5/5.30.1/strict.pm"
+    printf 'JAVA_VERSION="11.0.9"\n' > "$RT_TREE/opt/jre/release"
+    printf '# comment\nsix==1.15.0\n    msgpack==1.0.0\n' \
+        > "$RT_TREE/usr/lib/python3.9/site-packages/tool/_vendor/vendor.txt"
+    python3 - "$RT_TREE/usr/lib/wheel-1.0-py3-none-any.whl" <<'WHEEL'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("wheel/_vendor/vendor.txt", "packaging==20.4\n")
+WHEEL
+    printf '%s' '[{"name":"python","version":"3.9.1","cpe":"cpe:/a:python:python:3.9.1",
+        "evidence":{"occurrences":[{"location":"usr/bin/python3.9"}]}}]' > "$RT_TREE/bin.json"
+    printf '%s' '[{"name":"node","version":"18.2.0","purl":"pkg:generic/node@18.2.0"}]' > "$RT_TREE/pkg.json"
+    rt_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" \
+              "$RT_TREE" "$RT_TREE/pkg.json" "$RT_TREE/bin.json" 2>/dev/null)"
+    if printf '%s' "$rt_out" | jq -e '
+          ([.[] | select(.name == "python" or .name == "perl" or .name == "openjdk") | .name + " " + .version] | sort)
+            == ["openjdk 11.0.9", "perl 5.30.1", "python 3.9.7"]' >/dev/null; then
+        pass "Python, Perl and Java releases come from their version files"
+    else
+        fail "a runtime was not read" "$rt_out"
+    fi
+    rt_merged="$(jq -n --slurpfile a "$RT_TREE/pkg.json" --slurpfile b <(echo '[]') \
+        --slurpfile c <(echo '[]') --slurpfile d <(printf '%s' "$rt_out") \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
+    printf '%s' "$rt_merged" | jq -e '[.[] | select(.name == "node")] | length == 1' >/dev/null \
+        && pass "a runtime the package pass already versioned is listed once" \
+        || fail "node was reported twice" "$rt_merged"
+    jq -e 'length == 0' "$RT_TREE/bin.json" >/dev/null \
+        && pass "a signature's other patch level gives way to the version file" \
+        || fail "the signature record stayed" "$(cat "$RT_TREE/bin.json")"
+    if printf '%s' "$rt_out" | jq -e '
+          [.[] | .purl // empty] | sort == ["pkg:pypi/msgpack@1.0.0", "pkg:pypi/packaging@20.4", "pkg:pypi/six@1.15.0"]' >/dev/null; then
+        pass "vendored packages are read from a directory and from inside a wheel"
+    else
+        fail "the vendor lists were not read" "$rt_out"
+    fi
+    rm -rf "$RT_TREE"
+fi
+
+echo "== version files are read inside the tree, per installation, with limits =="
+
+if command -v python3 >/dev/null 2>&1; then
+    EV_TREE="$(mktemp -d)"; EV_OUT="$(mktemp -d)"
+    ev_run() { python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$EV_TREE" "$@" 2>"$EV_OUT/err"; }
+    mkdir -p "$EV_TREE/usr/lib/python3.9" "$EV_TREE/usr/include" "$EV_OUT/python3.9" "$EV_TREE/usr/include/php/main"
+    : > "$EV_TREE/usr/lib/python3.9/os.py"
+    printf '#define PY_VERSION "3.9.7"\n' > "$EV_OUT/python3.9/patchlevel.h"
+    ln -s "$EV_OUT/python3.9" "$EV_TREE/usr/include/python3.9"
+    mkfifo "$EV_TREE/usr/include/php/main/php_version.h"
+    ev_out="$(ev_run)"
+    [ "$ev_out" = "[]" ] && pass "a linked include directory and a named pipe are not read" \
+        || fail "a file outside the tree or a pipe was read" "$ev_out"
+
+    rm "$EV_TREE/usr/include/python3.9" "$EV_TREE/usr/include/php/main/php_version.h"
+    cp -R "$EV_OUT/python3.9" "$EV_TREE/usr/include/python3.9"
+    printf '%s' '[{"name":"python","version":"3.9.18","purl":"pkg:generic/python@3.9.18",
+        "properties":[{"name":"syft:location:0:path","value":"/opt/py/bin/python3.9"}]},
+      {"name":"python","version":"3.9.2","cpe":"cpe:/a:python:python:3.9.2"}]' > "$EV_OUT/known.json"
+    ev_out="$(ev_run "$EV_OUT/known.json")"
+    { printf '%s' "$ev_out" | jq -e 'any(.[]; .version == "3.9.7")' >/dev/null \
+        && jq -e 'length == 2' "$EV_OUT/known.json" >/dev/null; } \
+        && pass "another installation's records and the version file both stay" \
+        || fail "a record of another installation was dropped" "$ev_out $(cat "$EV_OUT/known.json")"
+    jq '[.[0] | .properties[0].value = "/usr/bin/python3.9"]' "$EV_OUT/known.json" > "$EV_OUT/same.json"
+    ev_out="$(ev_run "$EV_OUT/same.json")"
+    printf '%s' "$ev_out" | jq -e 'length == 0' >/dev/null \
+        && pass "a package record of the same installation wins over the version file" \
+        || fail "one installation was reported twice" "$ev_out"
+
+    rm -rf "${EV_TREE:?}/usr"
+    mkdir -p "$EV_TREE/p1_extract/usr/include/php/main" "$EV_TREE/p2_extract/usr/include/php/main"
+    printf '#define PHP_VERSION "8.1.1"\n' > "$EV_TREE/p1_extract/usr/include/php/main/php_version.h"
+    printf '#define PHP_VERSION "8.2.2"\n' > "$EV_TREE/p2_extract/usr/include/php/main/php_version.h"
+    ev_out="$(ev_run)"
+    printf '%s' "$ev_out" | jq -e '[.[].version] | sort == ["8.1.1", "8.2.2"]' >/dev/null \
+        && pass "the same inner path in two partitions is read twice" \
+        || fail "a second partition's version file was skipped" "$ev_out"
+
+    rm -rf "${EV_TREE:?}"/*
+    python3 - "$EV_TREE" <<'WHEELS'
+import sys, zipfile
+root = sys.argv[1]
+with zipfile.ZipFile(f"{root}/old-1.0-py2-none-any.whl", "w") as z:
+    z.writestr("old/_vendor/__init__.py", "")
+    z.writestr("old/_vendor/six.py", "__version__ = '1.10.0'\n")
+    z.writestr("old/_vendor/requests/__init__.py", "from .__version__ import __version__\n")
+    z.writestr("old/_vendor/requests/__version__.py", "__version__ = '2.11.1'\n")
+    z.writestr("old/_vendor/mystery/__init__.py", "import os\n")
+    z.writestr("old/_vendor/appdirs-1.4.0.dist-info/METADATA", "Name: appdirs\nVersion: 1.4.0\n")
+with zipfile.ZipFile(f"{root}/many-1.0-py3-none-any.whl", "w") as z:
+    z.writestr("many/_vendor/vendor.txt", "toomany==1.0\n")
+    for i in range(10001):
+        z.writestr(f"many/{i}", "")
+with zipfile.ZipFile(f"{root}/bad-1.0-py3-none-any.whl", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("bad/_vendor/vendor.txt", "broken==1.0\n" * 200)
+data = bytearray(open(f"{root}/bad-1.0-py3-none-any.whl", "rb").read())
+start = 30 + len("bad/_vendor/vendor.txt")
+data[start:start + 8] = b"\xff" * 8
+open(f"{root}/bad-1.0-py3-none-any.whl", "wb").write(data)
+WHEELS
+    ev_out="$(ev_run)"
+    printf '%s' "$ev_out" | jq -e '[.[].purl] | sort ==
+        ["pkg:pypi/appdirs@1.4.0", "pkg:pypi/requests@2.11.1", "pkg:pypi/six@1.10.0"]' >/dev/null \
+        && pass "a wheel with no list is read from constants and dist-info" \
+        || fail "vendored versions were not read" "$ev_out"
+    grep -q 'mystery' "$EV_OUT/err" && pass "a package with no readable version is named in a warning" \
+        || fail "no warning for an unversioned package" "$(cat "$EV_OUT/err")"
+    grep -q 'many-1.0.*too many entries' "$EV_OUT/err" && grep -q 'bad-1.0.*skipped' "$EV_OUT/err" \
+        && pass "an oversized and a damaged wheel are skipped with a warning" \
+        || fail "a wheel limit or damage went unreported" "$(cat "$EV_OUT/err")"
+    rm -rf "$EV_TREE" "$EV_OUT"
+fi
+
+echo "== only a lone name/version string is low confidence =="
+
+if command -v python3 >/dev/null 2>&1; then
+    PH_TREE="$(mktemp -d)"
+    mkdir -p "$PH_TREE/usr/sbin"
+    ph_run() {
+        printf '%s' '[{"name":"php","version":"8.2.0","cpe":"cpe:/a:php:php:8.2.0"}]' > "$PH_TREE/c.json"
+        python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$PH_TREE" "$PH_TREE/c.json" 2>/dev/null
+        jq -r '.[0] | has("cpe")' "$PH_TREE/c.json"
+    }
+    for bin in php-fpm8.2 php-cgi8.2 php8.2; do
+        : > "$PH_TREE/usr/sbin/$bin"
+        [ "$(ph_run)" = "true" ] && pass "$bin keeps the component matched" || fail "$bin was not recognised"
+        rm "$PH_TREE/usr/sbin/$bin"
+    done
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0Zend Engine\0' > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "true" ] && pass "a program carrying the interpreter's own strings keeps it" \
+        || fail "a built-in interpreter was marked low confidence"
+    for kind in 'PHP Warning:  %s' 'PHP Version %s' '/etc/php.ini' 'PHP_VERSION'; do
+        printf '\177ELF\0X-Powered-By: PHP/8.2.0\0%s\0' "$kind" > "$PH_TREE/usr/sbin/webd"
+        [ "$(ph_run)" = "true" ] && pass "a second kind of evidence ($kind) keeps it" \
+            || fail "two kinds of evidence were taken as one string" "$kind"
+    done
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0GET /a.php?PHP_AUTH_USER=%%s\0HACK_PHP_LOG_FORMAT\0' \
+        > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "false" ] && pass "a header string beside mentions of PHP URLs is low confidence" \
+        || fail "a lone header string kept its CPE"
+    mkdir -p "$PH_TREE/usr/include/php/main"
+    printf '#define PHP_VERSION "8.2.0"\n' > "$PH_TREE/usr/include/php/main/php_version.h"
+    printf '%s' '[{"name":"php","version":"8.2.0","type":"library","cpe":"cpe:/a:php:php:8.2.0"}]' > "$PH_TREE/b.json"
+    ph_hdr="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$PH_TREE" "$PH_TREE/b.json" 2>/dev/null)"
+    jq -n --slurpfile a <(echo '[]') --slurpfile b "$PH_TREE/b.json" \
+        --slurpfile c <(echo '[]') --slurpfile d <(printf '%s' "$ph_hdr") \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" > "$PH_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$PH_TREE" "$PH_TREE/c.json" 2>/dev/null
+    jq -e 'length == 1 and (.[0] | has("cpe"))' "$PH_TREE/c.json" >/dev/null \
+        && pass "a header file of the same version keeps the component matched" \
+        || fail "header evidence was lost" "$(cat "$PH_TREE/c.json")"
+    rm -rf "$PH_TREE"
+fi
+
+echo "== installations are compared one by one, and wheels stay within a budget =="
+
+if command -v python3 >/dev/null 2>&1; then
+    IN_TREE="$(mktemp -d)"; IN_OUT="$(mktemp -d)"
+    for home in usr opt; do
+        mkdir -p "$IN_TREE/$home/lib/python3.9" "$IN_TREE/$home/include/python3.9"
+        : > "$IN_TREE/$home/lib/python3.9/os.py"
+        printf '#define PY_VERSION "3.9.7"\n' > "$IN_TREE/$home/include/python3.9/patchlevel.h"
+    done
+    printf '%s' '[{"name":"python","version":"3.9.18","purl":"pkg:generic/python@3.9.18",
+        "properties":[{"name":"syft:location:0:path","value":"/usr/bin/python3.9"}]}]' > "$IN_OUT/k.json"
+    in_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$IN_TREE" "$IN_OUT/k.json" 2>/dev/null)"
+    printf '%s' "$in_out" | jq -e 'length == 1 and .[0].version == "3.9.7"
+          and [.[0].evidence.occurrences[].location] == ["opt/include/python3.9/patchlevel.h"]' >/dev/null \
+        && pass "another installation's same release survives a package in this one" \
+        || fail "the second installation was dropped" "$in_out"
+
+    python3 - "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$IN_OUT" <<'BUDGET' > "$IN_OUT/result" 2>"$IN_OUT/err"
+import importlib.util, os, sys, zipfile
+spec = importlib.util.spec_from_file_location("r", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+root = sys.argv[2]
+with zipfile.ZipFile(f"{root}/a.whl", "w") as z:
+    z.writestr("a/_vendor/vendor.txt", "one==1.0\n")
+with zipfile.ZipFile(f"{root}/z.whl", "w") as z:
+    z.comment = b"x"
+    z.writestr("z/_vendor/vendor.txt", "two==1.0\n")
+    for i in range(10001):
+        z.writestr(f"z/{i}", "")
+opened = []
+real = zipfile.ZipFile.open
+zipfile.ZipFile.open = lambda self, *a, **k: opened.append(a) or real(self, *a, **k)
+found, budget = {}, [m.MAX_ALL_WHEELS_READ]
+m.wheel_vendor(root, "a.whl", f"{root}/a.whl", found, budget)
+print("spent", len(opened), len(found))
+init = zipfile.ZipFile.__init__
+loaded = []
+zipfile.ZipFile.__init__ = lambda self, *a, **k: loaded.append(1) or init(self, *a, **k)
+m.wheel_vendor(root, "z.whl", f"{root}/z.whl", found, [0])
+print("large", len(loaded), len(found))
+BUDGET
+    grep -qx 'spent 0 0' "$IN_OUT/result" \
+        && pass "with the budget spent, no further entry is read" \
+        || fail "an entry was read past the budget" "$(cat "$IN_OUT/result" "$IN_OUT/err")"
+    grep -qx 'large 0 0' "$IN_OUT/result" \
+        && pass "an oversized directory is refused before it is loaded" \
+        || fail "the central directory was loaded" "$(cat "$IN_OUT/result" "$IN_OUT/err")"
+    rm -rf "${IN_TREE:?}" "${IN_OUT:?}"
 fi
 
 echo

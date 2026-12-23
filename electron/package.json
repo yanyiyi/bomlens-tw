@@ -1,6 +1,6 @@
 {
   "name": "sbom-generator-desktop",
-  "version": "1.11.8",
+  "version": "1.16.1",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -9,14 +9,16 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:smoke": "playwright test",
+    "check:package": "node scripts/check-package.mjs",
     "start": "electron .",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win nsis",
     "dist:mac": "electron-builder --mac dmg --universal"
   },
   "devDependencies": {
-    "@playwright/test": "1.62.1",
-    "electron": "^42.3.2",
-    "electron-builder": "^26.8.1"
+    "@electron/asar": "3.4.1",
+    "@playwright/test": "1.65.1",
+    "electron": "42.11.18",
+    "electron-builder": "26.18.0"
   }
 }

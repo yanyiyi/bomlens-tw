@@ -1,82 +1,75 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Scale, ScrollText, TriangleAlert } from "lucide-react";
+import { LawIcon } from "@primer/octicons-react";
+import { Banner } from "@primer/react";
+import { Blankslate } from "@primer/react/experimental";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/state";
+import { TIER_LABEL_KEY } from "@/components/primer";
 import type { ComponentItem } from "@/lib/api";
-import {
-  componentRiskTier,
-  conflictGroups,
-  type ConflictVerdict,
-  type LicenseReview,
-  type LicenseRiskTier,
-  reviewGroups,
-} from "@/lib/licenses";
-
+import { useFormatNumber } from "@/lib/format";
+import { componentRiskTier, type LicenseRiskTier } from "@/lib/licenses";
 import { buildQuery, parseQuery, type RouteQuery } from "@/lib/route";
 import { licensesFromQuery, licensesToQuery } from "@/lib/section-query";
 
-import { LicenseRiskBar } from "./LicenseRiskBar";
-import { LicenseSummary } from "./LicenseSummary";
+import { ConflictOff } from "./licenses/ConflictOff";
+import { Conflicts } from "./licenses/Conflicts";
+import { Distribution } from "./licenses/Distribution";
+import { Obligations } from "./licenses/Obligations";
+import { Review } from "./licenses/Review";
+import { TierBar } from "./licenses/TierBar";
 
-const FLAG_LABEL: Record<LicenseReview, string> = {
-  "behavioral-use": "licenses.flagBehavioral",
-  "non-commercial": "licenses.flagNonCommercial",
-};
-
-const CONFLICT_LABEL: Record<ConflictVerdict, string> = {
-  incompatible: "licenses.conflictIncompatible",
-  conditional: "licenses.conflictConditional",
-  unknown: "licenses.conflictUnknown",
-  compatible: "licenses.conflictCompatible",
-};
-
-/** Badge tone per verdict. Tone alone never carries the meaning — the label
- *  text says which verdict it is, so the section reads without colour. */
-const CONFLICT_TONE: Record<ConflictVerdict, "high" | "medium" | "info"> = {
-  incompatible: "high",
-  conditional: "medium",
-  unknown: "info",
-  compatible: "info",
-};
+/** A tier in the URL that is none of the six: an old or mistyped link. */
+function badTierOf(query: RouteQuery | undefined): string {
+  const raw = query?.tier ?? "";
+  return raw && !licensesFromQuery(query).tier ? raw : "";
+}
 
 /**
- * Licenses — the classification axis (copyleft strength) over the per-license
- * distribution, followed by the obligations a component list cannot express:
- * conflicts with the declared outbound license, and terms that need human
- * review (AI behavioral-use / non-commercial, flagged from the
- * bomlens:licenseReview property so the badge matches the NOTICE review
- * section). Picking a classification narrows the distribution below it; picking
- * a license opens the Components table filtered to it.
+ * Licenses: the classification axis (copyleft strength) over the per-license
+ * distribution, then the obligations a component list cannot express: conflicts
+ * with the declared outbound license, terms that need human review, and what
+ * each license asks of a redistributor. Picking a class (bar or legend) narrows
+ * the distribution, conflicts, review and obligations boxes; the bar itself keeps
+ * the whole scan's proportions. Picking a license opens the Components table
+ * filtered to it.
  */
 export function Licenses({
   components,
+  total,
   query,
   onQueryChange,
   outboundLicense,
-  onPickLicense,
+  licenseHref,
+  onRescanWithLicense,
+  rescanFieldAvailable = true,
 }: {
   components: ComponentItem[];
-  /** Tier filter as carried in the URL — a shared link, a reload, or a tier
+  /** Components in the SBOM, set when `components` holds only some of them. */
+  total?: number;
+  /** Tier filter as carried in the URL: a shared link, a reload, or a class
    *  routed in from an Overview classification-bar click. */
   query?: RouteQuery;
   /** Report the tier back so the URL can carry it. */
   onQueryChange?: (query: RouteQuery) => void;
   /** The license the project declares it ships under. Absent means the conflict
-   *  check never ran, which the section states outright rather than leaving the
+   *  check never ran, which the screen states outright rather than leaving the
    *  reader to read an empty table as an all-clear. */
   outboundLicense?: string;
-  /** Open the Components section filtered to one license id. */
-  onPickLicense?: (license: string) => void;
+  /** Where a license row goes: Components filtered to that license id. */
+  licenseHref?: (license: string) => string;
+  /** Open the New scan form on the outbound-license field. Absent where a
+   *  re-scan is not possible (the read-only demo). */
+  onRescanWithLicense?: () => void;
+  /** The New scan form has an outbound-license field for this kind of scan. */
+  rescanFieldAvailable?: boolean;
 }) {
   const { t } = useTranslation();
-  // Clicking a classification tier filters the rest of the tab to that tier.
+  const fmt = useFormatNumber();
   const [tier, setTier] = useState<LicenseRiskTier | "">(() => licensesFromQuery(query).tier);
+  const [badTier, setBadTier] = useState(() => badTierOf(query));
 
   // The URL is the source; see ComponentsTable for why this compares strings.
   const urlQuery = buildQuery(query);
@@ -84,147 +77,83 @@ export function Licenses({
   useEffect(() => {
     if (appliedRef.current === urlQuery) return;
     appliedRef.current = urlQuery;
-    setTier(licensesFromQuery(parseQuery(urlQuery)).tier);
+    const next = parseQuery(urlQuery);
+    setTier(licensesFromQuery(next).tier);
+    setBadTier(badTierOf(next));
   }, [urlQuery]);
 
-  useEffect(() => {
-    const next = buildQuery(licensesToQuery(tier));
-    if (next === appliedRef.current) return;
-    appliedRef.current = next;
-    onQueryChange?.(parseQuery(next));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tier]);
+  const choose = (next: LicenseRiskTier | "") => {
+    setTier(next);
+    setBadTier("");
+    const q = buildQuery(licensesToQuery(next));
+    if (q === appliedRef.current) return;
+    appliedRef.current = q;
+    onQueryChange?.(parseQuery(q));
+  };
 
   const filtered = useMemo(
-    () =>
-      tier ? components.filter((c) => componentRiskTier(c) === tier) : components,
+    () => (tier ? components.filter((c) => componentRiskTier(c) === tier) : components),
     [tier, components],
   );
-  const review = useMemo(() => reviewGroups(filtered), [filtered]);
-  const conflicts = useMemo(() => conflictGroups(filtered), [filtered]);
 
   if (components.length === 0) {
     return (
-      <EmptyState icon={ScrollText} hint={t("licenses.emptyHint")}>
-        {t("licenses.empty")}
-      </EmptyState>
+      <div className="bl-box" data-testid="licenses-empty">
+        <Blankslate spacious>
+          <Blankslate.Visual>
+            <LawIcon size={24} />
+          </Blankslate.Visual>
+          <Blankslate.Heading as="h2">{t("licenses.empty")}</Blankslate.Heading>
+          <Blankslate.Description>{t("licenses.emptyHint")}</Blankslate.Description>
+        </Blankslate>
+      </div>
     );
   }
 
-  const toggleTier = (next: LicenseRiskTier) => {
-    setTier((cur) => (cur === next ? "" : next));
-  };
-
   return (
-    <div className="space-y-6">
-      {/* The bar keeps the whole scan's proportions — it is the filter control,
-          so filtering it by its own selection would erase what was picked. The
-          distribution below is what narrows. */}
-      <LicenseRiskBar components={components} selected={tier} onSelect={toggleTier} />
-
-      <LicenseSummary components={filtered} onPickLicense={onPickLicense} />
-
-      {outboundLicense && conflicts.length > 0 && (
-        <Card className="border-warning-border/60 bg-warning-surface/60 dark:border-warning-border/20 dark:bg-warning-surface/20">
-          <CardContent className="space-y-3 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <Scale className="h-4 w-4 text-risk-medium" aria-hidden />
-              {t("licenses.conflictTitle", { license: outboundLicense })}
-            </div>
-            <p className="text-xs text-muted-foreground">{t("licenses.conflictHint")}</p>
-            <div className="space-y-3">
-              {conflicts.map((g) => (
-                <div key={g.verdict} className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-sm">
-                    <Badge tone={CONFLICT_TONE[g.verdict]}>{t(CONFLICT_LABEL[g.verdict])}</Badge>
-                    <span className="tabular-nums text-muted-foreground">
-                      {g.components.length}
-                    </span>
-                  </div>
-                  <ul className="divide-y rounded-md border bg-card">
-                    {g.components.map((c, i) => (
-                      <li key={c.purl || `${c.name}-${i}`} className="space-y-1 px-3 py-2 text-sm">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="font-mono">
-                            {c.group ? `${c.group} / ` : ""}
-                            {c.name}
-                            {c.version ? (
-                              <span className="text-muted-foreground"> {c.version}</span>
-                            ) : null}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {c.licenses.join(", ")}
-                          </span>
-                        </div>
-                        {c.licenseConflictWhy ? (
-                          <p className="text-xs text-muted-foreground">{c.licenseConflictWhy}</p>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+    <div className="bl-stack bl-lic">
+      {total !== undefined && (
+        <p className="bl-muted bl-small bl-flat" data-testid="licenses-basis">
+          {t("result.licenseClassBasis", { shown: fmt(components.length), total: fmt(total) })}
+        </p>
       )}
-
-      {review.length > 0 && (
-        <Card className="border-warning-border/60 bg-warning-surface/60 dark:border-warning-border/20 dark:bg-warning-surface/20">
-          <CardContent className="space-y-3 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <TriangleAlert className="h-4 w-4 text-risk-medium" aria-hidden />
-              {t("licenses.reviewTitle")}
-            </div>
-            <p className="text-xs text-muted-foreground">{t("licenses.reviewHint")}</p>
-            <div className="space-y-3">
-              {review.map((g) => (
-                <div key={g.flag} className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-sm">
-                    <Badge tone="medium">{t(FLAG_LABEL[g.flag])}</Badge>
-                    <span className="tabular-nums text-muted-foreground">
-                      {g.components.length}
-                    </span>
-                  </div>
-                  <ul className="divide-y rounded-md border bg-card">
-                    {g.components.map((c, i) => (
-                      <li
-                        key={c.purl || `${c.name}-${i}`}
-                        className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm"
-                      >
-                        <span className="font-mono">
-                          {c.group ? `${c.group} / ` : ""}
-                          {c.name}
-                          {c.version ? (
-                            <span className="text-muted-foreground"> {c.version}</span>
-                          ) : null}
-                        </span>
-                        {c.licenses.map((l) => (
-                          <Badge key={l} variant="muted">
-                            {l}
-                          </Badge>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+      {!outboundLicense && <ConflictOff fieldAvailable={rescanFieldAvailable} onRescan={onRescanWithLicense} />}
+      {badTier && (
+        <Banner
+          variant="warning"
+          data-testid="license-bad-tier"
+          primaryAction={<Banner.PrimaryAction onClick={() => choose("")}>{t("result.clearFilters")}</Banner.PrimaryAction>}
+        >
+          <Banner.Title as={"p" as "h2"}>{t("licenses.badTierTitle")}</Banner.Title>
+          <Banner.Description>{t("licenses.badTierBody", { tier: badTier })}</Banner.Description>
+        </Banner>
       )}
-
-      {!outboundLicense && (
-        <Card>
-          <CardContent className="space-y-1 p-4">
-            <div className="text-sm font-semibold text-foreground">
-              {t("licenses.conflictOffTitle")}
-            </div>
-            <p className="text-xs text-muted-foreground">{t("licenses.conflictOffHint")}</p>
-          </CardContent>
-        </Card>
-      )}
-
+      <TierBar
+        components={components}
+        selected={tier}
+        shownCount={filtered.length}
+        onSelect={(next) => choose(tier === next ? "" : next)}
+        onClear={() => choose("")}
+      />
+      {outboundLicense && <Conflicts components={filtered} outbound={outboundLicense} />}
+      {/* From 1536px up the distribution and the review box sit in a main column
+          and the obligations box in a narrow one beside it. Below that the
+          wrappers vanish and `order` keeps the single-column sequence. */}
+      <div className="bl-licgrid">
+        <div className="bl-licgrid-col">
+          <div className="bl-licgrid-1">
+            <Distribution components={filtered} licenseHref={licenseHref} />
+          </div>
+          <div className="bl-licgrid-4">
+            <Review components={filtered} />
+          </div>
+        </div>
+        <div className="bl-licgrid-col">
+          <div className="bl-licgrid-2">
+            <Obligations components={filtered} />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

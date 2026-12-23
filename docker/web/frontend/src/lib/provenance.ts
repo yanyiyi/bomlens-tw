@@ -8,7 +8,7 @@
  * was scanned*: two runs both read "Source, 71 components" whether they came
  * from a folder on disk, a GitHub URL or an uploaded ZIP. The scan-config
  * sidecar records the answer (see `write_scanmeta` in server.py, and the
- * `--scan-meta` writer in scan-sbom.sh), and this turns it into something to
+ * `--scan-meta` writer in bomlens.sh), and this turns it into something to
  * print.
  *
  * Deliberately not derived from the SBOM. A CycloneDX document keeps almost
@@ -28,7 +28,9 @@ export type ProvenanceKind =
   | "image"
   | "file"
   | "sbom"
-  | "model";
+  | "model"
+  // A model described from a declaration file, not read from anything.
+  | "declaration";
 
 export interface Provenance {
   kind: ProvenanceKind;
@@ -53,6 +55,7 @@ const KIND_BY_SOURCE: Record<SourceType, ProvenanceKind> = {
   "sbom-upload": "sbom",
   "ai-model": "model",
   "model-upload": "model",
+  "ai-declare": "declaration",
 };
 
 const LABEL_KEY: Record<ProvenanceKind, string> = {
@@ -63,6 +66,7 @@ const LABEL_KEY: Record<ProvenanceKind, string> = {
   file: "provenance.file",
   sbom: "provenance.sbom",
   model: "provenance.model",
+  declaration: "provenance.declaration",
 };
 
 /**

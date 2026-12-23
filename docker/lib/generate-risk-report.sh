@@ -6,7 +6,7 @@
 # generate-risk-report.sh — assemble a supplier-facing risk report by RE-AGGREGATING
 # artifacts already produced by the pipeline (no new scan is run).
 #
-# Usage: generate-risk-report.sh <out_prefix> <project_name>
+# Usage: generate-risk-report.sh <out_prefix> <project_name> [scan_mode]
 #   reads  <out_prefix>_conformance.json   (validate-sbom.sh)
 #          <out_prefix>_security.json       (scan-security.sh / Trivy)
 #          <out_prefix>_NOTICE.txt          (generate-notice.sh)
@@ -15,10 +15,14 @@
 # Aggregates a supply-chain risk view: conformance verdict + vulnerability triage
 # with recommended Critical-7-day / High-30-day remediation deadlines. Missing
 # inputs are skipped gracefully. See docs/supplier-sbom-analysis.md §6.
+#
+# scan_mode selects the report kind (see the "Report kind" block below); pass
+# the caller's $SCAN_MODE. Omitting it is treated as a self-generated scan.
 set -e
 
 OUT_PREFIX="$1"
 PROJECT="${2:-project}"
+SCAN_MODE="${3:-}"
 
 if [ -z "$OUT_PREFIX" ]; then
     echo "[risk] out_prefix required (usage: generate-risk-report.sh <out_prefix> <project_name>)" >&2
@@ -50,27 +54,77 @@ fi
 # --------------------------------------------------------
 # Vulnerability aggregation (Trivy JSON)
 # --------------------------------------------------------
-FINDINGS='[]'
+FINDINGS='[]'; UNREACHED_N=0
 if [ -f "$SEC" ] && jq empty "$SEC" >/dev/null 2>&1; then
+    # A finding govulncheck judged not reachable (--reachability) is counted
+    # apart, as the security report does.
+    UNREACHED_N=$(jq '[ .Results[]?.Vulnerabilities[]?
+        | select(((.["bomlens:reachability"] // {}).state // "") == "not_affected") ] | length' "$SEC" 2>/dev/null || echo 0)
     FINDINGS=$(jq -c '
-      [ .Results[]?.Vulnerabilities[]? | {
+      [ .Results[]?.Vulnerabilities[]?
+        | select(((.["bomlens:reachability"] // {}).state // "") != "not_affected") | {
           id: .VulnerabilityID,
           pkg: .PkgName,
           version: .InstalledVersion,
           severity: (.Severity // "UNKNOWN"),
-          fixed: (.FixedVersion // "")
+          fixed: (.FixedVersion // ""),
+          purl: ((.PkgIdentifier // {}).PURL // ""),
+          introducedBy: (.introducedBy // [])
         } ]
       | sort_by({CRITICAL:0,HIGH:1,MEDIUM:2,LOW:3,UNKNOWN:4}[.severity] // 5)
     ' "$SEC" 2>/dev/null || echo '[]')
 fi
 sev_count() { echo "$FINDINGS" | jq "[.[] | select(.severity==\"$1\")] | length"; }
+
+# Components no vulnerability check could reach (scan-security.sh writes them to
+# _security.json as UncheckedComponents): no version, or no package purl and no
+# CPE that was matched. A clean table must not read as covering them.
+UNCHECKED_N=0; UNCHECKED_TOP='[]'; UNCHECKED_LIST_MAX=20
+if [ -f "$SEC" ] && jq empty "$SEC" >/dev/null 2>&1; then
+    UNCHECKED_N=$(jq '.UncheckedComponents.Count // 0 | if type == "number" then . else 0 end' "$SEC" 2>/dev/null || echo 0)
+    UNCHECKED_TOP=$(jq -c --argjson max "$UNCHECKED_LIST_MAX" \
+        '[(.UncheckedComponents.Components // [])[0:$max][]
+          | {name: (.Name // "" | tostring), version: (.Version // "" | tostring), reason: (.Reason // "" | tostring)}]' \
+        "$SEC" 2>/dev/null || echo '[]')
+fi
 C=$(sev_count CRITICAL); H=$(sev_count HIGH); M=$(sev_count MEDIUM); L=$(sev_count LOW); U=$(sev_count UNKNOWN)
 TOTAL=$(echo "$FINDINGS" | jq 'length')
+
+# Where to act first. A vulnerable library is reached through a direct dependency
+# (scan-security.sh records them as introducedBy): the ones that bring in the most
+# findings are what to raise or replace. When an image's findings are mostly in
+# operating-system packages, the fix is the base image instead.
+FIX_POINTS=$(echo "$FINDINGS" | jq -c '
+    [ .[] | .introducedBy[]? | {key: (.name + (if .version != "" then " " + .version else "" end))} ]
+    | group_by(.key) | map({name: .[0].key, count: length})
+    | sort_by(-.count, .name) | .[0:3]')
+[ -n "$FIX_POINTS" ] || FIX_POINTS='[]'
+OS_FINDINGS=$(echo "$FINDINGS" | jq '[ .[] | select(.purl | test("^pkg:(deb|rpm|apk)/")) ] | length')
+BASE_IMAGE_HINT=false
+if [ "$SCAN_MODE" = "IMAGE" ] && [ "$OS_FINDINGS" -ge 10 ] && [ $((OS_FINDINGS * 2)) -ge "$TOTAL" ]; then
+    BASE_IMAGE_HINT=true
+fi
 
 # Components proved present with no version recovered (bomlens:evidenceGrade).
 # They carry no version, purl or CPE, so no vulnerability database can be asked
 # about them. Printing the severity table without saying so lets "0 vulnerabilities"
 # read as covering the whole SBOM when part of it was never eligible to be checked.
+# The source stated version ranges and shipped no lock file (detect-version-pinning.sh),
+# so the SBOM lists what a fresh install resolves at scan time. The severity table is
+# then a statement about those versions, which may not be the ones that were run.
+# Not when build-prep.sh read the versions from what is installed: an installed
+# Python environment (bomlens:python-environment) or the lock file npm or pnpm
+# wrote at install at the scan root (bomlens:node-lock-source).
+UNPINNED=0
+if [ -f "${OUT_PREFIX}_bom.json" ] && jq -e '([.metadata.component.properties[]?
+        | select(.name == "bomlens:source:versionPinning" and .value == "unpinned")] | length > 0)
+        and ([.metadata.properties[]? | select(.name == "bomlens:python-environment"
+              or (.name == "bomlens:node-lock-source"
+                  and (.value == "node_modules/.package-lock.json" or .value == "node_modules/.pnpm/lock.yaml")))]
+             | length == 0)' \
+        "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
+    UNPINNED=1
+fi
 PRESENCE_ONLY=0
 if [ -f "${OUT_PREFIX}_bom.json" ] && jq empty "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
     PRESENCE_ONLY=$(jq '[.components[]? | select(any(.properties[]?;
@@ -78,21 +132,59 @@ if [ -f "${OUT_PREFIX}_bom.json" ] && jq empty "${OUT_PREFIX}_bom.json" >/dev/nu
         "${OUT_PREFIX}_bom.json" 2>/dev/null || echo 0)
 fi
 
+# Firmware analysis scope (scan-firmware.sh stamps bomlens:firmware:* from the
+# unpacker's own report). Regions the unpacker could not identify or open hold
+# components this SBOM does not list, so a clean vulnerability table describes
+# only what was opened. Read for a FIRMWARE scan only: an SBOM handed in for
+# review (ANALYZE) is data from someone else, and its properties are not this
+# scan's statement about its own coverage. Absent when the report was unavailable:
+# no section rather than a reassuring blank.
+FW_SCOPE=false; FW_UNKNOWN_PCT=0; FW_UNKNOWN_BYTES=0
+FW_FAILED=0; FW_FAILED_FORMATS=""; FW_MISSING=""; FW_ENCRYPTED=0
+if [ "$SCAN_MODE" = "FIRMWARE" ] && [ -f "${OUT_PREFIX}_bom.json" ] \
+   && jq empty "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
+    fw_prop() { jq -r --arg n "bomlens:firmware:$1" \
+        '[.metadata.component.properties[]? | select(.name == $n) | .value][0] // ""' \
+        "${OUT_PREFIX}_bom.json" 2>/dev/null; }
+    # Values are interpolated into Markdown and HTML, so keep only the characters
+    # a number, a handler name or a tool name can contain: a number that is not
+    # plainly one is dropped, not repaired into a plausible one.
+    fw_num() { fw_prop "$1" | grep -E '^[0-9]+(\.[0-9]+)?$' | cut -c1-12; }
+    fw_list() { fw_prop "$1" | tr -cd 'A-Za-z0-9_.,+-' | cut -c1-200; }
+    if [ -n "$(fw_prop input-bytes)" ]; then
+        FW_UNKNOWN_PCT=$(fw_num unknown-top-level-percent); FW_UNKNOWN_PCT="${FW_UNKNOWN_PCT:-0}"
+        FW_UNKNOWN_BYTES=$(fw_num unknown-bytes); FW_UNKNOWN_BYTES="${FW_UNKNOWN_BYTES:-0}"
+        FW_FAILED=$(fw_num extraction-failed); FW_FAILED="${FW_FAILED:-0}"
+        FW_ENCRYPTED=$(fw_num encrypted-regions); FW_ENCRYPTED="${FW_ENCRYPTED:-0}"
+        FW_FAILED_FORMATS=$(fw_list extraction-failed-formats)
+        FW_MISSING=$(fw_list missing-extractors)
+        case "$FW_UNKNOWN_BYTES$FW_FAILED$FW_ENCRYPTED" in *[!0-9]*) ;; *)
+            if [ "$FW_UNKNOWN_BYTES" -gt 0 ] || [ "$FW_FAILED" -gt 0 ] \
+               || [ "$FW_ENCRYPTED" -gt 0 ] || [ -n "$FW_MISSING" ]; then
+                FW_SCOPE=true
+            fi ;;
+        esac
+    fi
+fi
+
 # --------------------------------------------------------
-# Report kind: with a conformance artifact this is a SUPPLIER SBOM review
-# (validate an externally-submitted SBOM format); without one it is a
-# SELF-GENERATED open-source risk analysis report (source/firmware/image/
-# binary/rootfs scan). The format-validation section only applies to the
-# supplier case. Section numbering is assigned once here; the titles and every
-# other user-facing string are set in the localization block below.
+# Report kind: on the ANALYZE path this is a SUPPLIER SBOM review (validate an
+# externally-submitted SBOM format); otherwise it is a SELF-GENERATED
+# open-source risk analysis report (source/firmware/image/binary/rootfs/AI
+# scan), even though a conformance artifact now exists there too (every
+# generation mode self-checks against the same criteria). The format-
+# validation section only applies to the supplier case: a self-generated SBOM
+# grading its own format is not a meaningful pass/fail signal for most checks.
+# Section numbering is assigned once here; the titles and every other
+# user-facing string are set in the localization block below.
 # --------------------------------------------------------
-if [ "$CONF_RESULT" = "N/A" ]; then
-    HAS_CONF=false
-    # Self mode: no format-validation section, so numbering starts at vulnerabilities.
-    S_CONF=""; S_VULN=1; S_LIC=2; S_NEXT=3
-else
+if [ "$SCAN_MODE" = "ANALYZE" ] && [ "$CONF_RESULT" != "N/A" ]; then
     HAS_CONF=true
     S_CONF=1; S_VULN=2; S_LIC=3; S_NEXT=4
+else
+    HAS_CONF=false
+    # Self mode: no conformance check section, so numbering starts at vulnerabilities.
+    S_CONF=""; S_VULN=1; S_LIC=2; S_NEXT=3
 fi
 
 # --------------------------------------------------------
@@ -100,7 +192,10 @@ fi
 # --------------------------------------------------------
 LIC_COUNT="N/A"
 if [ -f "$NOTICE" ]; then
-    LIC_COUNT=$(grep -c '^License: ' "$NOTICE" 2>/dev/null || echo 0)
+    # grep -c prints 0 itself when nothing matches (and exits 1), so a second
+    # "echo 0" would put two lines in the report.
+    LIC_COUNT=$(grep -c '^License: ' "$NOTICE" 2>/dev/null || true)
+    LIC_COUNT="${LIC_COUNT:-0}"
 fi
 
 # --------------------------------------------------------
@@ -112,10 +207,43 @@ fi
 # --------------------------------------------------------
 BOM="${OUT_PREFIX}_bom.json"
 LIB_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Shared look of the HTML reports (design tokens, print rules, time format).
+if [ ! -f "$LIB_DIR/report-common.sh" ]; then
+    echo "[risk] report-common.sh not found next to $0; the image is incomplete. Fix: rebuild the scanner image." >&2
+    exit 1
+fi
+# shellcheck source=report-common.sh
+. "$LIB_DIR/report-common.sh"
+# Whether the result can be read as complete (assess-completeness.sh). An empty
+# or partial result must not read as "no known vulnerabilities" or as a plan to
+# prepare, so the sections below say what is missing instead.
+report_completeness_load "$BOM" "$OUT_PREFIX"
+INCOMPLETE=false
+if report_completeness_incomplete; then INCOMPLETE=true; fi
+# The components whose licenses this report counts. For a source or image scan
+# the root component is the scanned project itself, whose own license is not a
+# third-party obligation, so it is left out (as the NOTICE file leaves it out).
+# For an AI model or dataset scan the root is the model or dataset under
+# review, and its license is the one that matters most: a model with no
+# dependent datasets has no other component at all, and read as 0 licenses.
+# The scanned image, file or firmware an image, binary or firmware scan keeps
+# under the product root (bomlens:scan-target) is that project too.
+# shellcheck disable=SC2016
+LIC_SUBJECTS='((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
+                then [.metadata.component] else [] end)
+               + [ .components[]? | select((any(.properties[]?; .name == "bomlens:ai:usage")
+                                         or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) | not) ])'
 LIC_CLASS='null'
+if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
+   && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then
+    LIC_COUNT=$(jq -r "$LIC_SUBJECTS"'
+      | [ .[] | (.licenses // [])[] | (.license.id // .license.name // .expression // empty) ]
+      | unique | length' "$BOM" 2>/dev/null || echo "$LIC_COUNT")
+fi
 if [ -f "$BOM" ] && [ -f "$LIB_DIR/license-flags.jq" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    LIC_CLASS=$(jq -c "$(cat "$LIB_DIR/license-flags.jq")"'
-      [ .components[]? | { class: component_license_class,
+    LIC_CLASS=$(jq -c "$(cat "$LIB_DIR/license-flags.jq")$LIC_SUBJECTS"'
+      | [ .[] | { class: component_license_class,
                            label: ((.name // "?") + "@" + (.version // "?")) } ] as $rows
       | { nc: ([$rows[] | select(.class=="network-copyleft") | .label]),
           sc: ([$rows[] | select(.class=="strong-copyleft")  | .label]),
@@ -129,7 +257,7 @@ fi
 # declares an outbound license (see --license / PROJECT_LICENSE). With no
 # declaration no property exists and this whole block stays absent from the
 # report — an omitted section means "not assessed", never "no conflicts".
-OUTBOUND_LIC=""; LC_INCOMPAT=0; LC_COND=0; LC_UNKNOWN=0; LC_TOP='[]'
+OUTBOUND_LIC=""; LC_INCOMPAT=0; LC_COND=0; LC_UNKNOWN=0; LC_TOP='[]'; LC_ROWS='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
     OUTBOUND_LIC=$(jq -r '[ (.metadata.component.licenses // [])[]
         | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$BOM" 2>/dev/null || echo "")
@@ -140,11 +268,14 @@ if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
           | { i: ([$rows[] | select(.v=="incompatible")] | length),
               c: ([$rows[] | select(.v=="conditional")]  | length),
               u: ([$rows[] | select(.v=="unknown")]      | length),
-              top: ([$rows[] | select(.v=="incompatible") | .label] | .[0:10]) }' "$BOM" 2>/dev/null || echo '{}')
+              top: ([$rows[] | select(.v=="incompatible") | .label] | .[0:10]),
+              all: ([$rows[] | select(.v=="incompatible")] + [$rows[] | select(.v=="conditional")]
+                    + [$rows[] | select(.v=="unknown")] | .[0:30]) }' "$BOM" 2>/dev/null || echo '{}')
         LC_INCOMPAT=$(echo "$LC_COUNTS" | jq '.i // 0')
         LC_COND=$(echo "$LC_COUNTS" | jq '.c // 0')
         LC_UNKNOWN=$(echo "$LC_COUNTS" | jq '.u // 0')
         LC_TOP=$(echo "$LC_COUNTS" | jq -c '.top // []')
+        LC_ROWS=$(echo "$LC_COUNTS" | jq -c '.all // []')
     fi
 fi
 
@@ -222,21 +353,10 @@ tfmt() { local f; f="$(kstr "$1")"; shift; printf -- "$f" "$@"; }
 
 CONF_UP=$(echo "$CONF_RESULT" | tr '[:lower:]' '[:upper:]')
 
-# CJK fallbacks inside the report's font stack. The HTML is self-contained (no
-# webfonts), so the reader's system font is all there is and Korean and
-# Traditional Chinese want different families. English keeps the stack it has
-# always shipped so its output stays byte-identical.
-case "$REPORT_LANG" in
-    zh-TW) FONT_CJK='"PingFang TC","Microsoft JhengHei","Noto Sans TC","Noto Sans CJK TC"' ;;
-    *) FONT_CJK='"Apple SD Gothic Neo","Malgun Gothic"' ;;
-esac
-
 if [ "$REPORT_LANG" != "en" ]; then
-    if [ "$HAS_CONF" = "true" ]; then
-        P_TITLE=$(tfmt risk.md_title_supplier "$PROJECT"); P_H1=$(kstr risk.h1_supplier)
-    else
-        P_TITLE=$(tfmt risk.md_title_self "$PROJECT"); P_H1=$(kstr risk.h1_self)
-    fi
+    P_TITLE=$(tfmt risk.md_title "$PROJECT"); P_H1=$(kstr risk.h1)
+    P_SUBTITLE=""
+    if [ "$HAS_CONF" = "true" ]; then P_SUBTITLE=$(kstr risk.subtitle_supplier); fi
     P_MD_GEN=$(tfmt risk.md_generated "$GEN_AT")
     P_MD_INTRO=$(kstr risk.md_intro)
     P_H2_CONF=$(kstr risk.h2_conf)
@@ -256,7 +376,29 @@ if [ "$REPORT_LANG" != "en" ]; then
     P_TH_DEADLINE=$(kstr risk.th_deadline)
     P_VULN_NONE_MD=$(kstr risk.vuln_none_md); P_VULN_NONE_HTML=$(kstr risk.vuln_none_html)
     P_PRESENCE_MD=$(tfmt risk.presence_only_md "$PRESENCE_ONLY" "$PRESENCE_ONLY")
-    P_PRESENCE_HTML=$(tfmt risk.presence_only_html "$PRESENCE_ONLY" "$PRESENCE_ONLY")
+    P_PRESENCE_HTML=$(tfmt risk.presence_only_html "$(report_num "$PRESENCE_ONLY")" "$(report_num "$PRESENCE_ONLY")")
+    P_UNPINNED_MD=$(kstr risk.unpinned_md); P_UNPINNED_HTML=$(kstr risk.unpinned_html)
+    P_UNCHECKED_MD=$(tfmt risk.unchecked_md "$UNCHECKED_N")
+    P_UNREACHED_MD=$(tfmt risk.unreached_md "$UNREACHED_N")
+    P_UNREACHED_HTML=$(tfmt risk.unreached_html "$(report_num "$UNREACHED_N")")
+    P_UNCHECKED_HTML=$(tfmt risk.unchecked_html "$(report_num "$UNCHECKED_N")")
+    P_UNCHECKED_MORE=$(tfmt risk.unchecked_more "$((UNCHECKED_N - UNCHECKED_LIST_MAX))")
+    P_REASON_NO_VERSION=$(kstr risk.unchecked_no_version)
+    P_REASON_NO_ID=$(kstr risk.unchecked_no_identifier)
+    P_REASON_REPO_PURL=$(kstr risk.unchecked_repository_purl)
+    P_REASON_UNSUP=$(kstr risk.unchecked_unsupported_ecosystem)
+    P_REASON_FINGERPRINT=$(kstr risk.unchecked_class_fingerprint)
+    P_VULN_NONE_CHECKED_MD=$(kstr risk.vuln_none_checked_md); P_VULN_NONE_CHECKED_HTML=$(kstr risk.vuln_none_checked_html)
+    P_FW_SCOPE_H=$(kstr risk.fw_scope_h)
+    P_FW_LABEL=$(kstr risk.fw_scope_label)
+    P_FW_UNKNOWN=$(tfmt risk.fw_scope_unknown "$FW_UNKNOWN_PCT" "$FW_UNKNOWN_BYTES")
+    P_FW_UNKNOWN_HTML=$(tfmt risk.fw_scope_unknown "$FW_UNKNOWN_PCT" "$(report_num "$FW_UNKNOWN_BYTES")")
+    P_FW_FAILED=$(tfmt risk.fw_scope_failed "$FW_FAILED")
+    P_FW_ENCRYPTED=$(tfmt risk.fw_scope_encrypted "$FW_ENCRYPTED")
+    P_FW_TAIL=$(kstr risk.fw_scope_tail)
+    P_FW_TAIL_HTML=$(kstr risk.fw_scope_tail_html)
+    P_FW_FORMATS=$(tfmt risk.fw_scope_formats "$FW_FAILED_FORMATS")
+    P_FW_MISSING=$(tfmt risk.fw_scope_missing "$FW_MISSING")
     P_H2_LIC=$(kstr risk.h2_lic)
     P_LIC_NO_NOTICE_MD=$(kstr risk.lic_no_notice_md); P_LIC_NO_NOTICE_HTML=$(kstr risk.lic_no_notice_html)
     P_MD_LIC_COUNT=$(tfmt risk.md_lic_count "$LIC_COUNT" "$OUT_PREFIX")
@@ -283,25 +425,29 @@ if [ "$REPORT_LANG" != "en" ]; then
     P_H2_NEXT=$(kstr risk.h2_next)
     P_NEXT1_PRE=$(kstr risk.next1_pre); P_NEXT1_BOLD=$(kstr risk.next1_bold); P_NEXT1_POST=$(kstr risk.next1_post)
     P_NEXT2_CONF=$(kstr risk.next2_conf)
+    P_NEXT_FIX_PRE=$(kstr risk.next_fix_pre); P_NEXT_FIX_UNIT=$(kstr risk.next_fix_unit)
+    P_NEXT_BASE=$(kstr risk.next_base_image)
+    P_NOTE_FP=$(kstr risk.note_fp); P_NOTE_LIC=$(kstr risk.note_lic)
     P_NEXT2_SELF_MD=$(tfmt risk.next2_self_md "$OUT_PREFIX" "$OUT_PREFIX")
     P_NEXT2_SELF_HTML=$(kstr risk.next2_self_html)
-    P_KIND=$(kstr risk.kind)
-    P_META_PROJECT=$(kstr risk.meta_project); P_META_GENERATED=$(kstr risk.meta_generated); P_META_FORMAT=$(kstr risk.meta_format)
+    P_META_FORMAT=$(kstr risk.meta_format)
+    P_TH_SEV=$(kstr risk.th_severity); P_TH_CVE=$(kstr risk.th_cve); P_TH_PKG=$(kstr risk.th_package)
+    P_TH_INST=$(kstr risk.th_installed); P_TH_FIXED=$(kstr risk.th_fixed)
+    P_LC_INC=$(kstr risk.lc_incompatible); P_LC_CON=$(kstr risk.lc_conditional); P_LC_UNK=$(kstr risk.lc_unknown)
+    P_LC_BOX=$(tfmt risk.lc_box "$(printf '%s' "$OUTBOUND_LIC" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')")
 else
-    if [ "$HAS_CONF" = "true" ]; then
-        P_TITLE="Supplier SBOM risk report — ${PROJECT}"; P_H1="Supplier SBOM risk report"
-    else
-        P_TITLE="Open-source risk analysis report — ${PROJECT}"; P_H1="Open-source risk analysis report"
-    fi
+    P_TITLE="Open-source risk report — ${PROJECT}"; P_H1="Open-source risk report"
+    P_SUBTITLE=""
+    if [ "$HAS_CONF" = "true" ]; then P_SUBTITLE="Supplier SBOM under review"; fi
     P_MD_GEN="- Generated: ${GEN_AT}"
     P_MD_INTRO="- This report re-aggregates the vulnerability and license artifacts already produced, without running a new scan."
-    P_H2_CONF="Requirements met (format validation)"
+    P_H2_CONF="Requirements met (conformance check)"
     P_MD_CONF_FMT="- Input format: ${CONF_FORMAT}"
-    P_MD_CONF_RESULT="- Validation result: **${CONF_UP}**"
-    P_MD_CONF_FAIL="> ⚠️ **Unmet format-validation items** — the required items below are missing. We recommend fixing them and re-validating."
-    P_CONF_RESULT_LBL="Validation result:"
-    P_CONF_FAIL_B="Unmet format-validation items"
-    P_CONF_FAIL_TXT=" — the required items below are missing. We recommend fixing them and re-validating."
+    P_MD_CONF_RESULT="- Check result: **${CONF_UP}**"
+    P_MD_CONF_FAIL="> ⚠️ **Unmet conformance check items** — the required items below are missing. We recommend fixing them and checking again."
+    P_CONF_RESULT_LBL="Check result:"
+    P_CONF_FAIL_B="Unmet conformance check items"
+    P_CONF_FAIL_TXT=" — the required items below are missing. We recommend fixing them and checking again."
     P_H2_VULN="Vulnerability analysis and remediation deadlines"
     P_DL_LEAD="Recommended remediation deadlines: "
     P_DL_TAIL=". We recommend preparing a remediation plan or risk justification."
@@ -314,7 +460,31 @@ else
     P_VULN_NONE_MD="_No known vulnerabilities, or no security artifact was produced._"
     P_VULN_NONE_HTML="No known vulnerabilities, or no security artifact was produced."
     P_PRESENCE_MD="> ${PRESENCE_ONLY} component(s) were proved present but no version could be recovered. With no version there is nothing to ask a vulnerability database about, so the counts above do not cover them. The licence obligations still apply."
-    P_PRESENCE_HTML="<b>${PRESENCE_ONLY} component(s)</b> were proved present but no version could be recovered. With no version there is nothing to ask a vulnerability database about, so the counts above do not cover them. The licence obligations still apply."
+    P_PRESENCE_HTML="<b>$(report_num "$PRESENCE_ONLY") component(s)</b> were proved present but no version could be recovered. With no version there is nothing to ask a vulnerability database about, so the counts below do not cover them. The licence obligations still apply."
+    P_UNPINNED_MD="> The source states version ranges and ships no lock file, so the versions in this SBOM are what a fresh install resolves at scan time, not necessarily the versions that were used. The counts above were measured against these versions. To judge a specific environment, scan a manifest that pins exact versions."
+    P_UNPINNED_HTML="The source states version ranges and ships no lock file, so the versions in this SBOM are what a fresh install resolves at scan time, not necessarily the versions that were used. The counts below were measured against these versions. To judge a specific environment, scan a manifest that pins exact versions."
+    P_UNREACHED_MD="> ${UNREACHED_N} finding(s) are not reachable: govulncheck found that the affected Go code is not called or not in the executable (--reachability). They are not in the counts above; the security report lists them."
+    P_UNREACHED_HTML="<b>$(report_num "$UNREACHED_N") finding(s) are not reachable</b>: govulncheck found that the affected Go code is not called or not in the executable (--reachability). They are not in the counts below; the security report lists them."
+    P_UNCHECKED_MD="> ${UNCHECKED_N} component(s) could not be checked: they have no version, or no package purl that Trivy can query and no CPE that was matched, or they come from a package ecosystem no vulnerability data source covers, so no vulnerability database was asked about them. The counts above do not cover them."
+    P_UNCHECKED_HTML="<b>$(report_num "$UNCHECKED_N") component(s) could not be checked</b>: they have no version, or no package purl that Trivy can query and no CPE that was matched, or they come from a package ecosystem no vulnerability data source covers, so no vulnerability database was asked about them. The counts below do not cover them."
+    P_UNCHECKED_MORE="… and $((UNCHECKED_N - UNCHECKED_LIST_MAX)) more (the security report lists them all)"
+    P_REASON_NO_VERSION="no version"
+    P_REASON_NO_ID="no package purl and no matched CPE"
+    P_REASON_REPO_PURL="repository purl (pkg:github, ...), which Trivy does not query"
+    P_REASON_UNSUP="package ecosystem with no vulnerability data source (pkg:cocoapods)"
+    P_REASON_FINGERPRINT="found from class fingerprints only; versions are candidates"
+    P_VULN_NONE_CHECKED_MD="_No vulnerability was found in the components that were checked. The components that could not be checked are listed above._"
+    P_VULN_NONE_CHECKED_HTML="No vulnerability was found in the components that were checked. The components that could not be checked are listed above."
+    P_FW_SCOPE_H="Firmware analysis scope"
+    P_FW_LABEL="Analysis scope:"
+    P_FW_UNKNOWN="${FW_UNKNOWN_PCT}% of the image (${FW_UNKNOWN_BYTES} bytes) was not recognized as a known format."
+    P_FW_UNKNOWN_HTML="${FW_UNKNOWN_PCT}% of the image ($(report_num "$FW_UNKNOWN_BYTES") bytes) was not recognized as a known format."
+    P_FW_FAILED="${FW_FAILED} extraction step(s) did not complete."
+    P_FW_ENCRYPTED="${FW_ENCRYPTED} region(s) are encrypted."
+    P_FW_TAIL="Components in any part of the image that was not opened are not listed in this SBOM, so the vulnerability counts above describe only what could be opened."
+    P_FW_TAIL_HTML="Components in any part of the image that was not opened are not listed in this SBOM, so the vulnerability counts below describe only what could be opened."
+    P_FW_FORMATS="Formats whose extraction did not complete: ${FW_FAILED_FORMATS}."
+    P_FW_MISSING="Extraction tools the scanner image does not include: ${FW_MISSING}."
     P_H2_LIC="License summary"
     P_LIC_NO_NOTICE_MD="_Skipped: no NOTICE artifact was produced._"
     P_LIC_NO_NOTICE_HTML="Skipped: no NOTICE artifact was produced."
@@ -346,17 +516,58 @@ else
     P_NEXT1_PRE="Prepare a "
     P_NEXT1_BOLD="remediation plan or risk justification"
     P_NEXT1_POST=" within the recommended deadlines above."
-    P_NEXT2_CONF="If format validation failed, fill the missing items and regenerate the SBOM."
+    P_NEXT2_CONF="If the conformance check failed, fill the missing items and regenerate the SBOM."
+    P_NEXT_FIX_PRE="Raise or replace the direct dependencies that bring in the most findings: "
+    P_NEXT_FIX_UNIT="%s finding(s)"
+    P_NEXT_BASE="Most findings are in the image's operating-system packages: update or replace the base image rather than patching packages one by one."
+    P_NOTE_FP="A finding is a match between a component's name and version and a vulnerability database; whether this product uses the vulnerable code is not checked, so some findings may not apply. A source scan also leaves out test, example and sample folders by default."
+    P_NOTE_LIC="Licenses are what each package declares. A declaration can be missing or wrong, and this is not a legal determination."
     P_NEXT2_SELF_MD="Keep and distribute the notice (\`${OUT_PREFIX}_NOTICE.{txt,html}\`) together with the SBOM (\`${OUT_PREFIX}_bom.json\`)."
     P_NEXT2_SELF_HTML="Keep and distribute the notice (NOTICE) together with the SBOM."
-    P_KIND="Risk Report"
-    P_META_PROJECT="Project:"; P_META_GENERATED="Generated:"; P_META_FORMAT="Input format:"
+    P_META_FORMAT="Input format:"
+    P_TH_SEV="Severity"; P_TH_CVE="CVE"; P_TH_PKG="Package"; P_TH_INST="Installed"; P_TH_FIXED="Fixed"
+    P_LC_INC="Incompatible"; P_LC_CON="Conditional"; P_LC_UNK="Unknown"
+    P_LC_BOX="Conflicts with the outbound license ($(printf '%s' "$OUTBOUND_LIC" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'))"
+fi
+
+# Only the parts that apply are said, so a scan that lost nothing but one tool
+# does not read "0% ... 0 steps ... 0 regions".
+FW_SCOPE_TEXT=""; FW_SCOPE_TEXT_HTML=""
+if [ "$FW_SCOPE" = "true" ]; then
+    [ "${FW_UNKNOWN_BYTES:-0}" -gt 0 ] && FW_SCOPE_TEXT="${FW_SCOPE_TEXT:+$FW_SCOPE_TEXT }${P_FW_UNKNOWN}"
+    [ "${FW_FAILED:-0}" -gt 0 ] && FW_SCOPE_TEXT="${FW_SCOPE_TEXT:+$FW_SCOPE_TEXT }${P_FW_FAILED}"
+    [ "${FW_ENCRYPTED:-0}" -gt 0 ] && FW_SCOPE_TEXT="${FW_SCOPE_TEXT:+$FW_SCOPE_TEXT }${P_FW_ENCRYPTED}"
+    FW_SCOPE_TEXT="${FW_SCOPE_TEXT:+$FW_SCOPE_TEXT }${P_FW_TAIL}"
+    # The HTML notice groups the byte count's digits and, as it comes before
+    # the counts, says "below".
+    if [ "${FW_UNKNOWN_BYTES:-0}" -gt 0 ]; then FW_SCOPE_TEXT_HTML="${P_FW_UNKNOWN_HTML}"; fi
+    if [ "${FW_FAILED:-0}" -gt 0 ]; then FW_SCOPE_TEXT_HTML="${FW_SCOPE_TEXT_HTML:+$FW_SCOPE_TEXT_HTML }${P_FW_FAILED}"; fi
+    if [ "${FW_ENCRYPTED:-0}" -gt 0 ]; then FW_SCOPE_TEXT_HTML="${FW_SCOPE_TEXT_HTML:+$FW_SCOPE_TEXT_HTML }${P_FW_ENCRYPTED}"; fi
+    FW_SCOPE_TEXT_HTML="${FW_SCOPE_TEXT_HTML:+$FW_SCOPE_TEXT_HTML }${P_FW_TAIL_HTML}"
+fi
+
+# The supplier review is a subtitle, not a second report name: the report is the
+# open-source risk report either way (docker/web/frontend/src/locales/GLOSSARY.md).
+SUBTITLE_MD=""; SUBTITLE_HTML=""
+if [ -n "$P_SUBTITLE" ]; then
+    SUBTITLE_MD="_${P_SUBTITLE}_"
+    SUBTITLE_HTML="<p class=\"subtitle\">${P_SUBTITLE}</p>
+"
 fi
 
 # Shared composites (built from the localized pieces above; identical structure
 # in both languages, so the deadline note stays one place).
 P_VULN_NOTE_MD="> ${P_DL_LEAD}**${P_DL_BOLD_CRIT}, ${P_DL_BOLD_HIGH}**${P_DL_TAIL}"
-P_VULN_NOTE_HTML="<div class=\"note\">${P_DL_LEAD}<b>${P_DL_BOLD_CRIT}</b>, <b>${P_DL_BOLD_HIGH}</b>${P_DL_TAIL}</div>"
+# HTML: the deadlines as a definition list (severity label, then its deadline)
+# under a titled box, and the recommendation as the box's closing line.
+P_DL_TITLE="${P_DL_LEAD%: }"; P_DL_TITLE="${P_DL_TITLE%:}"
+P_DL_ADVICE="${P_DL_TAIL#. }"; P_DL_ADVICE="${P_DL_ADVICE# }"
+P_VULN_NOTE_HTML="<div class=\"box\"><div class=\"box-head\"><p class=\"box-title\">${P_DL_TITLE}</p></div>
+<dl class=\"deadlines\">
+ <div><dt><span class=\"lbl sev-CRITICAL\"><span class=\"mk\" aria-hidden=\"true\">&#9670;</span>Critical</span></dt><dd>${P_DL_CRIT}</dd></div>
+ <div><dt><span class=\"lbl sev-HIGH\"><span class=\"mk\" aria-hidden=\"true\">&#9650;</span>High</span></dt><dd>${P_DL_HIGH}</dd></div>
+</dl>
+<p class=\"legend\">${P_DL_ADVICE}</p></div>"
 
 # --------------------------------------------------------
 # Markdown
@@ -364,6 +575,7 @@ P_VULN_NOTE_HTML="<div class=\"note\">${P_DL_LEAD}<b>${P_DL_BOLD_CRIT}</b>, <b>$
 {
     echo "# ${P_TITLE}"
     echo ""
+    if [ -n "$SUBTITLE_MD" ]; then echo "${SUBTITLE_MD}"; echo ""; fi
     echo "${P_MD_GEN}"
     echo "${P_MD_INTRO}"
     echo ""
@@ -382,14 +594,53 @@ P_VULN_NOTE_HTML="<div class=\"note\">${P_DL_LEAD}<b>${P_DL_BOLD_CRIT}</b>, <b>$
     fi
     echo "## ${S_VULN}. ${P_H2_VULN}"
     echo ""
-    echo "${P_VULN_NOTE_MD}"
-    echo ""
+    if [ "$INCOMPLETE" = "true" ]; then
+        report_completeness_md
+        echo ""
+    fi
+    # The deadlines are advice on findings; with none and an incomplete result
+    # there is nothing to plan for yet.
+    if [ "$INCOMPLETE" != "true" ] || [ "$TOTAL" -gt 0 ]; then
+        echo "${P_VULN_NOTE_MD}"
+        echo ""
+    fi
+    if [ "$TOTAL" -gt 0 ]; then
+        echo "${P_NOTE_FP}"
+        echo ""
+    fi
     echo "| Critical | High | Medium | Low | Unknown | Total |"
     echo "|---:|---:|---:|---:|---:|---:|"
     echo "| ${C} | ${H} | ${M} | ${L} | ${U} | ${TOTAL} |"
     echo ""
-    if [ "${PRESENCE_ONLY:-0}" -gt 0 ]; then
+    if [ "${UNREACHED_N:-0}" -gt 0 ]; then
+        echo "${P_UNREACHED_MD}"
+        echo ""
+    fi
+    if [ "${UNCHECKED_N:-0}" -gt 0 ]; then
+        # The list names the presence-only components too (no version), so
+        # their separate note is not repeated.
+        echo "${P_UNCHECKED_MD}"
+        echo ""
+        # shellcheck disable=SC2016
+        echo "$UNCHECKED_TOP" | jq -r --arg nv "$P_REASON_NO_VERSION" --arg ni "$P_REASON_NO_ID" --arg rp "$P_REASON_REPO_PURL" --arg us "$P_REASON_UNSUP" --arg cf "$P_REASON_FINGERPRINT" '.[] |
+            "- `" + (.name | gsub("`"; "")) + "`" + (if .version != "" then " " + .version else "" end)
+            + " (" + (if .reason == "no-version" then $nv elif .reason == "no-identifier" then $ni elif .reason == "repository-purl" then $rp elif .reason == "unsupported-ecosystem" then $us elif .reason == "class-fingerprint" then $cf else .reason end) + ")"'
+        if [ "$UNCHECKED_N" -gt "$UNCHECKED_LIST_MAX" ]; then echo "- ${P_UNCHECKED_MORE}"; fi
+        echo ""
+    elif [ "${PRESENCE_ONLY:-0}" -gt 0 ]; then
         echo "${P_PRESENCE_MD}"
+        echo ""
+    fi
+    if [ "${UNPINNED:-0}" -eq 1 ]; then
+        echo "${P_UNPINNED_MD}"
+        echo ""
+    fi
+    if [ "$FW_SCOPE" = "true" ]; then
+        echo "### ${P_FW_SCOPE_H}"
+        echo ""
+        echo "> ${FW_SCOPE_TEXT}"
+        if [ -n "$FW_FAILED_FORMATS" ]; then echo ">"; echo "> ${P_FW_FORMATS}"; fi
+        if [ -n "$FW_MISSING" ]; then echo ">"; echo "> ${P_FW_MISSING}"; fi
         echo ""
     fi
     if [ "$TOTAL" -gt 0 ]; then
@@ -400,6 +651,11 @@ P_VULN_NOTE_HTML="<div class=\"note\">${P_DL_LEAD}<b>${P_DL_BOLD_CRIT}</b>, <b>$
             "| \(.severity) | \(.id) | \(.pkg) | \(.version) | \(.fixed) | \(
               if .severity=="CRITICAL" then $cd elif .severity=="HIGH" then $hd else $pol end
             ) |"'
+    elif [ "$INCOMPLETE" = "true" ]; then
+        echo "_$(report_completeness_no_claim)_"
+        if [ "${UNCHECKED_N:-0}" -gt 0 ]; then echo ""; echo "${P_VULN_NONE_CHECKED_MD}"; fi
+    elif [ "${UNCHECKED_N:-0}" -gt 0 ]; then
+        echo "${P_VULN_NONE_CHECKED_MD}"
     else
         echo "${P_VULN_NONE_MD}"
     fi
@@ -410,6 +666,10 @@ P_VULN_NOTE_HTML="<div class=\"note\">${P_DL_LEAD}<b>${P_DL_BOLD_CRIT}</b>, <b>$
         echo "${P_LIC_NO_NOTICE_MD}"
     else
         echo "${P_MD_LIC_COUNT}"
+    fi
+    if [ "$LIC_COUNT" != "N/A" ]; then
+        echo ""
+        echo "${P_NOTE_LIC}"
     fi
     if [ "$HAS_LIC_CLASS" = "true" ]; then
         echo ""
@@ -471,220 +731,232 @@ P_VULN_NOTE_HTML="<div class=\"note\">${P_DL_LEAD}<b>${P_DL_BOLD_CRIT}</b>, <b>$
     echo ""
     echo "## ${S_NEXT}. ${P_H2_NEXT}"
     echo ""
-    echo "1. ${P_NEXT1_PRE}**${P_NEXT1_BOLD}**${P_NEXT1_POST}"
+    NEXT_N=0
+    if [ "$INCOMPLETE" = "true" ]; then
+        NEXT_N=$((NEXT_N + 1)); echo "${NEXT_N}. $(report_completeness_text .nextStep)"
+    fi
+    if [ "$INCOMPLETE" != "true" ] || [ "$TOTAL" -gt 0 ]; then
+        NEXT_N=$((NEXT_N + 1)); echo "${NEXT_N}. ${P_NEXT1_PRE}**${P_NEXT1_BOLD}**${P_NEXT1_POST}"
+    fi
+    if [ "$BASE_IMAGE_HINT" = "true" ]; then
+        NEXT_N=$((NEXT_N + 1)); echo "${NEXT_N}. ${P_NEXT_BASE}"
+    elif [ "$FIX_POINTS" != "[]" ]; then
+        NEXT_N=$((NEXT_N + 1)); echo "${NEXT_N}. ${P_NEXT_FIX_PRE}$(echo "$FIX_POINTS" | jq -r --arg unit "$P_NEXT_FIX_UNIT" 'map(. as $f | "`" + ($f.name | gsub("`"; "")) + "` (" + ($unit | sub("%s"; ($f.count | tostring))) + ")") | join(", ")')."
+    fi
     if [ "$HAS_CONF" = "true" ]; then
-        echo "2. ${P_NEXT2_CONF}"
-    else
-        echo "2. ${P_NEXT2_SELF_MD}"
+        NEXT_N=$((NEXT_N + 1)); echo "${NEXT_N}. ${P_NEXT2_CONF}"
+    elif [ "$COMPLETENESS_GRADE" != "unreliable" ]; then
+        # An unreliable result is not handed on with the notice as if it were whole.
+        NEXT_N=$((NEXT_N + 1)); echo "${NEXT_N}. ${P_NEXT2_SELF_MD}"
     fi
 } > "$MD"
 
 # --------------------------------------------------------
-# HTML (cards/table/CSP/escape pattern from scan-security.sh)
+# HTML (page head, labels, boxes and tables from report-common.sh)
 # --------------------------------------------------------
 esc() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
-conf_class="warn"; [ "$CONF_RESULT" = "pass" ] && conf_class="pass"; [ "$CONF_RESULT" = "fail" ] && conf_class="fail"
-# Meta suffix only states the input format for supplier (ANALYZE) reports (section
-# numbers S_CONF/S_VULN/S_LIC/S_NEXT were assigned once near the top).
-META_FORMAT=""; [ "$HAS_CONF" = "true" ] && META_FORMAT=" &middot; ${P_META_FORMAT} $(esc "$CONF_FORMAT")"
+conf_class="lbl-attention"; [ "$CONF_RESULT" = "pass" ] && conf_class="lbl-success"; [ "$CONF_RESULT" = "fail" ] && conf_class="lbl-danger"
+# Page head: the report name, then one line with the project and version, what
+# was scanned, when, how many components and, for a supplier review, the input
+# format.
+report_bom_facts "$BOM"
+RR_VERSION="$(report_version "$PROJECT" "$OUT_PREFIX")"
+RR_COMP=""; [ -n "$RB_NCOMP" ] && RR_COMP="$(report_str components "$(report_num "$RB_NCOMP")")"
+META_FORMAT=""; [ "$HAS_CONF" = "true" ] && META_FORMAT="${P_META_FORMAT} $(esc "$CONF_FORMAT")"
+P_FINDINGS="$(report_str findings)"
+P_NO_FIX="$(report_str no_fix)"
 {
     cat <<HTMLHEAD
 <!DOCTYPE html>
 <html lang="${REPORT_LANG}"><head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
-<title>${P_H1} — ${PROJECT}</title>
-<style>
- :root{
-  --bg:#fafafa;--surface:#ffffff;--text:#18181b;--muted:#6c6c75;--border:#e5e5ea;
-  --brand:#EA002C;--brand-2:#F47725;--th-bg:#f4f4f5;--row-hover:#fafafa;
-  --radius:.375rem;--radius-card:.5rem;
-  --shadow:0 1px 2px rgb(0 0 0/.04),0 2px 8px -2px rgb(0 0 0/.08);
-  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,${FONT_CJK},sans-serif;
-  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
- }
- @media (prefers-color-scheme:dark){:root{
-  --bg:#0a0a0c;--surface:#18181b;--text:#fafafa;--muted:#a1a1aa;--border:#27272a;
-  --th-bg:#1f1f23;--row-hover:#202024;
-  --shadow:0 1px 2px rgb(0 0 0/.3),0 2px 8px -2px rgb(0 0 0/.5);
- }}
- *{box-sizing:border-box;}
- body{font-family:var(--font);background:var(--bg);color:var(--text);
-  max-width:1040px;margin:0 auto;padding:2.5rem 1.5rem 4rem;line-height:1.55;
-  -webkit-font-smoothing:antialiased;}
- a{color:var(--brand);}
- .report-header{display:flex;align-items:flex-end;justify-content:space-between;
-  gap:1rem;flex-wrap:wrap;padding-bottom:.85rem;border-bottom:1px solid var(--border);
-  margin-bottom:1.5rem;}
- .wordmark{display:flex;align-items:center;gap:.5rem;font-size:1.15rem;font-weight:800;
-  letter-spacing:-.02em;color:var(--brand);}
- .wordmark .tag{font-size:.62rem;font-weight:700;letter-spacing:.1em;color:var(--muted);
-  border:1px solid var(--border);border-radius:999px;padding:.15rem .5rem;background:var(--surface);}
- .report-kind{font-size:.78rem;font-weight:600;color:var(--muted);
-  text-transform:uppercase;letter-spacing:.07em;}
- h1{font-size:1.55rem;font-weight:700;letter-spacing:-.01em;margin:.2rem 0 .35rem;}
- h2{font-size:1.15rem;font-weight:600;letter-spacing:-.01em;margin:2.1rem 0 .8rem;}
- h3{font-size:.95rem;font-weight:600;margin:1.3rem 0 .4rem;}
- .meta{color:var(--muted);font-size:.875rem;margin:.15rem 0 0;}
- .cards{display:flex;gap:.5rem;flex-wrap:wrap;margin:1.1rem 0 1.3rem;}
- .pill{display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .7rem;
-  border-radius:999px;font-size:.8rem;font-weight:600;line-height:1.1;}
- .pill .count{font-variant-numeric:tabular-nums;}
- .pill-crit{background:rgba(220,38,38,.12);color:#dc2626;}
- .pill-high{background:rgba(234,88,12,.12);color:#ea580c;}
- .pill-med{background:rgba(202,138,4,.14);color:#ca8a04;}
- .pill-low{background:rgba(37,99,235,.12);color:#2563eb;}
- .pill-info{background:rgba(113,113,122,.14);color:#71717a;}
- .pill-kev{background:rgba(234,0,44,.12);color:#EA002C;}
- .pill-pass{background:rgba(22,163,74,.12);color:#16a34a;}
- .pill-fail{background:rgba(220,38,38,.12);color:#dc2626;}
- .pill-warn{background:rgba(202,138,4,.14);color:#ca8a04;}
- .note{background:rgba(244,119,37,.09);border-left:3px solid var(--brand-2);
-  border-radius:var(--radius);padding:.75rem 1rem;margin:1rem 0 1.3rem;font-size:.875rem;}
- .note b{color:var(--text);}
- .table-wrap{border:1px solid var(--border);border-radius:var(--radius-card);
-  overflow-x:auto;box-shadow:var(--shadow);background:var(--surface);margin:1rem 0 1.5rem;}
- table{border-collapse:collapse;width:100%;font-size:.85rem;}
- th{background:var(--th-bg);text-align:left;font-size:.7rem;font-weight:600;
-  text-transform:uppercase;letter-spacing:.05em;color:var(--muted);
-  padding:.6rem .8rem;border-bottom:1px solid var(--border);white-space:nowrap;}
- td{padding:.6rem .8rem;border-bottom:1px solid var(--border);vertical-align:top;}
- tr:last-child td{border-bottom:none;}
- tr:hover td{background:var(--row-hover);}
- td.num{text-align:right;font-variant-numeric:tabular-nums;}
- .sev-CRITICAL{color:#dc2626;font-weight:700;}
- .sev-HIGH{color:#ea580c;font-weight:700;}
- .sev-MEDIUM{color:#ca8a04;font-weight:600;}
- .sev-LOW{color:#2563eb;font-weight:600;}
- .sev-UNKNOWN{color:#71717a;}
- .mono li{font-family:var(--mono);font-size:.82rem;}
- ol,ul{margin:.5rem 0 0;padding-left:1.3rem;}
- li{margin:.3rem 0;}
-</style></head><body>
-<header class="report-header">
- <div class="wordmark">BomLens<span class="tag">SBOM</span></div>
- <div class="report-kind">${P_KIND}</div>
-</header>
-<h1>${P_H1}</h1>
-<p class="meta">${P_META_PROJECT} $(esc "$PROJECT") &middot; ${P_META_GENERATED} ${GEN_AT}${META_FORMAT}</p>
+<title>${P_H1} — $(esc "$PROJECT")</title>
 HTMLHEAD
+    report_style
+    echo "</head><body>"
+    report_page_head "${P_H1}" "$(esc "$PROJECT")" "$RR_VERSION" "${SUBTITLE_HTML%
+}" \
+        "$(esc "$(report_type_label "$SCAN_MODE")")" "$(report_time_html "$GEN_AT")" "$RR_COMP" "$META_FORMAT"
 
     if [ "$HAS_CONF" = "true" ]; then
         echo "<h2>${S_CONF}. ${P_H2_CONF}</h2>"
-        echo "<div class=\"cards\"><span class=\"pill pill-${conf_class}\">${P_CONF_RESULT_LBL} ${CONF_UP}</span></div>"
+        echo "<div class=\"summary\"><span class=\"lbl ${conf_class}\">${P_CONF_RESULT_LBL} ${CONF_UP}</span></div>"
         if [ "$CONF_RESULT" = "fail" ]; then
-            echo "<div class=\"note\"><b>${P_CONF_FAIL_B}</b>${P_CONF_FAIL_TXT}"
+            echo "<div class=\"banner banner-danger\"><p><b>${P_CONF_FAIL_B}</b>${P_CONF_FAIL_TXT}</p>"
             echo "<ul>"
             echo "$CONF_FAILS" | jq -r '.[] | "<li>" + (.|@html) + "</li>"'
             echo "</ul></div>"
         fi
     fi
 
-    cat <<HTMLSEC
-<h2>${S_VULN}. ${P_H2_VULN}</h2>
-${P_VULN_NOTE_HTML}
-<div class="cards">
- <span class="pill pill-crit">Critical <span class="count">${C}</span></span>
- <span class="pill pill-high">High <span class="count">${H}</span></span>
- <span class="pill pill-med">Medium <span class="count">${M}</span></span>
- <span class="pill pill-low">Low <span class="count">${L}</span></span>
- <span class="pill pill-info">Unknown <span class="count">${U}</span></span>
-</div>
-HTMLSEC
-
-    if [ "${PRESENCE_ONLY:-0}" -gt 0 ]; then
-        echo "<div class=\"note\">${P_PRESENCE_HTML}</div>"
+    echo "<h2>${S_VULN}. ${P_H2_VULN}</h2>"
+    # What the counts below do not cover, in one notice above them. The limit
+    # of a firmware analysis comes first: it bounds everything else.
+    if [ "$INCOMPLETE" = "true" ]; then
+        report_completeness_html
+    fi
+    NOTES=""
+    if [ "$FW_SCOPE" = "true" ]; then
+        NOTES="${NOTES}<p><b>${P_FW_LABEL}</b> ${FW_SCOPE_TEXT_HTML}"
+        if [ -n "$FW_FAILED_FORMATS" ]; then NOTES="${NOTES}<br>${P_FW_FORMATS}"; fi
+        if [ -n "$FW_MISSING" ]; then NOTES="${NOTES}<br>${P_FW_MISSING}"; fi
+        NOTES="${NOTES}</p>"
+    fi
+    if [ "${UNREACHED_N:-0}" -gt 0 ]; then
+        NOTES="${NOTES}<p>${P_UNREACHED_HTML}</p>"
+    fi
+    if [ "${UNCHECKED_N:-0}" -gt 0 ]; then
+        # shellcheck disable=SC2016
+        UNCHECKED_LI=$(echo "$UNCHECKED_TOP" | jq -r --arg nv "$P_REASON_NO_VERSION" --arg ni "$P_REASON_NO_ID" --arg rp "$P_REASON_REPO_PURL" --arg us "$P_REASON_UNSUP" --arg cf "$P_REASON_FINGERPRINT" '.[] |
+            "<li><code>" + (.name | @html) + "</code>" + (if .version != "" then " " + (.version | @html) else "" end)
+            + " (" + ((if .reason == "no-version" then $nv elif .reason == "no-identifier" then $ni elif .reason == "repository-purl" then $rp elif .reason == "unsupported-ecosystem" then $us elif .reason == "class-fingerprint" then $cf else .reason end) | @html) + ")</li>"')
+        if [ "$UNCHECKED_N" -gt "$UNCHECKED_LIST_MAX" ]; then UNCHECKED_LI="${UNCHECKED_LI}
+<li>$(esc "$P_UNCHECKED_MORE")</li>"; fi
+        NOTES="${NOTES}<p>${P_UNCHECKED_HTML}</p><ul>
+${UNCHECKED_LI}
+</ul>"
+    elif [ "${PRESENCE_ONLY:-0}" -gt 0 ]; then
+        NOTES="${NOTES}<p>${P_PRESENCE_HTML}</p>"
+    fi
+    if [ "${UNPINNED:-0}" -eq 1 ]; then
+        NOTES="${NOTES}<p>${P_UNPINNED_HTML}</p>"
+    fi
+    if [ -n "$NOTES" ]; then
+        printf '<div class="banner">%s</div>\n' "$NOTES"
+    fi
+    if [ "$INCOMPLETE" != "true" ] || [ "$TOTAL" -gt 0 ]; then
+        echo "${P_VULN_NOTE_HTML}"
+    fi
+    if [ "$TOTAL" -gt 0 ]; then
+        echo "<p class=\"legend\">$(esc "$P_NOTE_FP")</p>"
     fi
 
     if [ "$TOTAL" -gt 0 ]; then
-        echo "<div class=\"table-wrap\"><table><tr><th>Severity</th><th>CVE</th><th>Package</th><th>Installed</th><th>Fixed</th><th>${P_TH_DEADLINE}</th></tr>"
+        # The severity labels sit in the head of the table they count.
+        report_next_id
+        echo "<div class=\"box\"><div class=\"box-head\"><span class=\"box-title\" id=\"${REPORT_BOX_ID}\">${P_FINDINGS}</span><span class=\"counter\">$(report_num "$TOTAL")</span><span class=\"end\">"
+        report_sev_labels "$C" "$H" "$M" "$L" "$U"
+        echo "</span></div>"
+        echo "<div class=\"table-scroll\"><table aria-labelledby=\"${REPORT_BOX_ID}\"><thead><tr><th>${P_TH_SEV}</th><th>${P_TH_CVE}</th><th>${P_TH_PKG}</th><th>${P_TH_INST}</th><th>${P_TH_FIXED}</th><th>${P_TH_DEADLINE}</th></tr></thead><tbody>"
         # shellcheck disable=SC2016
-        echo "$FINDINGS" | jq -r --arg cd "$P_DL_CRIT" --arg hd "$P_DL_HIGH" --arg pol "$P_DL_POLICY" '.[] |
-            "<tr><td class=\"sev-\(.severity)\">" + (.severity|@html) + "</td>" +
-            "<td>" + (.id|@html) + "</td><td>" + (.pkg|@html) + "</td>" +
-            "<td>" + (.version|@html) + "</td><td>" + (.fixed|@html) + "</td>" +
-            "<td>" + ((if .severity=="CRITICAL" then $cd elif .severity=="HIGH" then $hd else $pol end)|@html) + "</td></tr>"'
-        echo "</table></div>"
+        echo "$FINDINGS" | jq -r --arg cd "$P_DL_CRIT" --arg hd "$P_DL_HIGH" --arg pol "$P_DL_POLICY" --arg nofix "$P_NO_FIX" "$(report_jq_defs)"'.[] |
+            "<tr><td class=\"sev\">" + (.severity|sevlbl) + "</td>" +
+            "<td class=\"id\">" + (.id|strv|@html) + "</td><td class=\"grow pkgc\">" + (.purl as $u | .pkg | pkgcoordp(""; $u)) + "</td>" +
+            "<td class=\"ver\">" + (.version|strv|@html) + "</td><td class=\"fix\">" + (.fixed|fixlist($nofix)) + "</td>" +
+            "<td class=\"dl\">" + ((if .severity=="CRITICAL" then $cd elif .severity=="HIGH" then $hd else $pol end)|@html) + "</td></tr>"'
+        echo "</tbody></table></div></div>"
     else
-        echo "<p>${P_VULN_NONE_HTML}</p>"
+        echo "<div class=\"summary\">"
+        report_sev_labels "$C" "$H" "$M" "$L" "$U"
+        echo "</div>"
+        if [ "$INCOMPLETE" = "true" ]; then
+            echo "<p>$(report_completeness_no_claim | jq -Rr '@html')</p>"
+            if [ "${UNCHECKED_N:-0}" -gt 0 ]; then echo "<p>${P_VULN_NONE_CHECKED_HTML}</p>"; fi
+        elif [ "${UNCHECKED_N:-0}" -gt 0 ]; then
+            echo "<p>${P_VULN_NONE_CHECKED_HTML}</p>"
+        else
+            echo "<p>${P_VULN_NONE_HTML}</p>"
+        fi
     fi
 
     echo "<h2>${S_LIC}. ${P_H2_LIC}</h2>"
     if [ "$LIC_COUNT" = "N/A" ]; then
         echo "<p><em>${P_LIC_NO_NOTICE_HTML}</em></p>"
     else
-        echo "<p>${P_LIC_HTML_PRE} <b>${LIC_COUNT}</b>${P_LIC_HTML_POST}</p>"
+        echo "<p>${P_LIC_HTML_PRE} <b>$(report_num "$LIC_COUNT")</b>${P_LIC_HTML_POST}</p>"
+    fi
+    if [ "$LIC_COUNT" != "N/A" ]; then
+        echo "<p class=\"legend\">$(esc "$P_NOTE_LIC")</p>"
     fi
     if [ "$HAS_LIC_CLASS" = "true" ]; then
         echo "<h3>${P_H3_LICCLASS}</h3>"
         echo "<p>${P_LICCLASS_INTRO_A}<code>bomlens:licenseClass</code>${P_LICCLASS_INTRO_B}</p>"
-        cat <<HTMLLIC
-<div class="cards">
- <span class="pill pill-crit">Network copyleft <span class="count">${NC}</span></span>
- <span class="pill pill-high">Strong copyleft <span class="count">${SC}</span></span>
- <span class="pill pill-med">Weak copyleft <span class="count">${WK}</span></span>
- <span class="pill pill-pass">Permissive <span class="count">${PM}</span></span>
- <span class="pill pill-info">Uncategorized <span class="count">${UN}</span></span>
-</div>
-HTMLLIC
+        echo "<div class=\"summary\">"
+        report_lbl "lbl-cat-network" "$NC" "Network copyleft"; echo
+        report_lbl "lbl-cat-strong" "$SC" "Strong copyleft"; echo
+        report_lbl "lbl-cat-weak" "$WK" "Weak copyleft"; echo
+        report_lbl "lbl-cat-permissive" "$PM" "Permissive" "&#9675;"; echo
+        report_lbl "" "$UN" "Uncategorized" "&#8211;"; echo
+        echo "</div>"
         if [ "$COPYLEFT_TOTAL" -gt 0 ]; then
-            echo "<p>${P_COPYLEFT_DRIVERS}</p>"
-            echo "<ul class=\"mono\">"
+            echo "<div class=\"box\"><div class=\"box-head\"><p class=\"box-title\">${P_COPYLEFT_DRIVERS%:}</p><span class=\"counter\">$(report_num "$COPYLEFT_TOTAL")</span></div>"
+            echo "<ul class=\"rows mono\">"
             echo "$COPYLEFT_TOP" | jq -r '.[] | "<li>" + (.label|@html) + " (" + .class + ")</li>"'
             if [ "$COPYLEFT_TOTAL" -gt 10 ]; then
                 echo "<li>${P_CL_MORE_PRE}$((COPYLEFT_TOTAL - 10))${P_CL_MORE_MID}<code>bomlens:licenseClass</code>${P_CL_MORE_END}</li>"
             fi
-            echo "</ul>"
+            echo "</ul></div>"
         fi
     fi
     if [ -n "$OUTBOUND_LIC" ]; then
+        # The box counts every dependency a person has to look at (incompatible,
+        # conditional and unknown) and lists them, incompatible first.
+        LC_TOTAL=$((LC_INCOMPAT + LC_COND + LC_UNKNOWN))
         echo "<h3>${P_H3_LICCONFLICT}</h3>"
         echo "<p>${P_LICCONFLICT_INTRO}</p>"
-        echo "<p><code>$(printf '%s' "$OUTBOUND_LIC" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</code></p>"
-        cat <<HTMLLC
-<div class="cards">
- <span class="pill pill-crit">Incompatible <span class="count">${LC_INCOMPAT}</span></span>
- <span class="pill pill-med">Conditional <span class="count">${LC_COND}</span></span>
- <span class="pill pill-info">Unknown <span class="count">${LC_UNKNOWN}</span></span>
-</div>
-HTMLLC
-        if [ "$LC_INCOMPAT" -gt 0 ]; then
-            echo "<p>${P_LICCONFLICT_DRIVERS}</p>"
-            echo "<ul class=\"mono\">"
-            echo "$LC_TOP" | jq -r '.[] | "<li>" + (.|@html) + "</li>"'
-            echo "</ul>"
+        if [ "$LC_TOTAL" -gt 0 ]; then
+            echo "<div class=\"box lc\"><div class=\"box-head\"><p class=\"box-title\">${P_LC_BOX}</p><span class=\"counter\">$(report_num "$LC_TOTAL")</span><span class=\"end\">"
+        else
+            echo "<div class=\"summary\"><span class=\"box-title\">${P_LC_BOX}</span>"
+        fi
+        report_lbl "lbl-danger" "$LC_INCOMPAT" "$P_LC_INC"; echo
+        report_lbl "lbl-attention" "$LC_COND" "$P_LC_CON"; echo
+        report_lbl "" "$LC_UNKNOWN" "$P_LC_UNK"; echo
+        if [ "$LC_TOTAL" -gt 0 ]; then
+            echo "</span></div>"
+            echo "<ul class=\"rows mono\">"
+            echo "$LC_ROWS" | jq -r --arg inc "$P_LC_INC" --arg con "$P_LC_CON" --arg unk "$P_LC_UNK" '.[] | "<li>" + (.label|@html) + " <span class=\"lbl"
+                + (if .v == "incompatible" then " lbl-danger" elif .v == "conditional" then " lbl-attention" else "" end)
+                + "\">" + ({"incompatible":$inc,"conditional":$con,"unknown":$unk}[.v] // .v | @html) + "</span></li>"'
+            if [ "$LC_TOTAL" -gt 30 ]; then
+                echo "<li>$(report_str and_more "$(report_num "$((LC_TOTAL - 30))")")</li>"
+            fi
+            echo "</ul></div>"
+        else
+            echo "</div>"
         fi
     fi
 
     if [ "$MAL_COUNT" -gt 0 ]; then
         echo "<h3>${P_H3_MALICIOUS}</h3>"
         echo "<p>${P_MALICIOUS_INTRO}</p>"
-        echo "<div class=\"cards\"><span class=\"pill pill-crit\">${P_H3_MALICIOUS} <span class=\"count\">${MAL_COUNT}</span></span></div>"
-        echo "<p>${P_MALICIOUS_LIST}</p>"
-        echo "<ul class=\"mono\">"
+        echo "<div class=\"box\"><div class=\"box-head\"><p class=\"box-title\">${P_MALICIOUS_LIST%:}</p><span class=\"counter\">$(report_num "$MAL_COUNT")</span><span class=\"end\">"
+        report_lbl "lbl-danger" "$MAL_COUNT" "${P_H3_MALICIOUS}"; echo
+        echo "</span></div>"
+        echo "<ul class=\"rows mono\">"
         echo "$MAL_TOP" | jq -r '.[] | "<li>" + (.label|@html) + " (" + (.id|@html) + ")</li>"'
         echo "</ul>"
-        echo "<p class=\"meta\">$(printf '%s' "$MAL_SNAP" | sed 's/&/\&amp;/g; s/</\&lt;/g')</p>"
+        echo "<p class=\"legend\">$(printf '%s' "$MAL_SNAP" | sed 's/&/\&amp;/g; s/</\&lt;/g')</p></div>"
     fi
     if [ "$AS_MODELS" -gt 0 ]; then
         echo "<h3>${P_H3_AI}</h3>"
         echo "<p>${P_AI_SEE_HTML} ${P_AI_DISC}</p>"
-        cat <<HTMLASSESS
-<div class="cards">
- <span class="pill pill-pass">${L_OK} <span class="count">${AS_OK}</span></span>
- <span class="pill pill-med">${L_COND} <span class="count">${AS_COND}</span></span>
- <span class="pill pill-high">${L_CAU} <span class="count">${AS_CAU}</span></span>
- <span class="pill pill-info">${L_REV} <span class="count">${AS_REV}</span></span>
-</div>
-HTMLASSESS
+        echo "<div class=\"summary\">"
+        report_lbl "lbl-success" "$AS_OK" "${L_OK}"; echo
+        report_lbl "lbl-attention" "$AS_COND" "${L_COND}"; echo
+        report_lbl "lbl-severe" "$AS_CAU" "${L_CAU}"; echo
+        report_lbl "" "$AS_REV" "${L_REV}"; echo
+        echo "</div>"
     fi
 
     echo "<h2>${S_NEXT}. ${P_H2_NEXT}</h2>"
     echo "<ol>"
-    echo " <li>${P_NEXT1_PRE}<b>${P_NEXT1_BOLD}</b>${P_NEXT1_POST}</li>"
+    if [ "$INCOMPLETE" = "true" ]; then
+        echo " <li>$(report_completeness_text .nextStep | jq -Rr '@html')</li>"
+    fi
+    if [ "$INCOMPLETE" != "true" ] || [ "$TOTAL" -gt 0 ]; then
+        echo " <li>${P_NEXT1_PRE}<b>${P_NEXT1_BOLD}</b>${P_NEXT1_POST}</li>"
+    fi
+    if [ "$BASE_IMAGE_HINT" = "true" ]; then
+        echo " <li>$(esc "$P_NEXT_BASE")</li>"
+    elif [ "$FIX_POINTS" != "[]" ]; then
+        echo " <li>$(esc "$P_NEXT_FIX_PRE")$(echo "$FIX_POINTS" | jq -r --arg unit "$P_NEXT_FIX_UNIT" 'map(. as $f | "<code>" + ($f.name | @html) + "</code> (" + ($unit | sub("%s"; ($f.count | tostring)) | @html) + ")") | join(", ")').</li>"
+    fi
     if [ "$HAS_CONF" = "true" ]; then
         echo " <li>${P_NEXT2_CONF}</li>"
-    else
+    elif [ "$COMPLETENESS_GRADE" != "unreliable" ]; then
         echo " <li>${P_NEXT2_SELF_HTML}</li>"
     fi
     echo "</ol>"

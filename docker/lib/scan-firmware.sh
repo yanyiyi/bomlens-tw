@@ -5,20 +5,19 @@
 #
 # scan-firmware.sh — unpack a firmware image and build a CycloneDX SBOM.
 #
-# Usage: scan-firmware.sh <firmware_file> <output_sbom.json> <version> [out_prefix]
+# Usage: scan-firmware.sh <firmware_file|folder> <output_sbom.json> <version> [out_prefix]
+#   A folder is a tree already unpacked, such as a root filesystem from the
+#   build: it is copied in place of step ① and every later step runs unchanged.
 #   produces <output_sbom.json> (CycloneDX, components from package DB + binaries)
-#   and, when out_prefix is given and cve-bin-tool can match CVEs online:
-#            <out_prefix>_security_cvebintool.json
-#              (Trivy-shaped CVE rows that scan-security.sh merges into _security.json)
+#   and, when out_prefix is given, <out_prefix>_files.json / _source.json.
+#   The CPE -> CVE match runs later, from entrypoint.sh (match-cpe-index.sh).
 #
 # Pipeline:
 #   ① unpack   : unblob (preferred) -> unsquashfs / 7z / binwalk (fallback)
 #   ② packages : syft dir:<rootfs>            -> package-manager components
-#   ③ binaries : cve-bin-tool                 -> stripped static binaries (Phase 2)
-#                + ONLINE CVE matching (NVD/vuln DB) on those binaries (Plan 2):
-#                cve-bin-tool matches CVEs by version signature, not by purl/CPE,
-#                so it finds CVEs on firmware binaries that have neither (the
-#                common-pipeline Trivy needs purl/CPE and otherwise reports 0).
+#   ③ binaries : cve-bin-tool                 -> stripped static binaries (Phase 2),
+#                identified by signature and given a CPE. Trivy never reads a
+#                CPE, so their CVEs come from match-cpe-index.sh.
 #   ④ merge    : jq, dedupe by purl (fallback name@version)
 #
 # Tools live ONLY in the opt-in `bomlens-firmware` image. Everything here is
@@ -26,13 +25,19 @@
 # so the common post-processing pipeline always receives a valid SBOM.
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=docker/lib/cdx-version.sh
+. "$SCRIPT_DIR/cdx-version.sh"
+# shellcheck source=docker/lib/pipeline-step.sh
+. "$SCRIPT_DIR/pipeline-step.sh"
+
 FW="$1"
 OUTPUT="$2"
 VERSION="${3:-unknown}"
 OUT_PREFIX="${4:-}"
 
-if [ -z "$FW" ] || [ ! -f "$FW" ]; then
-    echo "[firmware] firmware file not found: $FW" >&2
+if [ -z "$FW" ] || { [ ! -f "$FW" ] && [ ! -d "$FW" ]; }; then
+    echo "[firmware] firmware file or folder not found: $FW" >&2
     exit 1
 fi
 if [ -z "$OUTPUT" ]; then
@@ -53,13 +58,18 @@ mkdir -p "$EXTRACT"
 
 GEN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 FILE_INFO="firmware image"
-command -v file >/dev/null 2>&1 && FILE_INFO=$(file -b "$FW" 2>/dev/null || echo "firmware image")
+if [ -d "$FW" ]; then
+    FILE_INFO="unpacked firmware folder"
+elif command -v file >/dev/null 2>&1; then
+    FILE_INFO=$(file -b "$FW" 2>/dev/null || echo "firmware image")
+fi
 
 # --------------------------------------------------------
 # ① Unpack — unblob preferred; format-specific extractors as fallback.
 # Each step is gated on whether real files actually landed (exit codes are
 # unreliable: unblob returns 0 even when an extractor dependency is missing).
 # --------------------------------------------------------
+UNBLOB_REPORT="$WORK/unblob-report.json"
 has_extracted() { [ -n "$(find "$EXTRACT" -type f -size +0c 2>/dev/null | head -1)" ]; }
 unpacked=0
 # Which unpackers were actually available and run. The failure message used to
@@ -76,10 +86,43 @@ note_tried() { tried="${tried:+$tried, }$1"; }
 FW_UNPACK_TIMEOUT="${FW_UNPACK_TIMEOUT:-900}"
 _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT" "$@"; else "$@"; fi; }
 
-if command -v unblob >/dev/null 2>&1; then
+# A folder is copied rather than read in place: the carve pass below writes an
+# opened image beside the one it found, and the user's tree must stay as it was.
+#
+# Symbolic links are copied as links, and inside this container an absolute one
+# (/bin/sh -> /bin/busybox) would resolve to the scanner's own files. A tool that
+# follows it would then report this image's busybox as the firmware's. So each
+# link is pointed back into the copy: an absolute target is read from the tree
+# root, as it would be on the device, and a link that still leads outside the
+# tree is removed.
+contain_symlinks() {
+    local tree="$1" link target dest removed=0
+    while IFS= read -r -d '' link; do
+        target=$(readlink "$link") || continue
+        case "$target" in
+            /*) dest=$(realpath -m -s "$tree$target") ;;
+            *)  dest=$(realpath -m -s "$(dirname "$link")/$target") ;;
+        esac
+        case "$dest" in
+            "$tree"|"$tree"/*) [ "${target#/}" = "$target" ] || ln -sfn "$dest" "$link" ;;
+            *) rm -f "$link"; removed=$((removed + 1)) ;;
+        esac
+    done < <(find "$tree" -type l -print0 2>/dev/null)
+    [ "$removed" -eq 0 ] || echo "[firmware] removed ${removed} symbolic link(s) that point outside the folder."
+}
+if [ -d "$FW" ]; then
+    echo "[firmware] reading an unpacked folder; copying it for identification..."
+    note_tried copy
+    if ! cp -a "$FW/." "$EXTRACT/" 2>"$WORK/copy.err"; then
+        echo "[firmware] WARN: some files could not be copied, so they are not identified:" >&2
+        head -n 5 "$WORK/copy.err" | sed 's/^/[firmware]   /' >&2
+    fi
+    contain_symlinks "$(realpath -s "$EXTRACT")"
+    has_extracted && unpacked=1
+elif command -v unblob >/dev/null 2>&1; then
     echo "[firmware] unpacking with unblob..."
     note_tried unblob
-    _tmo unblob --extract-dir "$EXTRACT" "$FW" >/dev/null 2>&1 || true
+    _tmo unblob --extract-dir "$EXTRACT" --report "$UNBLOB_REPORT" "$FW" >/dev/null 2>&1 || true
     has_extracted && unpacked=1
 fi
 # -no-xattrs, on both call sites below: unsquashfs restores extended attributes
@@ -90,7 +133,7 @@ fi
 #
 # squashfs is the most common firmware filesystem; unsquashfs (squashfs-tools)
 # handles standard images even when unblob's sasquatch handler is absent.
-if [ "$unpacked" = 0 ] && command -v unsquashfs >/dev/null 2>&1 && printf '%s' "$FILE_INFO" | grep -qi squashfs; then
+if [ "$unpacked" = 0 ] && [ -f "$FW" ] && command -v unsquashfs >/dev/null 2>&1 && printf '%s' "$FILE_INFO" | grep -qi squashfs; then
     echo "[firmware] falling back to unsquashfs..."
     note_tried unsquashfs
     _tmo unsquashfs -no-xattrs -f -d "$EXTRACT/squashfs-root" "$FW" >/dev/null 2>&1 || true
@@ -103,13 +146,13 @@ fi
 # the image (unblob shells out to it), so this costs nothing. Last in the chain
 # because it will also happily carve fragments out of files it does not really
 # understand; anything the earlier, format-aware unpackers claim wins.
-if [ "$unpacked" = 0 ] && command -v 7z >/dev/null 2>&1; then
+if [ "$unpacked" = 0 ] && [ -f "$FW" ] && command -v 7z >/dev/null 2>&1; then
     echo "[firmware] falling back to 7z extraction..."
     note_tried 7z
     _tmo 7z x -y -bso0 -bsp0 -o"$EXTRACT/7z-out" -- "$FW" >/dev/null 2>&1 || true
     has_extracted && unpacked=1
 fi
-if [ "$unpacked" = 0 ] && command -v binwalk >/dev/null 2>&1; then
+if [ "$unpacked" = 0 ] && [ -f "$FW" ] && command -v binwalk >/dev/null 2>&1; then
     echo "[firmware] falling back to binwalk extraction..."
     note_tried binwalk
     _tmo binwalk --run-as=root --extract --directory "$EXTRACT" "$FW" >/dev/null 2>&1 \
@@ -356,6 +399,30 @@ language_package_roots() {
         \( -name '*.dist-info' -o -name '*.egg-info' \) 2>/dev/null)
 }
 
+# rootfs_twin: unblob's own unpacking of the image the carve pass opened as the
+# rootfs (<image>.extracted): <image>_extract/, or the chunk unblob carved at
+# offset 0 (<image>_extract/0-<end>.<handler>_extract/). Printed only when it
+# can hold nothing the rootfs lacks: unblob unpacked no archive inside it (no
+# `*_extract` directory) and it has no more entries than the rootfs. It was
+# read again as a filesystem beside the rootfs, the same files twice. When
+# unblob did unpack an archive in it (OpenWrt 25.12 keeps its apk scripts in a
+# scripts.tar.gz), it is still read, for what that archive holds.
+rootfs_twin() {
+    local img d n_root n
+    case "$ROOTFS" in *.extracted) img="${ROOTFS%.extracted}" ;; *) return 0 ;; esac
+    n_root=$(find "$ROOTFS" 2>/dev/null | wc -l)
+    for d in "$img"_extract/0-*_extract "$img"_extract; do
+        [ -d "$d" ] || continue
+        [ -z "$(find "$d" -mindepth 1 -type d -name '*_extract' -print -quit 2>/dev/null)" ] || continue
+        n=$(find "$d" 2>/dev/null | wc -l)
+        [ "$n" -le "$n_root" ] || continue
+        printf '%s' "$d"
+        return 0
+    done
+}
+
+ROOTFS_TWIN="$(rootfs_twin)"
+
 # extra_scan_roots — trees to catalog besides ROOTFS, one "<path><TAB><kind>" per
 # line. The kind decides what is done with the result, so it travels with the path.
 extra_scan_roots() {
@@ -374,6 +441,9 @@ extra_scan_roots() {
         # is also what keeps this change from touching an image that keeps its
         # containers in the ordinary place.
         case "$root/" in "$ROOTFS"/*) continue ;; esac
+        if [ -n "${ROOTFS_TWIN:-}" ]; then
+            case "$root/" in "$ROOTFS_TWIN"/*) continue ;; esac
+        fi
         printf '%s\t%s\n' "$root" "$kind"
     done \
       | sort -u \
@@ -407,16 +477,131 @@ fi
 # --------------------------------------------------------
 # ③ Package components (syft) + binary components (cve-bin-tool).
 # --------------------------------------------------------
+# syft over one tree, writing its CycloneDX JSON to $2. stderr goes to a temp
+# file, not /dev/null, so a failure leaves its cause in the scan log. A failure
+# writes an empty component list, so the scan goes on with the binary passes,
+# and queues $3 in SYFT_FAILED for the SBOM signal written with the SBOM below.
+# A failed pass is tried once more, unless it ran out of time (124) or was
+# killed, the way the kernel ends a process out of memory (137): the same run
+# would only end the same way. When the container is the amd64 image under
+# emulation on an ARM host, syft crashes in its garbage collector or hangs there
+# (measured with syft 1.52 on the busybox rootfs: every plain run crashed, every
+# run with GOGC=off completed), so it runs with the collector off, a memory
+# limit that turns it back on before the container runs out, and a time limit.
+# There, once a pass has failed for good, the passes after it (the extra roots)
+# run once each, so a bad host costs one time limit per tree, not two. A pass
+# that still fails says how to run the native image instead.
+SYFT_FAILED=""
+SYFT_SINGLE_TRY=""
+
+# The memory syft may use with the collector off: 75% of the container's limit
+# (cgroup v2 memory.max, or v1 memory.limit_in_bytes) when that is a number
+# below the machine's memory, otherwise 75% of MemTotal. Printed for GOMEMLIMIT
+# in KiB, empty when neither can be read. BOMLENS_CGROUP_ROOT and
+# BOMLENS_MEMINFO_FILE stand in for /sys/fs/cgroup and /proc/meminfo in tests.
+syft_memory_limit() {
+    local cg="${BOMLENS_CGROUP_ROOT:-/sys/fs/cgroup}" f v limit_kib="" total_kib=""
+    total_kib="$(awk '$1 == "MemTotal:" { print $2; exit }' "${BOMLENS_MEMINFO_FILE:-/proc/meminfo}" 2>/dev/null)"
+    case "$total_kib" in ''|*[!0-9]*) total_kib="" ;; esac
+    for f in "$cg/memory.max" "$cg/memory/memory.limit_in_bytes"; do
+        [ -r "$f" ] || continue
+        v="$(head -1 "$f" 2>/dev/null | tr -d '[:space:]')"
+        # "max" is no limit; v1 writes a number near 2^63 for the same.
+        case "$v" in ''|*[!0-9]*) continue ;; esac
+        [ "${#v}" -le 18 ] || continue
+        limit_kib=$((v / 1024))
+        break
+    done
+    if [ -n "$limit_kib" ] && { [ -z "$total_kib" ] || [ "$limit_kib" -lt "$total_kib" ]; }; then
+        :
+    else
+        limit_kib="$total_kib"
+    fi
+    [ -n "$limit_kib" ] && [ "$limit_kib" -gt 0 ] || return 0
+    echo "$((limit_kib * 3 / 4))KiB"
+}
+
+# The tag of the firmware image matching this one: its release version, or
+# latest for a build from main or a local build.
+firmware_image_tag() {
+    local v="${BOMLENS_VERSION:-}"
+    v="${v#v}"
+    case "$v" in
+        [0-9]*.[0-9]*.[0-9]*) case "$v" in *[!0-9A-Za-z._-]*) echo latest ;; *) echo "$v" ;; esac ;;
+        *) echo latest ;;
+    esac
+}
+
+catalog_packages() {
+    local dir="$1" out="$2" label="$3" err attempt tries=2 rc=0 emulated="" memlimit=""
+    local -a run=(env)
+    if declare -F emulated_host_arch >/dev/null; then
+        emulated="$(emulated_host_arch 2>/dev/null)" || emulated=""
+    fi
+    if [ -n "$emulated" ]; then
+        memlimit="$(syft_memory_limit)"
+        run=(env GOGC=off)
+        [ -z "$memlimit" ] || run+=("GOMEMLIMIT=$memlimit")
+        if command -v timeout >/dev/null 2>&1; then
+            run=(timeout -k 10 1800 "${run[@]}")
+            echo "[firmware] this amd64 image runs under emulation on an $emulated host; syft runs with GOGC=off${memlimit:+, GOMEMLIMIT=$memlimit} and a 30-minute limit." >&2
+        else
+            echo "[firmware] this amd64 image runs under emulation on an $emulated host; syft runs with GOGC=off${memlimit:+, GOMEMLIMIT=$memlimit} (no time limit: timeout is not installed)." >&2
+        fi
+        [ -z "$SYFT_SINGLE_TRY" ] || tries=1
+    fi
+    err=$(mktemp)
+    attempt=1
+    while :; do
+        rc=0
+        # The syft-json copy beside it keeps each package's file list, which the
+        # CycloneDX output drops; owned_files reads it (see ③.9).
+        rm -f "$out.syft.json"
+        "${run[@]}" syft "dir:$dir" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+            -o "syft-json=$out.syft.json" > "$out" 2>"$err" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            rm -f "$err"
+            [ "$attempt" = 1 ] || echo "[firmware] syft: the second try succeeded." >&2
+            return 0
+        fi
+        if [ -s "$err" ]; then
+            echo "[firmware] syft said (last 20 lines):" >&2
+            tail -20 "$err" | sed 's/^/[firmware]   /' >&2
+        fi
+        case "$rc" in
+            124) echo "[firmware] syft ran out of its time limit; not trying again." >&2; break ;;
+            137) echo "[firmware] syft was killed (exit 137, often out of memory); not trying again." >&2; break ;;
+        esac
+        [ "$attempt" -lt "$tries" ] || break
+        echo "[firmware] syft failed (exit $rc); trying once more." >&2
+        attempt=$((attempt + 1))
+    done
+    rm -f "$err"
+    echo '{"components":[]}' > "$out"
+    if [ -n "$emulated" ]; then
+        SYFT_SINGLE_TRY=1
+        echo "[firmware] WARN: this container is the amd64 image running under emulation on an $emulated host, where syft can crash or hang." >&2
+        if [ "$emulated" = arm64 ]; then
+            echo "[firmware]       Use the linux/arm64 image instead (for example docker pull --platform linux/arm64 ghcr.io/sktelecom/bomlens-firmware:$(firmware_image_tag)), and do not force linux/amd64 for the scan." >&2
+        fi
+    fi
+    case " $SYFT_FAILED " in
+        *" $label "*) ;;
+        *) SYFT_FAILED="${SYFT_FAILED:+$SYFT_FAILED }$label" ;;
+    esac
+    return 1
+}
+
 PKG_SBOM="$WORK/pkg.cdx.json"
 echo "[firmware] syft: cataloging packages under rootfs..."
-if ! syft "dir:$ROOTFS" -o cyclonedx-json@1.6 > "$PKG_SBOM" 2>/dev/null; then
+if ! catalog_packages "$ROOTFS" "$PKG_SBOM" firmware-packages; then
     echo "[firmware] WARN: syft directory scan failed; continuing without package components." >&2
-    echo '{"components":[]}' > "$PKG_SBOM"
 fi
 
 # ③.1 The same cataloger over the filesystems found beside the rootfs.
 #
-# Only the package cataloger runs here, not the binary passes below. Two reasons,
+# Only the package cataloger runs here, not the binary passes below (the one
+# exception is the opt-in binary knowledge base, ③.72). Two reasons,
 # both measured on the SONiC image. The layer trees are Debian package
 # installations, so the package databases already carry every version the
 # signature and structural passes would go looking for. And the package pass over
@@ -459,11 +644,10 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
         esac
         echo "[firmware] syft: cataloging $extra_what beside the rootfs:" \
              "${extra_root#"$EXTRACT"/}"
-        if ! syft "dir:$extra_root" -o cyclonedx-json@1.6 \
-                > "$WORK/extra/$extra_scanned.cdx.json" 2>/dev/null; then
+        printf '%s' "${extra_root#"$EXTRACT"/}" > "$WORK/extra/$extra_scanned.root"
+        if ! catalog_packages "$extra_root" "$WORK/extra/$extra_scanned.cdx.json" firmware-extra-roots; then
             echo "[firmware] WARN: syft failed on ${extra_root#"$EXTRACT"/};" \
                  "its contents are not in the SBOM." >&2
-            echo '{"components":[]}' > "$WORK/extra/$extra_scanned.cdx.json"
         fi
         # Say which container each of those components belongs to, and list the
         # images themselves. On a switch OS that membership is most of what a
@@ -504,31 +688,72 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
 fi
 
 BIN_SBOM="$WORK/bin.cdx.json"
-CVE_JSON="$WORK/cve-bin-tool.json"
 echo '{"components":[]}' > "$BIN_SBOM"
-echo '[]' > "$CVE_JSON"
 
 # Plan 2 — CVE matching. cve-bin-tool is used ONLY to IDENTIFY binaries (its
 # signature checkers), emitting a CycloneDX SBOM whose components carry a CPE. It
-# does NOT match CVEs here: CPE->CVE matching is done by firmware-cpe-match.py
+# does NOT match CVEs: match-cpe-index.sh does that later, from entrypoint.sh,
 # against the bundled NVD CPE index (cpe_match.sqlite, distilled at image-build
-# time by build-cpe-index.py from the NVD data feeds). This removes the ~1.5 GB
-# cve.db and the throttled NVD api2 fetch while keeping offline/air-gap matching.
-# CVE_BIN_TOOL_MODE: auto (default; identify + match) | components-only (identify,
-# no CVE matching).
-CVE_BIN_TOOL_MODE="${CVE_BIN_TOOL_MODE:-auto}"
+# time by build-cpe-index.py from the NVD data feeds). CVE_BIN_TOOL_MODE=
+# components-only turns that match off; identification runs either way.
 # cve-bin-tool 3.x hard-codes its DB cache to $HOME/.cache/cve-bin-tool/cve.db and
 # refuses to run on an empty cache (EmptyCache). The image bundles a tiny STUB DB
 # there purely to satisfy that check; identification never reads CVE data from it.
 CVE_BIN_TOOL_HOME="${CVE_BIN_TOOL_HOME:-/opt/cve-bin-tool-home}"
 BUNDLED_DB="$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/cve.db"
-# Distilled CPE->CVE applicability index (built by docker/build-cpe-index.py).
-FW_CPE_INDEX="${FW_CPE_INDEX:-$CVE_BIN_TOOL_HOME/cpe_match.sqlite}"
+# The sqlite checker's version map, baked at image build (see the Dockerfile).
+# Without it cve-bin-tool downloads the map from sqlite.org at start-up and, with
+# no network or behind a proxy it does not trust, stops before scanning anything.
+BUNDLED_VERSION_MAP="$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/version_map.db"
 # GAD/OSV are cve-bin-tool data sources; disabling them keeps identification from
 # reaching out. Override with CVE_BIN_TOOL_DISABLE_SOURCES.
 CVE_BIN_TOOL_DISABLE_SOURCES="${CVE_BIN_TOOL_DISABLE_SOURCES:-GAD,OSV}"
 disable_args=()
 if [ -n "$CVE_BIN_TOOL_DISABLE_SOURCES" ]; then disable_args=(-d "$CVE_BIN_TOOL_DISABLE_SOURCES"); fi
+
+# scanned_locations_only <cdx> <root>: keep only the evidence locations that lie
+# in <root>, written as the path inside the firmware. cve-bin-tool's location
+# is not the file it read: its find_product_location() looks the product name up
+# on the machine running it (its own Python path, /usr/lib, /usr/local/lib and
+# the like) and gives "NotFound" when nothing is there. So zstandard 1.3.6, read
+# out of an OpenWrt image's /usr/sbin/grub-bios-setup, was listed at this
+# image's own /usr/local/lib/python3.12/site-packages/zstandard. In place; the
+# file is left as it was if jq fails.
+scanned_locations_only() {
+    local cdx="$1" root="$2"
+    [ -s "$cdx" ] || return 0
+    jq --arg root "$root" --arg real "$(cd "$root" 2>/dev/null && pwd -P)" '
+        [$root, $real | select(. != "")] as $roots
+        | def inside: . as $l | any($roots[]; . as $r | $l | startswith($r + "/"));
+          def strip: . as $l | first($roots[] | . as $r | select($l | startswith($r + "/")) | $l | ltrimstr($r));
+        if (.components | type) != "array" then . else
+        .components |= map(
+            if (.evidence.occurrences | type) != "array" then .
+            else .evidence.occurrences |= map(select((.location | type) == "string" and (.location | inside))
+                                              | .location |= strip)
+                 | if (.evidence.occurrences | length) == 0 then del(.evidence.occurrences) else . end
+                 | if .evidence == {} then del(.evidence) else . end
+            end)
+        end' "$cdx" > "$cdx.tmp" 2>/dev/null && mv "$cdx.tmp" "$cdx" || rm -f "$cdx.tmp"
+}
+
+# cbt_failure_cause <log>: one line from a cve-bin-tool run's log (stdout and
+# stderr together) that names why it stopped: the last ERROR or CRITICAL log
+# line, else the last non-empty line (the exception a traceback ends with).
+# Rich's box-drawing characters, its [hh:mm:ss] time and its trailing file:line
+# are removed and blanks collapsed; at most 300 characters.
+cbt_failure_cause() {
+    [ -s "$1" ] || return 0
+    awk '{
+        gsub(/│|┃|║|╭|╮|╰|╯|─|━|═|┏|┓|┗|┛|╷|╵|❱/, " ")
+        sub(/^[[:space:]]*\[[0-9:]+\]/, "")
+        sub(/[[:space:]]+[A-Za-z0-9_.-]+\.py:[0-9]+[[:space:]]*$/, "")
+        gsub(/[[:space:]]+/, " "); sub(/^ /, ""); sub(/ $/, "")
+        if ($0 == "") next
+        last = $0
+        if ($0 ~ /^(ERROR|CRITICAL) /) err = $0
+    } END { line = (err != "" ? err : last); print substr(line, 1, 300) }' "$1" 2>/dev/null || true
+}
 
 if command -v cve-bin-tool >/dev/null 2>&1; then
     echo "[firmware] cve-bin-tool: identifying binary components (signature checkers)..."
@@ -542,26 +767,33 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
     if [ -f "$BUNDLED_DB" ]; then
         ln -sf "$BUNDLED_DB" "$CVE_HOME/.cache/cve-bin-tool/cve.db"
     fi
+    # Copied, not linked: cve-bin-tool opens this one read-write on every start.
+    if [ -f "$BUNDLED_VERSION_MAP" ]; then
+        cp "$BUNDLED_VERSION_MAP" "$CVE_HOME/.cache/cve-bin-tool/version_map.db"
+    else
+        echo "[firmware] WARN: no bundled sqlite version map ($BUNDLED_VERSION_MAP); cve-bin-tool will download it from sqlite.org and stops without network." >&2
+    fi
 
-    # Identification only: emit the component SBOM; no CVE report, no network.
+    # Identification only: emit the component SBOM; no CVE report, no network
+    # (--disable-version-check: no PyPI lookup for a newer cve-bin-tool).
     # NOTE: no --quiet. cve-bin-tool suppresses the --sbom-output file under --quiet
     # when it finds 0 CVEs, and against the stub DB it always finds 0; the verbose
-    # table is dropped by the stdout redirect, but the SBOM is still written.
-    env HOME="$CVE_HOME" cve-bin-tool --update=never "${disable_args[@]}" \
+    # table goes to a log in $WORK, and the SBOM is still written.
+    # Removed first, so a run that ends before writing it is reported below.
+    # cve-bin-tool logs ERROR lines to stdout and a traceback to stderr, so both
+    # go to the log. COLUMNS keeps Rich from wrapping a log line over several.
+    rm -f "$BIN_SBOM"
+    CVE_BIN_TOOL_LOG="$WORK/cve-bin-tool.log"
+    env HOME="$CVE_HOME" COLUMNS=1000 cve-bin-tool --update=never --disable-version-check "${disable_args[@]}" \
         --sbom-output "$BIN_SBOM" --sbom-type cyclonedx --sbom-format json \
-        "$ROOTFS" >/dev/null 2>&1 || true
+        "$ROOTFS" >"$CVE_BIN_TOOL_LOG" 2>&1 || true
 
     if [ ! -s "$BIN_SBOM" ] || ! jq empty "$BIN_SBOM" >/dev/null 2>&1; then
-        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components." >&2
+        cbt_cause="$(cbt_failure_cause "$CVE_BIN_TOOL_LOG")"
+        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components.${cbt_cause:+ Last message: $cbt_cause}" >&2
         echo '{"components":[]}' > "$BIN_SBOM"
     fi
-
-    # CPE -> CVE matching runs over the merged component set, in step ④.6 below.
-    if [ "$CVE_BIN_TOOL_MODE" = "components-only" ]; then
-        echo "[firmware] CVE_BIN_TOOL_MODE=components-only: skipping CVE matching."
-    elif [ ! -f "$FW_CPE_INDEX" ]; then
-        echo "[firmware] WARN: no CPE index at $FW_CPE_INDEX; emitting component-only (no CVEs)." >&2
-    fi
+    scanned_locations_only "$BIN_SBOM" "$ROOTFS"
 else
     echo "[firmware] cve-bin-tool not installed; skipping binary identification (Phase 2)."
 fi
@@ -645,6 +877,33 @@ if [ "${FW_VERSION_STRINGS:-true}" != "false" ] && command -v python3 >/dev/null
 fi
 
 # --------------------------------------------------------
+# ③.72 Components a binary knowledge base recognises, opt-in.
+# --------------------------------------------------------
+# A knowledge base built from the release sources of each component (binarykb.py)
+# finds what left no version string and no package record: a library linked into
+# a program, a daemon whose banner was compiled out. Nothing is read unless
+# --binary-kb names a knowledge base; the base is a SQLite file, opened read-only.
+# It fills gaps and never overrides: a record that already carries a version wins
+# in the merge below.
+#
+# It reads the rootfs first and then the rest of the extraction: a program built
+# from a component can sit in a second system tree or in a container layer beside
+# the rootfs, where no package record names what was linked into it.
+# FW_EXTRA_ROOTS=false keeps it to the rootfs.
+BINKB_COMPS="$WORK/binkb-comps.json"
+echo '[]' > "$BINKB_COMPS"
+if [ -n "${FW_BINARY_KB:-}" ] && command -v python3 >/dev/null 2>&1; then
+    echo "[firmware] identifying components with the binary knowledge base..."
+    binkb_more="$EXTRACT"
+    [ "${FW_EXTRA_ROOTS:-true}" != "false" ] || binkb_more=""
+    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more" > "$WORK/binkb-out.json" \
+        || echo '[]' > "$WORK/binkb-out.json"
+    if [ -s "$WORK/binkb-out.json" ] && jq -e 'type == "array"' "$WORK/binkb-out.json" >/dev/null 2>&1; then
+        cp "$WORK/binkb-out.json" "$BINKB_COMPS"
+    fi
+fi
+
+# --------------------------------------------------------
 # ③.75 The kernel is read from wherever in the image it sits, not from $ROOTFS.
 # --------------------------------------------------------
 # Every pass above — cve-bin-tool's own checkers, identify-elf-presence.py,
@@ -698,6 +957,12 @@ fi
 # `<image>.extracted/`, so the text after the last of either marker is the path as
 # it exists inside the firmware — keep exactly that.
 #
+# syft names a file relative to the directory it scanned, with a leading slash
+# (`/usr/lib/os.py`), so only a path under this scan's work directory is a temp
+# path to reduce to its file name. A tree scanned beside the rootfs gets its own
+# directory put back in front, so that its /usr/lib/x stays apart from the
+# rootfs's.
+#
 # Both markers have to be handled, not just unblob's. When only `_extract/` was
 # stripped, the same file appeared twice — once as `bin/openssl` and once as
 # `sqfs.img.extracted/bin/openssl` — because the dedupe key differed.
@@ -708,21 +973,78 @@ fi
 # reads as a result rather than as the empty answer it is. It carries no version,
 # no purl and no CPE, so nothing downstream can use it either. Drop it.
 comps_of() {
-    jq -c '[.components[]? | select((.name // "") != "")
+    jq -c --arg work "$WORK" --arg real "$(cd "$WORK" 2>/dev/null && pwd -P)" --arg root "${2:-}" '
+        def tail_of: [splits("_extract/|[.]extracted/")] | last;
+        def under($d): $d != "" and startswith($d + "/");
+        ($root | if . == "" then "" else (. + "/" | tail_of) end) as $prefix
+        | [.components[]? | select((.name // "") != "")
            | select((.name // "") | startswith("CVEBINTOOL-") | not)
-           | .name |= (([splits("_extract/|[.]extracted/")] | last) as $tail
-                       | if ($tail | length) > 0 and $tail != . then $tail
-                         elif startswith("/") then (split("/") | last)
-                         else . end)]' "$1" 2>/dev/null || echo '[]'
+           | .name |= (tail_of as $tail
+                       | if $tail != . then $tail
+                         elif under($work) or under($real) then (split("/") | last)
+                         elif startswith("/") then $prefix + ltrimstr("/")
+                         else . end)
+           | select(.name != "")]' "$1" 2>/dev/null || echo '[]'
 }
+
+# --------------------------------------------------------
+# ③.9 Files a package database already accounts for.
+# --------------------------------------------------------
+# The kernel modules and presence-only libraries whose files an installed
+# package owns are dropped; package-owned.sh says why and how.
+# shellcheck source=docker/lib/package-owned.sh
+. "$SCRIPT_DIR/package-owned.sh"
+
+if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
+    owned_set "$PKG_SBOM.syft.json" "$ROOTFS" "$WORK/owned-rootfs.json" "$PKG_SBOM"
+    n_before=$(kernel_module_count "$PKG_SBOM")
+    e_before=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
+    v_before=$(jq 'length' "$VERSTR_COMPS" 2>/dev/null || echo 0)
+    settle_kernel_modules "$PKG_SBOM" "$WORK/owned-rootfs.json"
+    drop_owned_presence "$ELF_COMPS" "$WORK/owned-rootfs.json"
+    drop_known_versioned "$VERSTR_COMPS" "$PKG_SBOM"
+    n_after=$(kernel_module_count "$PKG_SBOM")
+    e_after=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
+    v_after=$(jq 'length' "$VERSTR_COMPS" 2>/dev/null || echo 0)
+    if [ "$n_before" != "$n_after" ] || [ "$e_before" != "$e_after" ]; then
+        echo "[firmware] left out $((n_before - n_after)) kernel module(s) and $((e_before - e_after)) presence-only library record(s) whose files an installed package owns; the package is listed instead."
+    fi
+    if [ "$v_before" != "$v_after" ]; then
+        echo "[firmware] left out $((v_before - v_after)) version string record(s) that repeat an installed package of the same release; the package is listed instead."
+    fi
+    for extra_out in "$WORK/extra"/*.cdx.json; do
+        [ -f "$extra_out" ] || continue
+        extra_rel="$(cat "${extra_out%.cdx.json}.root" 2>/dev/null)"
+        owned_set "$extra_out.syft.json" "$EXTRACT/$extra_rel" "$extra_out.owned.json" "$extra_out"
+        settle_kernel_modules "$extra_out" "$extra_out.owned.json"
+    done
+fi
+
 comps_of "$PKG_SBOM" > "$WORK/pkg-comps.json"
 comps_of "$BIN_SBOM" > "$WORK/bin-comps.json"
 if [ "$extra_scanned" -gt 0 ] \
    && [ -n "$(find "$WORK/extra" -name '*.cdx.json' -print -quit 2>/dev/null)" ]; then
     for extra_out in "$WORK/extra"/*.cdx.json; do
         [ -f "$extra_out" ] || continue
-        comps_of "$extra_out"
+        comps_of "$extra_out" "$(cat "${extra_out%.cdx.json}.root" 2>/dev/null)"
     done | jq -s 'add // []' > "$EXTRA_COMPS"
+fi
+
+# Runtimes that state their release in a file, and the packages a wheel carries
+# under _vendor. They join the version-string set for the merge.
+if command -v python3 >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/identify-embedded-runtimes.py" "$ROOTFS" \
+            "$WORK/pkg-comps.json" "$WORK/bin-comps.json" > "$WORK/embedded.json" \
+       && jq -s 'add // []' "$VERSTR_COMPS" "$WORK/embedded.json" > "$WORK/verstr-merged.json"; then
+        mv "$WORK/verstr-merged.json" "$VERSTR_COMPS"
+    fi
+fi
+
+# A product identified by the version of one of its tools takes the release its
+# other files state, before the merge compares versions.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/refine-firmware-identity.py" release "$ROOTFS" \
+        "$WORK/pkg-comps.json" "$WORK/bin-comps.json" || true
 fi
 
 # The two passes find the same component and describe it differently, so the
@@ -760,23 +1082,38 @@ fi
 # matches on; the other record only fills in what the base lacks.
 jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" \
       --slurpfile c "$ELF_COMPS" --slurpfile d "$VERSTR_COMPS" \
-      --slurpfile e "$EXTRA_COMPS" --slurpfile f "$APP_COMPS" '
+      --slurpfile e "$EXTRA_COMPS" --slurpfile f "$APP_COMPS" \
+      --slurpfile g "$BINKB_COMPS" '
+    # A binary knowledge base record only fills in what the others lack. It is
+    # never the base (the bom-ref, type and name stay those of the package or
+    # ELF record), and its purl is kept only when no other record has one; the
+    # purlSource it carries goes with its purl, so a distribution record does
+    # not come out of the merge marked as holding a purl BomLens wrote.
+    def from_binary_kb:
+      any(.properties[]?; .name == "bomlens:identifiedBy" and .value == "binary-kb");
+
     def merge_group:
       . as $g
-      | (([$g[] | select(.purl)] + $g) | .[0]) as $base
+      | ([$g[] | select(from_binary_kb | not)] | if length > 0 then . else $g end) as $first
+      | (([$first[] | select(.purl)] + $first) | .[0]) as $base
+      | ([$g[] | select(from_binary_kb | not) | .purl // empty] | length > 0) as $other_purl
       | ($g | map(.hashes // []) | add | unique) as $hashes
-      | ($g | map(.properties // []) | add | unique) as $props
+      | ($g | map(.properties // []) | add | unique
+         | if $other_purl then map(select((.name == "bomlens:purlSource" and .value == "binary-kb") | not)) else . end) as $props
       | ($g | map(.licenses // []) | add | unique) as $lics
       | ($g | map(.evidence.occurrences // []) | add | unique) as $occ
       | $base
-        + ([$g[] | .purl // empty]     | if length > 0 then {purl: .[0]}     else {} end)
+        + ([($first + $g)[] | .purl // empty] | if length > 0 then {purl: .[0]} else {} end)
         + ([$g[] | .cpe // empty]      | if length > 0 then {cpe: .[0]}      else {} end)
         + ([$g[] | .supplier // empty] | if length > 0 then {supplier: .[0]} else {} end)
         + (if ($hashes | length) > 0 then {hashes: $hashes} else {} end)
         + (if ($props  | length) > 0 then {properties: $props} else {} end)
         + (if ($lics   | length) > 0 then {licenses: $lics} else {} end)
         + (if ($occ    | length) > 0
-           then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end);
+           then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end)
+      # A kernel release that is not the running one keeps no CPE, whichever
+      # pass offered one.
+      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end;
 
     def mergeable: (.type // "library") as $t | $t == "library" or $t == "application";
 
@@ -805,32 +1142,65 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     #                   product `zstandard`. Seen on Extreme EXOS 33.6, where the
     #                   ELF pass read `zstd` from libzstd.so and the signature
     #                   checker reported `zstandard 1.5.2`.
+    #   dropbear/dropbear_ssh  cpe-name-map.json maps `dropbear` onto the product
+    #                   `dropbear_ssh`, the name the signature checker reports.
     def name_alias:
-      { "zstandard": "zstd" } as $alias | $alias[.] // .;
+      { "zstandard": "zstd", "dropbear_ssh": "dropbear" } as $alias | $alias[.] // .;
 
     def name_form:
-      ((. // "") | ascii_downcase | gsub("[^a-z0-9]"; ""))
-      | if startswith("lib") and (length > 3) then .[3:] else . end
-      | name_alias;
+      ((. // "") | ascii_downcase | name_alias | gsub("[^a-z0-9]"; ""))
+      | if startswith("lib") and (length > 3) then .[3:] else . end;
 
     # The extra roots come last so that a record from the rootfs stays the base of
     # a merged group: the rootfs is the filesystem the device actually boots, and
     # its judgement is the one to keep when two roots describe one component.
-    ($a[0] + $b[0] + $c[0] + $d[0] + $f[0] + $e[0]) as $with_presence
+    ($a[0] + $b[0] + $c[0] + $d[0] + $f[0] + $e[0] + $g[0]) as $with_presence
     # A presence-only judgement next to a versioned one for the same component
     # says nothing the versioned one does not. Reporting both lists the component
     # twice, once without a version, which reads as two findings.
+    # The exception is a record that lists the releases it can be, none of which is
+    # a version found elsewhere: that is a second copy of the component, not a repeat.
+    | ([$with_presence[] | select(presence_only | not) | select((.version // "") != "")
+        | {f: ((.name // "") | name_form), v: .version}]
+       | group_by(.f) | map({key: .[0].f, value: map(.v)}) | from_entries) as $known
+    # A knowledge-base record without a version is compared with what the other
+    # passes read, never with the base itself: its results without a version are
+    # copies found in other files than those of its versioned results.
+    | ([$with_presence[] | select((presence_only or from_binary_kb) | not) | select((.version // "") != "")
+        | {f: ((.name // "") | name_form), v: .version}]
+       | group_by(.f) | map({key: .[0].f, value: map(.v)}) | from_entries) as $known_elsewhere
     | ([$with_presence[] | select(presence_only | not) | (.name // "") | name_form]
        | unique) as $versioned
-    | [$with_presence[]
-       | select((presence_only and (((.name // "") | name_form) | IN($versioned[]))) | not)]
+    | def other_release:
+        ([.properties[]? | select(.name == "bomlens:versionCandidates") | .value | split(",")[]]) as $c
+        | ((if from_binary_kb then $known_elsewhere else $known end)[((.name // "") | name_form)] // []) as $k
+        | ($c | length) > 0 and all($c[]; . as $x | ($k | index($x)) == null);
+      [$with_presence[]
+       | select((presence_only and (((.name // "") | name_form) | IN($versioned[])) and (other_release | not)) | not)]
       as $all
     | ([$all[] | select(mergeable | not)]
        | group_by([((.name // "") | ascii_downcase), (.version // ""),
                    (.type // ""), (.purl // "")])
        | map(.[0])) as $keep
-    | ([$all[] | select(mergeable)]
-       | group_by([((.name // "") | ascii_downcase), (.version // "")])
+    # The knowledge base can report one name twice without a version, with lists
+    # of releases that differ: two copies. Merged, one record would carry both
+    # lists and both sets of evidence, so such names are grouped by their list.
+    | def kb_list:
+        if (.version // "") == "" and from_binary_kb
+        then ([.properties[]? | select(.name == "bomlens:versionCandidates") | .value] | first // "")
+        else "" end;
+      ([$all[] | select(mergeable) | select(kb_list != "")
+        | {n: ((.name // "") | ascii_downcase), c: kb_list}]
+       | group_by(.n)
+       | map({key: .[0].n, value: (map(.c) | unique)} | select((.value | length) > 1))
+       | from_entries) as $two_copies
+    # Any other record of such a name without a version joins the first list.
+    | def copy_key:
+        $two_copies[(.name // "") | ascii_downcase] as $lists
+        | if $lists == null or (.version // "") != "" then ""
+          else (kb_list | if . == "" then $lists[0] else . end) end;
+      ([$all[] | select(mergeable)]
+       | group_by([((.name // "") | ascii_downcase), (.version // ""), copy_key])
        | map(if length == 1
                 or (([.[] | select(synthesized_purl | not) | .purl // empty]
                      | unique | length) > 1)
@@ -840,43 +1210,17 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     | sort_by(.purl // ((.name // "") + "@" + (.version // "")))
 ' > "$WORK/merged.json"
 
+# A component one `name/version` string alone stands for, with no file of the
+# product in the rootfs, is marked low confidence and keeps no CPE.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/refine-firmware-identity.py" confidence "$ROOTFS" "$WORK/merged.json" || true
+fi
+
 # --------------------------------------------------------
-# ④.6 CPE -> CVE matching against the bundled NVD index.
-#
-# Every pass that names a component can attach a CPE — the signature checkers do,
-# and enrich-cpe.sh fills more from its curated table — and a CPE is all this index
-# needs, so the whole merged set is offered to it.
-#
-# The rows land in $CVE_JSON, which step ⑤ reshapes into the sidecar that
-# scan-security.sh merges; the downstream contract is unchanged. A component with
-# no usable version is skipped by the matcher itself.
-if [ "$CVE_BIN_TOOL_MODE" != "components-only" ] && [ -f "$FW_CPE_INDEX" ] \
-   && command -v python3 >/dev/null 2>&1; then
-    # Components the purl path cannot serve: those with no purl, and those with a
-    # `pkg:generic` one, which names no ecosystem. Those are what this index is for.
-    #
-    # A component with a real purl is left to the purl path, which keys on the
-    # ecosystem. A CPE for a language package is derived from its name, and two
-    # projects that share a name do not share a version line.
-    #
-    # A purl synthesized from a container layer's os-release is the exception, and
-    # stays offered here. It was written to reach the distribution advisories,
-    # which is a different question from what this index answers, and the two
-    # disagree: measured on one switch OS, giving `snmp` and `pkgconf` a purl and
-    # taking them out of this pass cost four CVEs that nothing else reported.
-    # Whatever both find is deduplicated on (component, CVE) where the results
-    # meet, so offering a component to both costs nothing.
-    jq -n --slurpfile c "$WORK/merged.json" '{components: [
-        $c[0][] | select(((.purl // "") == "")
-                         or ((.purl // "") | startswith("pkg:generic"))
-                         or (any(.properties[]?; .name == "bomlens:purlSource")))
-    ]}' > "$WORK/cpe-in.json"
-    python3 "$(dirname "$0")/firmware-cpe-match.py" "$WORK/cpe-in.json" "$FW_CPE_INDEX" \
-        > "$CVE_JSON" 2>/dev/null || echo '[]' > "$CVE_JSON"
-fi
-if [ ! -s "$CVE_JSON" ] || ! jq empty "$CVE_JSON" >/dev/null 2>&1; then
-    echo '[]' > "$CVE_JSON"
-fi
+# ④.6 CPE -> CVE matching is not done here. entrypoint.sh runs
+# match-cpe-index.sh over the final SBOM after enrich-cpe.sh and the other CPE
+# enrichment steps, so a CPE added from cpe-name-map.json is matched as well as
+# one a signature checker attached.
 
 NPKG=$(jq 'length' "$WORK/pkg-comps.json")
 NBIN=$(jq 'length' "$WORK/bin-comps.json")
@@ -906,19 +1250,47 @@ if command -v python3 >/dev/null 2>&1 \
     fi
 fi
 
+# --------------------------------------------------------
+# ⑤ Analysis coverage: what unblob could and could not open.
+#
+# `unblob --report` lists every region it recognized, every region it could not
+# identify, and every extractor that failed or was missing. A scan that opens
+# only part of an image reads the same as a clean one unless this is said, so
+# the totals go on the root component and into the risk report. The wording is
+# a statement of scope, not a failure. The report itself is large (about 1.4 KB
+# per file, 1.5 MB for a 16 MB image), so only the totals are kept. jq needs
+# roughly ten times the report's size in memory, so a report past
+# FW_REPORT_SUMMARY_MAX_BYTES (32 MiB) is not read at all.
+# --------------------------------------------------------
+FW_REPORT_SUMMARY_MAX_BYTES="${FW_REPORT_SUMMARY_MAX_BYTES:-33554432}"
+if [ -s "$UNBLOB_REPORT" ]; then
+    _rsize=$(wc -c < "$UNBLOB_REPORT" | tr -d ' ')
+    if [ "$_rsize" -le "$FW_REPORT_SUMMARY_MAX_BYTES" ] \
+       && jq -f "$SCRIPT_DIR/summarize-unblob-report.jq" "$UNBLOB_REPORT" > "$WORK/unblob-summary.json" 2>/dev/null; then
+        :
+    else
+        echo '{}' > "$WORK/unblob-summary.json"
+        echo "[firmware] unblob report was too large or unreadable; coverage summary skipped."
+    fi
+else
+    echo '{}' > "$WORK/unblob-summary.json"
+fi
+
 jq -n \
     --slurpfile comps "$WORK/merged.json" \
     --slurpfile deps "$DEPS_JSON" \
+    --slurpfile scope "$WORK/unblob-summary.json" \
     --arg name "$(basename "$FW")" \
     --arg version "$VERSION" \
     --arg desc "$FILE_INFO" \
     --arg ts "$GEN_AT" \
     --arg unblobv "${BOMLENS_UNBLOB_VERSION:-unknown}" \
     --arg syftv "${BOMLENS_SYFT_VERSION:-unknown}" \
-    --arg cvebtv "${BOMLENS_CVE_BIN_TOOL_VERSION:-unknown}" '
+    --arg cvebtv "${BOMLENS_CVE_BIN_TOOL_VERSION:-unknown}" \
+    --arg spec "$CDX_SPEC_VERSION" '
 {
   bomFormat: "CycloneDX",
-  specVersion: "1.6",
+  specVersion: $spec,
   version: 1,
   metadata: {
     timestamp: $ts,
@@ -927,11 +1299,37 @@ jq -n \
       { type: "application", name: "syft", version: $syftv },
       { type: "application", name: "cve-bin-tool", version: $cvebtv }
     ] },
-    component: { type: "firmware", name: $name, version: $version, description: $desc }
+    component: ({ type: "firmware", name: $name, version: $version, description: $desc }
+      + (($scope[0] // {}) as $c
+         | if ($c | length) == 0 then {} else {properties: [
+             {name: "bomlens:firmware:input-bytes", value: ($c.input_bytes | tostring)},
+             {name: "bomlens:firmware:recognized-regions", value: ($c.recognized_chunks | tostring)},
+             {name: "bomlens:firmware:unknown-regions", value: ($c.unknown_chunks | tostring)},
+             {name: "bomlens:firmware:unknown-bytes", value: ($c.unknown_bytes | tostring)},
+             {name: "bomlens:firmware:nested-unknown-regions", value: ($c.nested_unknown_chunks | tostring)},
+             {name: "bomlens:firmware:unknown-top-level-percent", value: ($c.unknown_top_percent | tostring)},
+             {name: "bomlens:firmware:encrypted-regions", value: ($c.encrypted_chunks | tostring)},
+             {name: "bomlens:firmware:extraction-failed", value: ($c.extract_failed | tostring)},
+             {name: "bomlens:firmware:extraction-failed-formats", value: ($c.extract_failed_formats | join(","))},
+             {name: "bomlens:firmware:missing-extractors", value: ($c.missing_extractors | join(","))}
+           ]} end))
   },
   components: $comps[0]
 }
 + (if ($deps[0] | length) > 0 then {dependencies: $deps[0]} else {} end)' > "$OUTPUT"
+
+# Java libraries found by class fingerprints (opt-in, needs a fingerprint
+# database). Added to the finished SBOM, so what the passes above named from
+# pom.properties or manifests is left out.
+if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree "$OUTPUT" "$EXTRACT" \
+        || mark_pipeline_warning "$OUTPUT" java-fingerprint
+fi
+
+# Record each syft pass that failed, now that the SBOM exists.
+for _failed in $SYFT_FAILED; do
+    mark_pipeline_warning "$OUTPUT" "$_failed"
+done
 
 echo "[firmware] SBOM written: $OUTPUT (components=${NTOTAL}: packages=${NPKG}, binaries=${NBIN})"
 # Reported separately from `packages`, and before dedupe, because the two numbers
@@ -939,7 +1337,7 @@ echo "[firmware] SBOM written: $OUTPUT (components=${NTOTAL}: packages=${NPKG}, 
 # much of it was already known from the rootfs. On the SONiC image the store
 # yields 8,357 records that reduce to 1,513 components the rootfs did not have.
 if [ "$extra_scanned" -gt 0 ]; then
-    echo "[firmware] ${extra_scanned} container image store(s) beside the rootfs were read" \
+    echo "[firmware] ${extra_scanned} tree(s) beside the rootfs were read" \
          "and contributed ${NEXTRA} record(s) before dedupe."
 fi
 if [ "${NPRESENCE:-0}" -gt 0 ]; then
@@ -983,41 +1381,18 @@ if [ "${NTOTAL:-0}" -eq 0 ]; then
 fi
 
 # --------------------------------------------------------
-# ⑤ Plan 2 — emit cve-bin-tool CVEs as a Trivy-shaped sidecar.
-# cve-bin-tool's JSON is a flat list of rows: { product, version, cve_number,
-# severity, score, cvss_version, cvss_vector, source, ... }. We reshape it into
-# the exact contract the web layer (server.py security_summary) and our report
-# renderer read: { "Results": [ { "Target", "Vulnerabilities": [ {
-# VulnerabilityID, PkgName, InstalledVersion, Severity, CVSS, PrimaryURL } ] } ] }.
-# scan-security.sh merges this sidecar into _security.json AFTER Trivy runs, so
-# the contract is never broken and both engines' findings appear in one report.
-# Written only when out_prefix is provided and there is at least one CVE row.
+# The root filesystem for the declaration step. entrypoint.sh reads the
+# supplier's declared programs (--components) from the files this scan picked
+# as the rootfs, and needs them after this script has ended, when its work
+# directory is gone. FW_KEEP_ROOTFS names a directory that does not exist yet:
+# the rootfs is moved there (same file system, so no copy), with syft's package
+# records beside it as <dir>.syft.json. entrypoint.sh removes both.
 # --------------------------------------------------------
-if [ -n "$OUT_PREFIX" ]; then
-    NCVE=$(jq 'if type=="array" then length else 0 end' "$CVE_JSON" 2>/dev/null || echo 0)
-    if [ "${NCVE:-0}" -gt 0 ]; then
-        SIDE="${OUT_PREFIX}_security_cvebintool.json"
-        # NVD severity is upper-case already; default UNKNOWN. score -> CVSS V3.
-        # PrimaryURL points at NVD for the CVE id. Dedupe identical (cve,pkg,ver).
-        jq '
-          [ .[]? | select((.cve_number // "") | test("^CVE-")) | {
-              VulnerabilityID: .cve_number,
-              PkgName: (.product // ""),
-              InstalledVersion: (.version // ""),
-              Severity: ((.severity // "UNKNOWN") | ascii_upcase),
-              PrimaryURL: ("https://nvd.nist.gov/vuln/detail/" + .cve_number),
-              CVSS: ( (.score // null) as $s
-                      | if ($s != null and ($s|tostring|test("^[0-9.]+$")) and (($s|tonumber) > 0))
-                        then { "cve-bin-tool": { ("V" + ((.cvss_version // "3")|tostring) + "Score"): ($s|tonumber) } }
-                        else {} end ),
-              source: "cve-bin-tool"
-            } ]
-          | unique_by([.VulnerabilityID, .PkgName, .InstalledVersion])
-          | { Results: [ { Target: "firmware (cve-bin-tool)", Class: "firmware", Vulnerabilities: . } ] }
-        ' "$CVE_JSON" > "$SIDE" 2>/dev/null || echo '{"Results":[]}' > "$SIDE"
-        NSIDE=$(jq '[.Results[].Vulnerabilities[]?] | length' "$SIDE" 2>/dev/null || echo 0)
-        echo "[firmware] cve-bin-tool found ${NSIDE} CVE(s) -> $SIDE (merged into the security report)."
+if [ -n "${FW_KEEP_ROOTFS:-}" ] && [ ! -e "$FW_KEEP_ROOTFS" ] && [ -d "$ROOTFS" ]; then
+    if mv "$ROOTFS" "$FW_KEEP_ROOTFS" 2>/dev/null; then
+        [ -s "$PKG_SBOM.syft.json" ] && cp "$PKG_SBOM.syft.json" "$FW_KEEP_ROOTFS.syft.json" 2>/dev/null
+        echo "[firmware] kept the root filesystem for the declared components"
     else
-        echo "[firmware] cve-bin-tool reported no CVEs (or CVE matching was skipped)."
+        echo "[firmware] WARN: could not keep the root filesystem for the declared components." >&2
     fi
 fi

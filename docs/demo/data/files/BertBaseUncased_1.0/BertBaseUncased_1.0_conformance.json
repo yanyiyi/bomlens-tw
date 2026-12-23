@@ -2,7 +2,8 @@
   "project": "BertBaseUncased",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-09-05T03:24:42Z",
+  "generatedAt": "2026-12-21T23:38:43Z",
+  "profile": "default",
   "untraceableComponents": 0,
   "checks": [
     {
@@ -29,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-09-05T03:24:39+00:00",
+      "detail": "2026-12-21T23:38:39+00:00",
       "missing": [],
       "regulations": [
         {
@@ -41,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-09-05T03:24:39+00:00"
+      "detail_ko": "2026-12-21T23:38:39+00:00"
     },
     {
       "id": "tools",
@@ -67,6 +68,7 @@
       "label": "Top-level component name+version",
       "required": true,
       "status": "pass",
+      "detail_ko": "bert-base-uncased@86b5e093",
       "detail": "bert-base-uncased@86b5e093",
       "missing": [],
       "regulations": [
@@ -78,8 +80,7 @@
           "short_ko": "BSI TR-03183-2"
         }
       ],
-      "label_ko": "최상위 구성요소 이름+버전",
-      "detail_ko": "bert-base-uncased@86b5e093"
+      "label_ko": "최상위 구성요소 이름+버전"
     },
     {
       "id": "name-version",
@@ -159,17 +160,42 @@
       "detail_ko": "형식 오류 0개"
     },
     {
-      "id": "os-purl-namespace",
-      "label": "OS package PURL distribution (pkg:rpm/<distro>/name)",
+      "id": "purl-namespace",
+      "label": "PURL namespace where the type requires it (pkg:maven/<groupId>/name)",
       "required": true,
       "source": "na",
       "naKind": "not-applicable",
       "status": "pass",
-      "detail": "no OS package identifiers",
+      "detail": "no identifiers of a type that requires a namespace",
       "missing": [],
       "regulations": [],
-      "label_ko": "OS 패키지 PURL 배포판 (pkg:rpm/<배포판>/이름)",
-      "detail_ko": "OS 패키지 식별자 없음"
+      "label_ko": "타입이 요구하는 PURL 네임스페이스 (pkg:maven/<groupId>/이름)",
+      "detail_ko": "네임스페이스가 필요한 타입의 식별자 없음"
+    },
+    {
+      "id": "purl-namespace-advisory",
+      "label": "PURL namespace for golang/huggingface (advisory)",
+      "required": false,
+      "source": "na",
+      "naKind": "not-applicable",
+      "status": "pass",
+      "detail": "no identifiers of a type that requires a namespace",
+      "missing": [],
+      "regulations": [],
+      "label_ko": "golang/huggingface의 PURL 네임스페이스 (권고)",
+      "detail_ko": "네임스페이스가 필요한 타입의 식별자 없음"
+    },
+    {
+      "id": "purl-type",
+      "label": "PURL type defined by purl-spec (advisory)",
+      "required": false,
+      "source": "auto",
+      "status": "pass",
+      "detail": "0 undefined type(s)",
+      "missing": [],
+      "regulations": [],
+      "label_ko": "purl-spec에 정의된 PURL 타입 (권고)",
+      "detail_ko": "규격에 없는 타입 0개"
     },
     {
       "id": "transitive",
@@ -177,8 +203,9 @@
       "required": true,
       "source": "auto",
       "naKind": "",
+      "detail_ko": "2 edge(s), graph completeness unknown (no positive evidence found, not a defect)",
       "status": "pass",
-      "detail": "2 edge(s)",
+      "detail": "2 edge(s), graph completeness unknown (no positive evidence found, not a defect)",
       "missing": [],
       "regulations": [
         {
@@ -189,8 +216,7 @@
           "short_ko": "BSI TR-03183-2"
         }
       ],
-      "label_ko": "전이 의존성 (의존 그래프)",
-      "detail_ko": "의존 관계 2개"
+      "label_ko": "전이 의존성 (의존 그래프)"
     },
     {
       "id": "license",
@@ -344,15 +370,15 @@
       "label": "SBOM author",
       "label_ko": "SBOM 작성자",
       "required": false,
-      "status": "warn",
-      "detail": "not present in the SBOM",
+      "status": "pass",
+      "detail": "present",
       "missing": [],
       "evidence": [],
       "cluster": "metadata",
       "source": "auto",
       "role": "sbom-author",
       "regulations": [],
-      "detail_ko": "SBOM에 없음"
+      "detail_ko": "있음"
     },
     {
       "id": "g7-meta-version",
@@ -453,15 +479,18 @@
       "label": "SBOM generation context",
       "label_ko": "SBOM 생성 맥락",
       "required": false,
-      "status": "warn",
-      "detail": "not present in the SBOM",
+      "status": "pass",
+      "detail": "present, also read from metadata.lifecycles",
       "missing": [],
       "evidence": [],
       "cluster": "metadata",
       "source": "inferred",
       "role": "sbom-author",
+      "via": [
+        "metadata.lifecycles"
+      ],
       "regulations": [],
-      "detail_ko": "SBOM에 없음"
+      "detail_ko": "present, also read from metadata.lifecycles"
     },
     {
       "id": "g7-meta-timestamp",
@@ -596,8 +625,8 @@
       "source": "na",
       "role": "system-producer",
       "reviewGuide": {
-        "how": "Write down how data moves through the system: where an input comes from, what the model receives, and where its output goes. Confirm the description matches how the system is actually deployed.",
-        "how_ko": "데이터가 시스템 안에서 어떻게 흐르는지 적습니다. 입력이 어디서 오고, 모델이 무엇을 받고, 출력이 어디로 가는지입니다. 적어 둔 내용이 실제 배포 구성과 맞는지 확인합니다.",
+        "how": "Describe how data moves through the system: where an input comes from, what the model receives, and where its output goes. In BomLens, declare it with the service in the AI declaration (service.dataFlows: the direction, a classification, and the source and destination addresses); the next scan writes it to the SBOM as CycloneDX services[].data, marked as the publisher's declaration. An SBOM from another tool counts when its services carry serviceData. Confirm the description matches how the system is actually deployed.",
+        "how_ko": "데이터가 시스템 안에서 어떻게 흐르는지 적습니다. 입력이 어디서 오고, 모델이 무엇을 받고, 출력이 어디로 가는지입니다. BomLens에서는 AI 선언의 서비스 항목(service.dataFlows: 방향, 분류, 보내는 곳과 받는 곳의 주소)에 적으면 다음 스캔에서 SBOM의 CycloneDX services[].data에 발행자 선언으로 표시되어 들어갑니다. 다른 도구가 만든 SBOM도 서비스에 serviceData가 있으면 충족으로 봅니다. 적어 둔 내용이 실제 배포 구성과 맞는지 확인합니다.",
         "docUrl": "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/SBOM-for-AI_minimum-elements.pdf?__blob=publicationFile&v=4"
       },
       "regulations": [
@@ -631,8 +660,8 @@
       "source": "na",
       "role": "system-producer",
       "reviewGuide": {
-        "how": "State what the system does with the data it receives — whether it is stored, passed to another component, or used for further training. Check this against the privacy notice you publish.",
-        "how_ko": "시스템이 받은 데이터를 어떻게 쓰는지 밝힙니다. 저장하는지, 다른 구성요소로 넘기는지, 추가 학습에 쓰는지입니다. 공개하는 개인정보 처리방침과 어긋나지 않는지 확인합니다.",
+        "how": "State what the system does with the data it receives: whether it is stored, passed to another component, or used for further training. In BomLens, write it as the description of each data flow of the declared service (service.dataFlows[].description); the next scan writes it to the SBOM, marked as the publisher's declaration. Check this against the privacy notice you publish.",
+        "how_ko": "시스템이 받은 데이터를 어떻게 쓰는지 밝힙니다. 저장하는지, 다른 구성요소로 넘기는지, 추가 학습에 쓰는지입니다. BomLens에서는 선언한 서비스의 데이터 흐름마다 설명(service.dataFlows[].description)으로 적으면 다음 스캔에서 SBOM에 발행자 선언으로 표시되어 들어갑니다. 공개하는 개인정보 처리방침과 어긋나지 않는지 확인합니다.",
         "docUrl": "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/SBOM-for-AI_minimum-elements.pdf?__blob=publicationFile&v=4"
       },
       "regulations": [
@@ -666,8 +695,8 @@
       "source": "na",
       "role": "system-producer",
       "reviewGuide": {
-        "how": "Describe the input and output the system accepts and produces — formats, size limits, and anything it refuses. A person confirms this because a model card lists modalities, not the system's actual interface.",
-        "how_ko": "시스템이 받는 입력과 내놓는 출력을 적습니다. 형식과 크기 제한, 받지 않는 입력까지 포함합니다. 모델 카드에는 처리 방식만 적히고 시스템의 실제 인터페이스는 드러나지 않아 사람이 확인해야 합니다.",
+        "how": "Describe the input and output the system accepts and produces: formats, size limits, and anything it refuses. In BomLens, declare the service's input and output kinds (service.inputModality, service.outputModality); the next scan records them on the service, marked as the publisher's declaration. A person confirms the rest, because a model card lists modalities, not the system's actual interface.",
+        "how_ko": "시스템이 받는 입력과 내놓는 출력을 적습니다. 형식과 크기 제한, 받지 않는 입력까지 포함합니다. BomLens에서는 서비스의 입력과 출력 종류(service.inputModality, service.outputModality)를 선언하면 다음 스캔에서 서비스에 발행자 선언으로 기록됩니다. 모델 카드에는 처리 방식만 적히고 시스템의 실제 인터페이스는 드러나지 않으므로 나머지는 사람이 확인합니다.",
         "docUrl": "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/SBOM-for-AI_minimum-elements.pdf?__blob=publicationFile&v=4"
       },
       "regulations": [
@@ -694,8 +723,8 @@
       "source": "na",
       "role": "system-producer",
       "reviewGuide": {
-        "how": "State the field the system is intended for and the uses that are out of scope. This is a decision, not a fact a tool can read, and regulators ask for it directly.",
-        "how_ko": "시스템을 어느 분야에 쓰려고 만들었는지, 쓰지 말아야 할 용도는 무엇인지 밝힙니다. 도구가 읽어낼 수 있는 사실이 아니라 판단이며, 규제에서 직접 요구하는 항목입니다.",
+        "how": "State the field the system is intended for and the uses that are out of scope. This is a decision, not a fact a tool can read, and regulators ask for it directly. In BomLens, declare the service's field and what it is for (service.domain, service.informationAboutApplication); the next scan records them on the service, marked as the publisher's declaration.",
+        "how_ko": "시스템을 어느 분야에 쓰려고 만들었는지, 쓰지 말아야 할 용도는 무엇인지 밝힙니다. 도구가 읽어낼 수 있는 사실이 아니라 판단이며, 규제에서 직접 요구하는 항목입니다. BomLens에서는 서비스의 적용 분야와 용도(service.domain, service.informationAboutApplication)를 선언하면 다음 스캔에서 서비스에 발행자 선언으로 기록됩니다.",
         "docUrl": "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/SBOM-for-AI_minimum-elements.pdf?__blob=publicationFile&v=4"
       },
       "regulations": [
@@ -1524,8 +1553,8 @@
       "label": "SBOM author",
       "label_ko": "SBOM 작성자",
       "required": false,
-      "status": "warn",
-      "detail": "not present in the SBOM",
+      "status": "pass",
+      "detail": "present",
       "missing": [],
       "evidence": [],
       "cluster": "cisa-metadata",
@@ -1544,7 +1573,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "SBOM에 없음"
+      "detail_ko": "있음"
     },
     {
       "id": "cisa-sbom-author-signature",
@@ -1559,8 +1588,8 @@
       "source": "declared",
       "role": "",
       "reviewGuide": {
-        "how": "A signature delivered beside the SBOM rather than inside it does not appear here, because this report reads one file. If the SBOM arrived with a detached signature, verify it against the sender's key before treating the contents as theirs, and record that you did. A signature carried inside the document is read automatically and this row will say so.",
-        "how_ko": "SBOM 안이 아니라 파일 옆에 따로 온 서명은 이 보고서에 나타나지 않습니다. 보고서가 파일 하나만 읽기 때문입니다. 분리 서명과 함께 받았다면 보낸 쪽의 키로 검증한 뒤 내용을 그쪽의 것으로 취급하고, 검증했다는 사실을 기록해 둡니다. 문서 안에 담긴 서명은 자동으로 읽히며 그 경우 이 행에 표시됩니다.",
+        "how": "A signature carried inside the document, or a detached one sitting next to the SBOM as <sbom-filename>.sig (cosign's own convention, e.g. from --sign), is detected automatically and this row will say so. A detached signature under a different name or location is not visible here, because this report only looks for that one convention. Verify it against the sender's key before treating the contents as theirs, and record that you did.",
+        "how_ko": "문서 안에 담긴 서명이나, cosign(예: --sign)이 SBOM 옆에 <SBOM 파일명>.sig로 남기는 분리 서명은 자동으로 인식되며 그 경우 이 행에 표시됩니다. 다른 이름이나 위치의 분리 서명은 이 보고서가 그 한 가지 관례만 찾기 때문에 나타나지 않습니다. 보낸 쪽의 키로 검증한 뒤 내용을 그쪽의 것으로 취급하고, 검증했다는 사실을 기록해 둡니다.",
         "docUrl": "https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom"
       },
       "regulations": [
@@ -2102,8 +2131,57 @@
         }
       ],
       "detail_ko": "사람 검토 필요 (자동 확인 불가)"
+    },
+    {
+      "id": "purl-namespace-os",
+      "label": "PURL namespace of rpm/deb/apk is a distribution id (advisory)",
+      "label_ko": "rpm/deb/apk PURL 네임스페이스가 배포판 식별자 (권고)",
+      "required": false,
+      "source": "na",
+      "naKind": "not-applicable",
+      "status": "pass",
+      "detail": "no rpm, deb or apk identifiers with a namespace",
+      "detail_ko": "네임스페이스를 가진 rpm, deb, apk 식별자 없음",
+      "missing": [],
+      "regulations": []
+    },
+    {
+      "id": "version-sanity",
+      "label": "Component version is a plain version string (advisory)",
+      "label_ko": "구성요소 버전이 정상적인 버전 문자열 (권고)",
+      "required": false,
+      "source": "auto",
+      "naKind": "",
+      "status": "pass",
+      "detail": "0 malformed version(s) (whitespace, \"key: value\" shape, control character or over 128 characters)",
+      "detail_ko": "비정상 버전 0개 (공백, \"키: 값\" 형태, 제어 문자 또는 128자 초과)",
+      "missing": [],
+      "regulations": []
+    },
+    {
+      "id": "purl-resolution",
+      "label": "PURL resolves in its repository (advisory)",
+      "required": false,
+      "source": "na",
+      "naKind": "not-applicable",
+      "status": "pass",
+      "detail": "repository lookup not run",
+      "missing": [],
+      "regulations": [],
+      "label_ko": "저장소에서 조회되는 PURL (권고)",
+      "detail_ko": "저장소 조회를 실행하지 않음"
     }
   ],
+  "pipelineStepsFailed": [],
+  "pipelineStepsFailedMore": 0,
+  "suggestions": [],
+  "softwareComponentCount": 2,
+  "emptyResult": false,
+  "licenseCoverage": {
+    "declared": 2,
+    "total": 2,
+    "pct": 100
+  },
   "regulatoryCrosswalk": {
     "disclaimer": "BomLens does not certify or determine compliance with the EU AI Act, the Korean AI Framework Act, the EU Cyber Resilience Act, or any other regulation. This crosswalk covers only the documentation elements an SBOM can carry; obligations that an SBOM cannot express — bias and fairness assessment, risk management, human oversight — are out of its scope and must be met through separate documents. It makes documentation gaps visible so a person can prepare; interpreting it against a specific product's legal obligations is a person's job.",
     "frameworks": [
@@ -2486,7 +2564,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-09-05T03:24:39+00:00",
+            "detail": "2026-12-21T23:38:39+00:00",
             "refs": [
               "Section 5.2.1"
             ]
@@ -2536,7 +2614,7 @@
             "label": "Transitive dependencies (graph edges)",
             "status": "pass",
             "source": "auto",
-            "detail": "2 edge(s)",
+            "detail": "2 edge(s), graph completeness unknown (no positive evidence found, not a defect)",
             "refs": [
               "Section 5.1; 5.2.2"
             ]
@@ -2618,17 +2696,17 @@
         "title": "US SBOM minimum elements",
         "source": "\"2026 Minimum Elements for a Software Bill of Materials (SBOM)\" v2.1 (2026-07-29), authored by CISA, NSA and FBI with fifteen international partners including Germany's BSI, Japan's METI and Korea's KISA",
         "total": 23,
-        "present": 15,
-        "gap": 4,
+        "present": 16,
+        "gap": 3,
         "review": 4,
         "failed": 0,
         "elements": [
           {
             "id": "cisa-sbom-author",
             "label": "SBOM author",
-            "status": "warn",
+            "status": "pass",
             "source": "declared",
-            "detail": "not present in the SBOM",
+            "detail": "present",
             "refs": [
               "SBOM Author"
             ]

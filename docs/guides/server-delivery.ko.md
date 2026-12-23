@@ -21,14 +21,16 @@ description: 서버의 SBOM을 만드는 방법. OS rootfs, 애플리케이션, 
 
 ## 공통 준비
 
-> **Windows**: 아래 명령은 macOS/Linux 기준입니다. `scan-sbom.bat`와 WSL2 사용법은 [시작 가이드](../start/first-scan.ko.md)를 참고하세요.
+> **Windows**: 아래 명령은 macOS/Linux 기준입니다. `bomlens.bat`와 WSL2 사용법은 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
 
 ```bash
-# Docker 20.10+ 필요. 스캐너 이미지를 한 번 받습니다.
-docker pull ghcr.io/sktelecom/bomlens:latest
+# Docker 20.10+ 필요. 스캐너 이미지는 첫 스캔이 릴리스에 맞는 것을 받습니다.
 
-# 스크립트 경로를 변수에 둡니다.
-SBOM=/path/to/bomlens/scripts/scan-sbom.sh
+# 스크립트 경로와, 모든 층의 산출물을 모을 공유 디렉터리를 변수에 둡니다
+# (각 층은 그 안에서도 자기만의 {project}_{version}/ 하위 폴더에 생깁니다 —
+# CLI 레퍼런스의 "산출물 위치" 참고).
+SBOM=/path/to/bomlens/scripts/bomlens.sh
+OUT=/path/to/server-sboms
 ```
 
 ## 1층 — OS 패키지
@@ -39,11 +41,13 @@ SBOM=/path/to/bomlens/scripts/scan-sbom.sh
 # rootfs 디렉터리를 대상으로:
 $SBOM --project mms-relay-os --version 6.10 \
   --target /path/to/server-rootfs \
+  --output-dir "$OUT" \
   --all --generate-only
 
 # 서버가 컨테이너 이미지로 패키징돼 있다면:
 $SBOM --project mms-relay-os --version 6.10 \
   --target mms-relay:6.10 \
+  --output-dir "$OUT" \
   --all --generate-only
 ```
 
@@ -55,7 +59,7 @@ $SBOM --project mms-relay-os --version 6.10 \
 
 ```bash
 cd /path/to/app-source
-$SBOM --project mms-relay-app --version 2.0.0 --all --generate-only
+$SBOM --project mms-relay-app --version 2.0.0 --output-dir "$OUT" --all --generate-only
 ```
 
 빌드를 먼저 하세요. 빌드나 설치 전 상태에서 스캔하면 전이 의존성이 해석되지 않습니다. 매니페스트가 없는 순수 CMake/Make 애플리케이션은 컴포넌트 목록이 희소해지므로, `--deep-license`로 자체 소스의 라이선스를 보강합니다.
@@ -69,6 +73,7 @@ $SBOM --project mms-relay-app --version 2.0.0 --all --generate-only
 ```bash
 $SBOM --project mms-relay-bin --version 2.0.0 \
   --target /path/to/delivered-binary \
+  --output-dir "$OUT" \
   --all --generate-only
 ```
 
@@ -79,7 +84,10 @@ $SBOM --project mms-relay-bin --version 2.0.0 \
 층별 SBOM과 정적 링크 SBOM을 그대로 둡니다. 합친 파일이 아니라 각 SBOM을 따로 확인해, 문제를 해당 위치에서 바로 잡습니다. 각 SBOM이 올바른 형식이고 컴포넌트가 실제 purl을 갖는지 봅니다.
 
 ```bash
-for bom in mms-relay-os_6.10_bom.json mms-relay-app_2.0.0_bom.json mms-relay-bin_2.0.0_bom.json; do
+cd "$OUT"
+for bom in mms-relay-os_6.10/mms-relay-os_6.10_bom.json \
+           mms-relay-app_2.0.0/mms-relay-app_2.0.0_bom.json \
+           mms-relay-bin_2.0.0/mms-relay-bin_2.0.0_bom.json; do
   echo "$bom: $(jq '.components | length' "$bom") 컴포넌트, \
 $(jq '[.components[] | select(.purl)] | length' "$bom") purl 보유"
 done
@@ -95,16 +103,23 @@ done
 
 <!-- runnable -->
 ```bash
+cd "$OUT"
 $SBOM --project mms-relay-server --version 1.0.0 \
-  --merge mms-relay-os_6.10_bom.json \
-          mms-relay-app_2.0.0_bom.json \
-          mms-relay-bin_2.0.0_bom.json \
+  --merge mms-relay-os_6.10/mms-relay-os_6.10_bom.json \
+          mms-relay-app_2.0.0/mms-relay-app_2.0.0_bom.json \
+          mms-relay-bin_2.0.0/mms-relay-bin_2.0.0_bom.json \
   --generate-only
 ```
 
-이 명령은 `mms-relay-server_1.0.0_bom.json`을 만들고, `metadata.component`를 서버 제품으로 설정하며, 병합된 컴포넌트 집합 위에 고지문과 위험분석보고서를 생성합니다. 각 컴포넌트에는 `bomlens:layer` 속성이 남으므로 층별로 걸러 볼 수 있습니다(`jq '.components[] | select(.properties[]?.value == "centos")'`).
+이 명령은 `mms-relay-server_1.0.0/mms-relay-server_1.0.0_bom.json`을 만들고, `metadata.component`를 서버 제품으로 설정하며, 병합된 컴포넌트 집합 위에 고지문과 오픈소스 위험 보고서를 생성합니다. 각 컴포넌트에는 그 층을 스캔할 때 쓴 `--project` 값이 `bomlens:layer` 속성으로 남으므로 층별로 걸러 볼 수 있습니다(`jq '.components[] | select(.properties[]?.value == "mms-relay-os")'`).
 
-병합본은 각 층의 `dependencies` 그래프를 보존합니다(ref 기준으로 엣지를 합침). 따라서 전이 의존성 정보가 그대로 남아 적합성 검증의 전이 의존성 항목을 통과합니다. 생태계가 달라 `bom-ref` 충돌은 드물고, 같은 ref는 dependsOn 목록을 합칩니다.
+병합본은 각 층의 `dependencies` 그래프를 보존합니다. 따라서 전이 의존성 정보가 그대로 남아 적합성 검증의 전이 의존성 항목을 통과합니다. 각 층의 루트 컴포넌트는 `bomlens:layerRoot` 표시와 함께 병합본에 남고, 제품 루트(`bomlens-root:<Project>@<Version>`)가 모든 층의 루트에 의존하므로 제품에서 각 층까지 그래프가 이어집니다. 같은 패키지가 두 층에 있으면 빠진 쪽의 엣지와 그 안에 든 하위 컴포넌트를 남은 쪽으로 옮기고, 어느 층에도 없는 컴포넌트를 가리키는 엣지는 지웁니다. 두 층이 서로 다른 컴포넌트에 같은 `bom-ref`를 쓰면 뒤에 넘긴 층의 ref를 새 값으로 바꾸고 그 층의 엣지도 함께 바꾸므로 층이 섞이지 않습니다.
+
+병합본에는 컴포넌트와 `dependencies`(`provides` 포함) 외에 `services`와 `compositions`도 들어갑니다. `compositions`에서 층끼리 내용이 다른 항목과 제품 자체는 `unknown`으로 적습니다. 컴포넌트를 지정하지 않고 층 SBOM 문서 전체에 대해 적은 내용은 옮기지 않습니다. 층 SBOM의 나머지 항목인 `vulnerabilities`, `annotations`, `formulation`, `declarations`, `definitions`와 문서 자체의 메타데이터, 외부 참조, 서명은 옮기지 않습니다. 같은 패키지의 라이선스나 CPE 같은 다른 필드가 층마다 다르면 먼저 넘긴 층의 값이 남습니다. 이런 정보가 필요하면 층별 SBOM을 함께 보관하세요.
+
+제품이 애플리케이션이 아니라 장비라면 `--merge-type device`(또는 `firmware`, `operating-system`)를 붙입니다.
+
+병합본은 사용자가 넘긴 파일을 합친 것이므로, 제출 프로필이 자체 개발 구성요소를 PURL 항목에서 빼 주는 예외(같은 스캔에서 선언 파일로 추가한 구성요소에만 적용)는 병합본으로 이어지지 않습니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
 
 ## 서버 SBOM이 불완전해지는 경우
 
@@ -115,8 +130,8 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 ## 웹 UI 사용
 
-OS층과 애플리케이션층은 웹 UI(`$SBOM --ui`)에서도 실행할 수 있습니다. UI를 실행한 폴더 하위에 rootfs를 두고 **디렉터리 경로** 입력을 쓰거나, 컨테이너 이미지를 **Docker 이미지** 입력으로 스캔합니다. 실행 폴더 밖 경로는 안전을 위해 거부되는데, 다른 위치에 있는 rootfs를 스캔하려면 `--ui --mount <dir>`로 UI를 실행하세요. 마운트한 폴더가 디렉터리 경로 입력의 읽기 전용 선택지로 나타납니다. `--mount /`를 쓰면 실행 중인 호스트 OS 자체도 같은 방식으로 스캔할 수 있습니다(`/proc`, `/sys` 같은 시스템 경로는 자동으로 제외되고, 결과는 그대로 실행 폴더에 저장됩니다). 정적 링크층과 선택적 병합은 CLI에서 다루는 것이 가장 직접적입니다.
+OS층과 애플리케이션층은 웹 UI(`$SBOM --ui`)에서도 실행할 수 있습니다. UI를 실행한 폴더 하위에 rootfs를 두고 **폴더 선택** 입력을 쓰거나, 컨테이너 이미지를 **Docker 이미지** 입력으로 스캔합니다. 실행 폴더 밖 경로는 안전을 위해 거부되는데, 다른 위치에 있는 rootfs를 스캔하려면 `--ui --mount <dir>`로 UI를 실행하세요. 마운트한 폴더가 디렉터리 경로 입력의 읽기 전용 선택지로 나타납니다. `--mount /`를 쓰면 실행 중인 호스트 OS 자체도 같은 방식으로 스캔할 수 있습니다(`/proc`, `/sys` 같은 시스템 경로는 자동으로 제외되고, 결과는 그대로 실행 폴더에 저장됩니다). 정적 링크층과 선택적 병합은 CLI에서 다루는 것이 가장 직접적입니다.
 
 ---
 
-> **관련**: [입력 시나리오](by-input.md) | [펌웨어 분석](firmware.md) | [받은 SBOM 검증](supplier-sbom.md) | [CLI 레퍼런스](../reference/cli.md)
+> **관련**: [입력 시나리오](by-input.ko.md) | [펌웨어 분석](firmware.ko.md) | [받은 SBOM 검증](supplier-sbom.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md)

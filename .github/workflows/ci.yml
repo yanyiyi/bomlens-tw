@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [ main ]
   pull_request:
     branches: [ main ]
     # The three defaults must be listed explicitly: naming any type replaces
@@ -37,11 +35,10 @@ permissions:
 
 # One CI run per ref. Pushing again to a branch supersedes the run still queued
 # behind it, which on a single runner would otherwise hold the queue for its
-# full length. Pushes to main are never cancelled: they carry the image publish
-# and the baseline commits.
+# full length.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 # Runner selection. Every job reads its labels from a repository variable and
 # falls back to the self-hosted labels when the variable is unset, which is the
@@ -53,17 +50,31 @@ jobs:
   test:
     name: Integration Tests
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
-    
+    timeout-minutes: 45
+    needs: [changes]
+    # A reseed dispatch runs only the reseed job it asks for. A docs-only pull
+    # request skips it: the scanner integration suite exercises nothing such a
+    # change touches, and the docs/tool drift checks run in doc-coverage.
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.code != 'false')
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       
       - name: Grant script permissions
         run: |
-          chmod +x scripts/scan-sbom.sh
+          chmod +x scripts/bomlens.sh
           chmod +x tests/test-scan.sh
       
       - name: Run integration tests
@@ -77,7 +88,11 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-logs
-          path: tests/test-workspace/failed-tests-logs/
+          # The kept cdxgen logs (credentials in URLs masked) say why a
+          # dependency step failed.
+          path: |
+            tests/test-workspace/failed-tests-logs/
+            tests/test-workspace/**/*_cdxgen.log
           retention-days: 7
       
       - name: Upload generated SBOMs
@@ -92,10 +107,27 @@ jobs:
   lint:
     name: Lint Scripts
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
-    
+    timeout-minutes: 15
+    needs: [changes]
+    # Skipped on a pull request that touches nothing but docs, unless one of
+    # the scripts that check docs changed (see the changes job). Dispatch
+    # always runs it (except a reseed dispatch). Compared against 'false'
+    # rather than 'true' so a classifier failure runs the job instead of
+    # skipping it unnoticed.
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.code != 'false' ||
+        needs.changes.outputs.shell != 'false')
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       
       - name: Install ShellCheck
         run: |
@@ -124,7 +156,7 @@ jobs:
       - name: Install hadolint
         env:
           # renovate: datasource=github-releases depName=hadolint/hadolint
-          HADOLINT_VERSION: v2.15.0
+          HADOLINT_VERSION: v2.15.1
         run: |
           curl -sSfL "https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-Linux-x86_64" -o /tmp/hadolint
           sudo install -m 0755 /tmp/hadolint /usr/local/bin/hadolint
@@ -138,11 +170,17 @@ jobs:
   secrets:
     name: Secret Scan
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 10
+    if: >-
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true'))
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           # gitleaks walks a commit range, so both ends of it have to be here.
           fetch-depth: 0
 
@@ -181,46 +219,83 @@ jobs:
           gitleaks git --log-opts="$range" --redact --no-banner
 
   contract:
-    name: No-Docker Contract Tests
+    name: No-Docker Contract Tests (${{ matrix.os }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # The whole of tests/test-windows.sh takes 17 to 20 minutes on Windows
+        # and about 7 on Linux, so the Windows run is split into four shards
+        # (TEST_SHARD, see tests/lib/test-shard.sh) and the Linux run stays
+        # whole. tests/check-test-shards.sh checks the shards listed here
+        # cover every section.
+        include:
+          - os: ubuntu-latest
+            shard: ""
+          - os: windows-latest
+            shard: "1/4"
+          - os: windows-latest
+            shard: "2/4"
+          - os: windows-latest
+            shard: "3/4"
+          - os: windows-latest
+            shard: "4/4"
     runs-on: ${{ matrix.os == 'windows-latest'
       && fromJSON(vars.CI_WINDOWS_RUNNER || '["self-hosted","windows","bomlens-win"]')
       || fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 20
+    needs: [changes]
+    # Skipped on a pull request that touches nothing but docs (see the
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared
+    # against 'false' rather than 'true' so a classifier failure runs the
+    # job instead of skipping it unnoticed.
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.code != 'false')
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      # Exercises scan-sbom.sh orchestration (arg parsing, language detection,
+      # Exercises bomlens.sh orchestration (arg parsing, language detection,
       # image selection, mode routing, zip/git ingestion) with a stub docker —
       # no daemon, no scanner image. On windows-latest this runs under the
       # runner's Git Bash (MSYS2), guarding the actual Windows CLI path.
       - name: Run no-Docker orchestration tests
         shell: bash
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
         run: bash tests/test-windows.sh
 
       # The .bat entry points a Windows user actually runs (double-click,
       # cmd) are a separate layer — cmd.exe parsing, Git Bash discovery,
       # PATHEXT resolution — that the bash suite above bypasses. Execute
-      # them for real under cmd.exe with a stub docker.exe on PATH.
+      # them for real under cmd.exe with a stub docker.exe on PATH. Once, on
+      # the shard with the shortest part of the bash suite.
       - name: Run .bat wrapper contract tests
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.shard == '3/4'
         shell: pwsh
         run: ./tests/test-bat-contract.ps1
 
   desktop-linux:
     name: Desktop boot tests (linux)
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 20
     needs: [changes]
     # Skipped on a pull request that touches none of this job's paths (see the
-    # changes job). Pushes to main and dispatch always run it. Compared against
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared against
     # 'false' rather than 'true' so a classifier failure runs the job instead of
     # skipping it unnoticed.
     if: >-
-      !cancelled() && (
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
         github.event_name != 'pull_request' ||
         needs.changes.outputs.desktop != 'false')
     defaults:
@@ -229,6 +304,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -248,23 +325,169 @@ jobs:
       - name: Boot smoke + recovery e2e (xvfb)
         run: xvfb-run --auto-servernum npm run test:smoke
 
-  postprocess:
-    name: Post-process Unit and Sync Tests
+  # The post-process suites run as three jobs side by side: the long
+  # tests/test-postprocess.sh in shards, the engine contract on its own, and
+  # every other suite in postprocess below.
+  postprocess-unit:
+    name: Post-process Unit Tests (shard ${{ matrix.shard }})
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 20
+    needs: [changes]
+    # Gated like postprocess below.
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.code != 'false')
+    strategy:
+      fail-fast: false
+      matrix:
+        # TEST_SHARD, see tests/lib/test-shard.sh. tests/check-test-shards.sh
+        # (in postprocess) checks these cover every section.
+        shard: ["1/3", "2/3", "3/3"]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       # No Docker: drives the jq/bash post-processing scripts against regression
       # fixtures (byte-stable venv pinning, null components, metadata stamping,
       # NOTICE dedupe) and keeps the example set in sync with the guide and
       # test-all.sh. Guards the verification-report defects B-1..B-6 cheaply.
       - name: Post-process unit tests
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
         run: bash tests/test-postprocess.sh
+
+  engine-contract:
+    name: Engine Contract Tests
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 20
+    needs: [changes]
+    # Gated like postprocess below.
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.code != 'false')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # syft for the engine contract's stage 2 fallback cases (the test fails
+      # in CI rather than skip when it is missing). The version pinned in
+      # docker/Dockerfile, checked against the release's checksum list, into
+      # the job's own temp dir, so the self-hosted runner's system is left as
+      # it was.
+      - name: Install syft (pinned release tarball)
+        run: |
+          SYFT_VERSION=$(grep -oP 'ARG SYFT_VERSION=\K\S+' docker/Dockerfile)
+          ver="${SYFT_VERSION#v}"
+          mkdir -p "$RUNNER_TEMP/syft-bin"
+          base="https://github.com/anchore/syft/releases/download/${SYFT_VERSION}"
+          tgz="syft_${ver}_linux_amd64.tar.gz"
+          curl -sSfL "$base/$tgz" -o "$RUNNER_TEMP/$tgz"
+          # The release's own checksum list, the same check syft's install.sh
+          # makes for the image build: a tarball that does not match stops here.
+          curl -sSfL "$base/syft_${ver}_checksums.txt" -o "$RUNNER_TEMP/syft_checksums.txt"
+          ( cd "$RUNNER_TEMP" && grep " ${tgz}\$" syft_checksums.txt | sha256sum -c - )
+          tar -C "$RUNNER_TEMP/syft-bin" -xzf "$RUNNER_TEMP/$tgz" syft
+          echo "$RUNNER_TEMP/syft-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/syft-bin/syft" version
+
+      # The engine contract: bomlens-result.json from entrypoint.sh run against
+      # this checkout's docker/lib, with Trivy stubbed (success, injected
+      # failure, early exit), validated against schemas/engine-result-1.json;
+      # the execution plan (MODE=PLAN) and the stage 2 fallback.
+      # BOMLENS_CDX_SCHEMA=1 runs the CycloneDX 1.6 and 1.7 schema check of the
+      # --spec-version SBOMs here, with the same pinned CLI as the AI SBOM tests.
+      - name: Engine contract tests
+        env:
+          BOMLENS_CDX_SCHEMA: "1"
+        run: bash tests/test-engine-contract.sh
+
+  postprocess:
+    name: Unit and Sync Tests
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 30
+    needs: [changes]
+    # Skipped on a pull request that touches nothing but docs (see the
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared
+    # against 'false' rather than 'true' so a classifier failure runs the
+    # job instead of skipping it unnoticed.
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.code != 'false')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # No Docker, no test run: the shards of the sharded suites (the matrices
+      # of postprocess-unit and contract, and ui) together cover each of them.
+      - name: Test shard coverage
+        run: bash tests/check-test-shards.sh
 
       - name: Merge-mode unit tests
         run: bash tests/test-merge.sh
+
+      # No Docker: the AI usage merge build-prep.sh runs in the cdxgen
+      # container, against recorded cdxgen output, and the reports that must
+      # leave those items out.
+      - name: AI usage unit tests
+        run: bash tests/test-ai-usage.sh
+
+      # No Docker, no network: a project's installed Python environment read
+      # when the package index cannot be used (hand-written dist-info folders).
+      - name: Installed Python environment tests
+        run: bash tests/test-python-venv.sh
+
+      # No Docker, no network: AI BOMs written by other tools (k8s-aibom,
+      # AIsbom, Cisco AI BOM, AIBoMGen CLI) through the G7 check.
+      - name: External AI BOM tests
+        run: bash tests/test-external-aibom.sh
+
+      # No Docker, no network: the Go vulnerability database match against a
+      # fixture export, its merge into the security report, and the go-vulndb
+      # step in the result manifest.
+      - name: Go vulnerability database unit tests
+        run: bash tests/test-go-vulndb.sh
+
+      # syft for the suites below that use it when it is there (declared
+      # components, ecosystem resolution). The version pinned in
+      # docker/Dockerfile, checked against the release's checksum list, into
+      # the job's own temp dir, so the self-hosted runner's system is left as
+      # it was.
+      - name: Install syft (pinned release tarball)
+        run: |
+          SYFT_VERSION=$(grep -oP 'ARG SYFT_VERSION=\K\S+' docker/Dockerfile)
+          ver="${SYFT_VERSION#v}"
+          mkdir -p "$RUNNER_TEMP/syft-bin"
+          base="https://github.com/anchore/syft/releases/download/${SYFT_VERSION}"
+          tgz="syft_${ver}_linux_amd64.tar.gz"
+          curl -sSfL "$base/$tgz" -o "$RUNNER_TEMP/$tgz"
+          # The release's own checksum list, the same check syft's install.sh
+          # makes for the image build: a tarball that does not match stops here.
+          curl -sSfL "$base/syft_${ver}_checksums.txt" -o "$RUNNER_TEMP/syft_checksums.txt"
+          ( cd "$RUNNER_TEMP" && grep " ${tgz}\$" syft_checksums.txt | sha256sum -c - )
+          tar -C "$RUNNER_TEMP/syft-bin" -xzf "$RUNNER_TEMP/$tgz" syft
+          echo "$RUNNER_TEMP/syft-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/syft-bin/syft" version
 
       # No Docker: checks that an archive is routed by what it holds, not by its
       # extension. A root filesystem or a `docker save` tar scanned as source
@@ -272,11 +495,51 @@ jobs:
       - name: Input routing unit tests
         run: bash tests/test-input-routing.sh
 
+      # No Docker (a fake docker answers): exit codes and output streams of the CLI.
+      - name: CLI conventions tests
+        run: bash tests/test-cli-conventions.sh
+
+      # No Docker: credentials in logs, console output and the SBOM are masked.
+      - name: Credential masking tests
+        run: bash tests/test-credential-masking.sh
+
+      # No Docker (a fake docker answers): bash 3.2 syntax guards, the folders a
+      # failed run removes, the long-scan progress line, a dot-named Gradle root,
+      # the Xcode-held Package.resolved and check-setup's own-UI port.
+      - name: CLI portability tests
+        run: bash tests/test-cli-portability.sh
+
+      # No Docker (a fake docker answers): the image size notes, the free-disk
+      # check that stops a scan before a download, and check-setup's image list.
+      - name: Disk check tests
+        run: bash tests/test-disk-check.sh
+
       # No Docker: guards the firmware unpack fallback chain and the component
       # merge. An identification that found nothing must report nothing, rather
       # than shipping cve-bin-tool's directory-name placeholder as a component.
       - name: Firmware unpack unit tests
         run: bash tests/test-firmware-unpack.sh
+
+      # No Docker: guards the binary knowledge base layer. A version is written only
+      # when one release fits, the newest release the base has is marked (a version
+      # newer than the base comes back as that release), shared code is credited to
+      # the component it came from, and ELF files of every class and byte order read.
+      - name: Binary knowledge base unit tests
+        run: bash tests/test-binary-kb.sh
+
+      # No Docker: class fingerprints of jars written by the test, the database
+      # built from them, the reader's rules, and that no vulnerability matcher
+      # is given what they find.
+      - name: Java class fingerprint unit tests
+        run: bash tests/test-java-fingerprint.sh
+
+      # No Docker: guards the source match review. Matches are grouped by source and tiered, a
+      # decision needs its reason and goes stale when the matched files change, and nothing that
+      # still needs a decision is dropped from the SBOM.
+      - name: Source match review unit tests
+        run: |
+          bash tests/test-snippet-review.sh
+          bash tests/test-snippet-versions.sh
 
       # No Docker (docker itself is stubbed): guards SBOM_PULL/ensure_image_fresh.
       # `docker run` only auto-pulls a MISSING image, so a once-pulled :latest
@@ -284,11 +547,95 @@ jobs:
       - name: Image freshness unit tests
         run: bash tests/test-image-refresh.sh
 
+      # No Docker (docker itself is stubbed): guards
+      # verify-release.sh's check_secondary_image(), the release-gate step
+      # that confirms the firmware/aibom/deep-cve images are pullable.
+      - name: Release verification unit tests
+        run: bash tests/test-verify-release.sh
+
       - name: Output regression snapshots
         run: bash tests/test-snapshot.sh
 
+      # BOMLENS_CDX_SCHEMA=1 makes the CycloneDX 1.7 schema check run here
+      # (scripts/check-cdx-schema.sh fetches the pinned CLI and verifies its
+      # checksum) instead of being skipped when the CLI is not installed.
       - name: AI SBOM post-process tests
+        env:
+          BOMLENS_CDX_SCHEMA: "1"
         run: bash tests/test-aibom.sh
+
+      # The SPDX 3.0.1 AI document: what is filled from the scan, from a rule or
+      # from the publisher's declaration, what stays a draft, and that the
+      # mapping only names properties and values SPDX 3.0.1 defines.
+      - name: SPDX 3.0.1 AI document tests
+        run: bash tests/test-spdx3-ai.sh
+
+      # The declared AI service and model values written to the CycloneDX SBOM
+      # (services[], dependencies, standard claims, the model's regulatory
+      # properties and input/output formats): idempotent, byte-stable, valid
+      # CycloneDX 1.7, and read by the G7 system-level checks.
+      - name: Declared service tests
+        env:
+          BOMLENS_CDX_SCHEMA: "1"
+        run: bash tests/test-declared-service.sh
+
+      # No Docker: the declaration file of a source scan (--components, or
+      # sbom-declared.cdx.json at the scan target root). Declared components
+      # reach the SBOM with the hashes and file properties of their build
+      # outputs, the graph reaches them from the product, each refusal rule
+      # stops the run, and the result is valid CycloneDX 1.6.
+      - name: Declared components tests
+        env:
+          BOMLENS_CDX_SCHEMA: "1"
+        run: bash tests/test-declared-components.sh
+
+      # No Docker: how an Android Gradle project is read around the build. The
+      # highest compileSdk across build files, build-logic and the version
+      # catalog, the libraries a catalog declares, the warning for a Gradle
+      # wrapper that cannot run on Java 21, and the Isolated Projects handling.
+      - name: Android Gradle resolution tests
+        run: bash tests/test-android-gradle-resolution.sh
+
+      # No Docker: the user's Gradle cache in a source scan (the mounts, the
+      # read-only dependency cache, --offline only when no repository answers,
+      # the wrapper's Gradle offline) and unresolved Gradle entries recorded as
+      # a failed step.
+      - name: Gradle user cache tests
+        run: bash tests/test-gradle-user-cache.sh
+
+      # No Docker: a Node.js tree installed with no lock file committed reads
+      # the lock npm or pnpm wrote under node_modules, and leaves nothing behind.
+      - name: Node.js installed lock tests
+        run: bash tests/test-node-installed-lock.sh
+
+      # No Docker: how npm, Ruby, PHP and .NET sources are read. The one npm
+      # dependency that cannot be fetched, a Gemfile optional group, a vendored
+      # package-lock.json and the .NET base assemblies.
+      - name: Ecosystem resolution tests
+        run: bash tests/test-ecosystem-resolution.sh
+
+      # No Docker: an Xcode project or Swift package below the root is Swift,
+      # and build-prep.sh drops SWIFT_SIGNING_KEY and limits the Swift run.
+      - name: Swift detection tests
+        run: bash tests/test-swift-detect.sh
+
+      # No Docker: the build tool chosen for a folder with both pom.xml and
+      # build.gradle, and license exceptions written as WITH.
+      - name: Java build tool and license exception tests
+        run: bash tests/test-java-build-tool.sh
+
+      # No Docker: a scan whose declared dependencies were all left out as
+      # development-only is reported as partial with its own reason.
+      - name: Empty-after-exclusion completeness tests
+        run: bash tests/test-empty-excluded.sh
+
+      # No Docker (Trivy stubbed): a fixed matrix of SBOMs through the report
+      # generators. An incomplete result never reads "No known vulnerabilities
+      # found", and the grade and reasons are the same in every report, the
+      # summary file and what the web server reads. Also proves the check fails
+      # on a copy of docker/lib with completeness marking switched off.
+      - name: Input matrix report tests
+        run: bash tests/test-journey-matrix.sh
 
       # No Docker: reads model files built on the spot (GGUF, safetensors, torch
       # archive, pickle, npz) and asserts the header facts that end up in the
@@ -300,6 +647,20 @@ jobs:
         run: |
           pip install --quiet "picklescan==1.0.5"
           bash tests/test-modelfile.sh
+
+      # No Docker: matches machine-learning-model components across two
+      # CycloneDX documents (HuggingFace id / purl name / plain name) and
+      # asserts what a matched pair's escalation/license/hash comparison
+      # reports, including the two exit-1 tool-error cases.
+      - name: Model diff/drift tests
+        run: bash tests/test-diff.sh
+
+      # No Docker: --verify-weights (MODE=AIBOM opt-in). huggingface_hub is
+      # stubbed so no test makes a real HTTP call; picklescan is already
+      # installed from the previous step, so the worst-wins rollup across
+      # multiple downloaded weight files is exercised for real here too.
+      - name: AI-model weight verification tests
+        run: bash tests/test-verify-weights.sh
 
       - name: Vendored-OSS adversarial tests
         run: bash tests/test-vendored-adversarial.sh
@@ -321,12 +682,6 @@ jobs:
       - name: Web UI server contract tests (upload round-trip)
         run: bash tests/test-web-ui.sh
 
-      - name: Examples / docs / test-all.sh sync check
-        run: bash tests/check-examples-sync.sh
-
-      - name: Docs / tool drift check (flags, env vars, image names, download, output dir)
-        run: bash tests/check-docs-drift.sh
-
       - name: License files shipped in the image match the repository root
         run: bash tests/check-notice-sync.sh
 
@@ -343,6 +698,11 @@ jobs:
       - name: UX heuristics
         run: bash scripts/check-ux-heuristics.sh
 
+      # A Windows clone (core.autocrlf=true) must get LF for everything the
+      # image and Git Bash read; only .bat and .ps1 are CRLF.
+      - name: Line endings
+        run: bash scripts/check-line-endings.sh
+
   # PR-only path detection for the path-filtered heavy jobs below. Plain git
   # diff against the PR base (no third-party action): base.sha is the base at
   # sync time and HEAD is the virtual merge commit of base + head, so
@@ -350,6 +710,7 @@ jobs:
   changes:
     name: Detect changed paths
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 10
     if: github.event_name == 'pull_request'
     outputs:
       web: ${{ steps.filter.outputs.web }}
@@ -357,9 +718,14 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       examples: ${{ steps.filter.outputs.examples }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      code: ${{ steps.filter.outputs.code }}
+      shell: ${{ steps.filter.outputs.shell }}
+      reports: ${{ steps.filter.outputs.reports }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Classify changed paths
         id: filter
@@ -381,35 +747,57 @@ jobs:
             fi
           }
 
-          emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|scripts/scan-sbom\.sh|tests/test-web-e2e\.sh|\.github/workflows/heavy-e2e\.yml)'
-          emit frontend '^docker/web/frontend/'
-          emit docs     '(\.md$|^docs/|^mkdocs\.yml$|^\.github/markdown-link-check-config\.json$)'
+          emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|scripts/bomlens\.sh|tests/test-web-e2e\.sh|\.github/workflows/heavy-e2e\.yml)'
+          emit frontend '^(docker/web/frontend/|docker/shared/|docker/entrypoint\.sh$|docker/lib/(build-prep|scan-firmware)\.sh$|docker/lib/snippet-review\.py$)'
+          emit docs     '(\.md$|^docs/|^docs-site/|^\.github/markdown-link-check-config\.json$|^scripts/check-doc-ci-examples\.sh$)'
           emit examples '^examples/'
           emit desktop  '^(electron/|docker/web/server\.py$)'
+          emit shell    '\.sh$'
+          emit reports  '^(docker/lib/(generate-risk-report|generate-notice|scan-security|validate-sbom|report-common)\.sh$|docker/lib/i18n/|docker/shared/|tests/(test-report-contrast\.sh|report-contrast/|fixtures/report-contrast/)|docker/web/frontend/package-lock\.json$)'
+
+          # True when at least one changed file lies outside the docs surface:
+          # the docs paths above plus the scripts that check docs (the
+          # doc-coverage job runs them on every event). This is the negation
+          # of a docs match, not another membership test, so it cannot go
+          # through emit(): that helper answers "does anything match", and
+          # this needs "does everything match". Gates contract and the
+          # post-process jobs and the integration tests (`test`) so a docs-only PR
+          # is not queued behind the scanner/CLI-script suites, none of which
+          # can exercise anything it touched; lint also runs when a shell
+          # script changed, so a doc check script is still linted. `secrets`
+          # and doc-coverage stay unconditional: doc-coverage also runs the docs/tool drift
+          # checks (check-docs-drift.sh, check-examples-sync.sh) that verify
+          # docs content against the code, which is exactly what a docs-only
+          # change must not skip, and a secrets scan should never depend on
+          # which files changed.
+          docs_surface='(\.md$|^docs/|^docs-site/|^\.github/markdown-link-check-config\.json$|^scripts/check-doc-[^/]*\.sh$|^tests/check-docs-drift\.sh$|^scripts/ko-style/)'
+          if echo "$changed" | grep -qvE "$docs_surface"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
 
   # The three heavy suites live in the reusable heavy-e2e.yml (shared with the
   # nightly full run, so the step definitions cannot drift). Gating:
-  #   - web-e2e: main pushes, dispatch, AND pull requests that touch the web
-  #     stack (docker/web/**, image entry, its own harness) — the layer where a
-  #     PR regression is most user-visible and the always-on contract suite
-  #     cannot see container wiring. Kept on every push deliberately, unlike
-  #     the other two below: it is cheap (~1 minute) and the one layer other
-  #     pushes cannot exercise incidentally.
+  #   - web-e2e: heavy dispatch AND pull requests that touch the web stack
+  #     (docker/web/**, image entry, its own harness), the layer where a PR
+  #     regression is most user-visible and the always-on contract suite
+  #     cannot see container wiring. It is cheap (~1 minute).
   #   - full-e2e / docs-walkthrough: dispatch only, plus PRs that opt in with
   #     the run-heavy-e2e label (e.g. a risky scanner or docs change).
   #     Renovate applies that label to every tool-pin bump (renovate.json
   #     manages only the scanner tool ARGs / cdxgen images), so a version bump
   #     that quietly shrinks the SBOM is caught by the component-count checks
-  #     in full-e2e instead of merging on the default checks alone. Not on
-  #     main pushes: nightly.yml already runs both, over ALL bundled examples
-  #     for full-e2e, so the daily floor is unchanged while a merge no longer
-  #     queues behind them on the single runner.
+  #     in full-e2e instead of merging on the default checks alone.
+  #     nightly.yml runs both daily, over ALL bundled examples for full-e2e.
   web-e2e:
     name: Web UI E2E
     needs: [changes]
     if: >-
-      !cancelled() && (
-        github.event_name == 'push' ||
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
         (github.event_name == 'workflow_dispatch' && github.event.inputs.heavy == 'true') ||
         (github.event_name == 'pull_request' && needs.changes.outputs.web == 'true'))
     uses: ./.github/workflows/heavy-e2e.yml
@@ -421,9 +809,12 @@ jobs:
   full-e2e:
     name: Full CLI E2E
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.heavy == 'true') ||
-      (github.event_name == 'pull_request' &&
-       contains(github.event.pull_request.labels.*.name, 'run-heavy-e2e'))
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.heavy == 'true') ||
+        (github.event_name == 'pull_request' &&
+         contains(github.event.pull_request.labels.*.name, 'run-heavy-e2e')))
     uses: ./.github/workflows/heavy-e2e.yml
     with:
       suites: full-e2e
@@ -436,9 +827,12 @@ jobs:
   docs-walkthrough:
     name: Docs Walkthrough
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.heavy == 'true') ||
-      (github.event_name == 'pull_request' &&
-       contains(github.event.pull_request.labels.*.name, 'run-heavy-e2e'))
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.heavy == 'true') ||
+        (github.event_name == 'pull_request' &&
+         contains(github.event.pull_request.labels.*.name, 'run-heavy-e2e')))
     uses: ./.github/workflows/heavy-e2e.yml
     with:
       suites: docs-walkthrough
@@ -446,18 +840,24 @@ jobs:
   validate-docs:
     name: Validate Documentation
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 15
     needs: [changes]
     # Skipped on a pull request that touches none of this job's paths (see the
-    # changes job). Pushes to main and dispatch always run it. Compared against
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared against
     # 'false' rather than 'true' so a classifier failure runs the job instead of
     # skipping it unnoticed.
     if: >-
-      !cancelled() && (
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
         github.event_name != 'pull_request' ||
         needs.changes.outputs.docs != 'false')
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       
       - name: Check required documentation
         run: |
@@ -476,16 +876,7 @@ jobs:
             echo "⚠️ docs/ directory not found - skipping doc checks"
             exit 0
           fi
-          
-          # User documentation (if exists)
-          for doc in getting-started.md usage-guide.md examples-guide.md; do
-            if [ -f "docs/$doc" ]; then
-              echo "✓ docs/$doc found"
-            else
-              echo "⚠️ docs/$doc not found (optional)"
-            fi
-          done
-          
+
           # Docker documentation
           if [ -f docker/README.md ]; then
             echo "✓ docker/README.md found"
@@ -496,10 +887,32 @@ jobs:
           echo ""
           echo "✅ Documentation check completed"
       
+      # The CI/CD guide's pipeline examples are copied into users' pipelines as
+      # they are: actionlint checks the GitHub Actions ones, and each GitLab one
+      # must parse and name stages GitLab accepts (scripts/check-doc-ci-examples.sh,
+      # which reads YAML with the runner's python3 PyYAML).
+      - name: Check the CI/CD guide examples
+        env:
+          ACTIONLINT_VERSION: 1.7.7
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 sum=023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757 ;;
+            aarch64|arm64) arch=arm64 sum=401942f9c24ed71e4fe71b76c7d638f66d8633575c4016efd2977ce7c28317d0 ;;
+            *) echo "no actionlint build for $(uname -m)"; exit 1 ;;
+          esac
+          tgz="actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tgz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tgz"
+          echo "$sum  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP/actionlint" actionlint
+          PATH="$RUNNER_TEMP/actionlint:$PATH" bash scripts/check-doc-ci-examples.sh
+
       # Advisory by design: this step checks EXTERNAL links, which fail for
       # reasons outside the repo (rate limits, transient outages), so it must
       # not block merges. Internal links are hard-gated separately by
-      # scripts/check-doc-links.sh (doc-coverage job) and `mkdocs build --strict`.
+      # scripts/check-doc-links.sh (doc-coverage job) and the built-site link check
+      # in docs.yml.
       - name: Check Markdown links
         uses: gaurav-nelson/github-action-markdown-link-check@5c5dfc0ac2e225883c0e5f03a85311ec2830d368 # v1
         with:
@@ -510,13 +923,17 @@ jobs:
   validate-examples:
     name: Validate Examples
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 45
     needs: [changes]
     # Skipped on a pull request that touches none of this job's paths (see the
-    # changes job). Pushes to main and dispatch always run it. Compared against
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared against
     # 'false' rather than 'true' so a classifier failure runs the job instead of
     # skipping it unnoticed.
     if: >-
-      !cancelled() && (
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
         github.event_name != 'pull_request' ||
         needs.changes.outputs.examples != 'false')
     strategy:
@@ -527,6 +944,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       
       - name: Validate ${{ matrix.example }} structure
         run: |
@@ -633,23 +1052,36 @@ jobs:
           echo "✅ ${{ matrix.example }} validation passed"
   
   ui:
-    name: UI Tests (Playwright)
+    name: UI Tests (Playwright, shard ${{ matrix.shard }})
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 30
     needs: [changes]
     # Skipped on a pull request that touches none of this job's paths (see the
-    # changes job). Pushes to main and dispatch always run it. Compared against
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared against
     # 'false' rather than 'true' so a classifier failure runs the job instead of
     # skipping it unnoticed.
     if: >-
-      !cancelled() && (
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
         github.event_name != 'pull_request' ||
         needs.changes.outputs.frontend != 'false')
+    # The Playwright suite runs in two shards side by side (--shard). The
+    # gates before it run once, in the first shard; the list reporter needs no
+    # merging, and the Vitest coverage thresholds are not part of the shards.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     defaults:
       run:
         working-directory: docker/web/frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -657,26 +1089,74 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Type check
+        if: matrix.shard == '1/2'
         run: npm run typecheck
       - name: Token lint (no hardcoded colours)
+        if: matrix.shard == '1/2'
         run: npm run token:lint
+      - name: Token contrast (text 4.5:1, fills 3:1)
+        if: matrix.shard == '1/2'
+        run: npm run token:contrast
+      - name: Shared tokens CSS in sync with src/index.css
+        if: matrix.shard == '1/2'
+        run: npm run tokens:check
       - name: i18n coverage (en ≡ ko ≡ zh-TW)
+        if: matrix.shard == '1/2'
         run: npm run i18n:check
       - name: Lib test gate (every src/lib module has a unit test)
+        if: matrix.shard == '1/2'
         run: npm run test:lib-gate
       - name: Unit tests (Vitest) + coverage thresholds
+        if: matrix.shard == '1/2'
         run: npm run test:coverage
       # The build emits dist/third-party-licenses.txt from the bundled module
       # graph. Build here rather than leaning on the Playwright webServer's
       # build, so the gate runs even when the UI tests are skipped or fail.
       - name: Build the SPA
+        if: matrix.shard == '1/2'
         run: npm run build
       - name: Third-party notices for the bundled npm packages
+        if: matrix.shard == '1/2'
         run: npm run notices:check
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
       - name: Run UI tests (functional + axe)
-        run: npm run test:ui
+        run: npm run test:ui -- --shard=${{ matrix.shard }}
+
+  # Enforces the generated HTML reports' colour contrast with axe: zero
+  # color-contrast violations in all four reports, in the light and the dark
+  # scheme, measured on demo-scale fixtures (EPSS and KEV columns included).
+  # Reuses the frontend's @axe-core/playwright, so it shares that job's npm ci
+  # and Playwright browser install.
+  report-contrast:
+    name: Report Contrast (axe)
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 15
+    needs: [changes]
+    if: >-
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true')) && (
+        github.event_name != 'pull_request' ||
+        needs.changes.outputs.reports != 'false')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Install frontend dependencies
+        working-directory: docker/web/frontend
+        run: npm ci
+      - name: Install Playwright browser
+        working-directory: docker/web/frontend
+        run: npx playwright install --with-deps chromium
+      - name: Fail on any report colour-contrast violation
+        run: tests/test-report-contrast.sh --max-risk 0 --max-security 0 --max-notice 0 --max-conformance 0
 
   # Visual regression runs in the pinned Playwright container so screenshots are
   # pixel-deterministic and match the committed baselines. First run on a branch
@@ -689,18 +1169,22 @@ jobs:
   visual:
     name: UI Visual Regression
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 30
     needs: [changes]
     # Skipped on a pull request that touches none of this job's paths (see the
-    # changes job). Pushes to main and dispatch always run it. Compared against
+    # changes job). Dispatch always runs it (except a reseed dispatch). Compared against
     # 'false' rather than 'true' so a classifier failure runs the job instead of
     # skipping it unnoticed.
     if: >-
-      !cancelled() && (
+      !cancelled() &&
+      !(github.event_name == 'workflow_dispatch' &&
+        github.event.inputs.reseed_guide_shots == 'true' &&
+        github.event.inputs.reseed_visual != 'true') && (
         github.event_name != 'pull_request' ||
         needs.changes.outputs.frontend != 'false')
     # Write access only for the reseed path below, which commits the regenerated
     # baselines to the branch the dispatch came from. The strict-diff path (every
-    # push and PR) writes nothing.
+    # PR) writes nothing.
     permissions:
       contents: write
     container:
@@ -768,6 +1252,7 @@ jobs:
     name: Regenerate guide screenshots
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.reseed_guide_shots == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: mcr.microsoft.com/playwright:v1.61.1-jammy
     defaults:
@@ -776,11 +1261,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install dependencies
         run: npm ci
       - name: Capture guide screenshots
         run: npm run capture:ui
       - name: Upload regenerated guide screenshots
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: guide-screenshots
@@ -790,16 +1278,23 @@ jobs:
   doc-coverage:
     name: Doc Coverage
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 10
+    if: >-
+      !(github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.reseed_visual == 'true' ||
+       github.event.inputs.reseed_guide_shots == 'true'))
     # Reads the scan-mode list from docker/entrypoint.sh and checks every
     # user-facing input form is documented across by-input, ui, cli, architecture,
     # pipeline-by-input and README. A new mode missing from a page fails here.
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Check input-form documentation coverage
         run: bash scripts/check-doc-coverage.sh
 
-      # Code->docs gate: every user-facing env var in scan-sbom.sh --help must be
+      # Code->docs gate: every user-facing env var in bomlens.sh --help must be
       # documented in the reference pages (the reverse of check-docs-drift.sh).
       - name: Check environment-variable documentation coverage
         run: bash scripts/check-doc-env-coverage.sh
@@ -809,6 +1304,17 @@ jobs:
       # elsewhere does not count — that is how a missing flag hides.
       - name: Check CLI flag documentation coverage
         run: bash scripts/check-doc-cli-coverage.sh
+
+      # entrypoint.sh / server.py's ARTIFACT_SUFFIXES / .gitignore / artifacts.md
+      # all know about scan-output filenames independently; this catches one
+      # falling out of sync with the others.
+      - name: Check artifact registry sync
+        run: bash scripts/check-artifact-registry-sync.sh
+
+      # Renovate bumps docker/Dockerfile's tool-version ARGs on its own
+      # schedule; nothing else forces the Docker image reference to follow.
+      - name: Check Docker image version documentation coverage
+        run: bash scripts/check-doc-image-version-coverage.sh
 
       # Korean prose gate: translation-ese and terminology rules over the
       # public docs surface (scripts/ko-style; decisions recorded in
@@ -830,10 +1336,19 @@ jobs:
       - name: Check onboarding internal links
         run: bash scripts/check-doc-links.sh
 
+      # Here rather than with the code suites: both check docs content against
+      # the code, so a docs-only change must run them too.
+      - name: Examples / docs / test-all.sh sync check
+        run: bash tests/check-examples-sync.sh
+
+      - name: Docs / tool drift check (flags, env vars, image names, download, output dir)
+        run: bash tests/check-docs-drift.sh
+
   summary:
     name: CI Summary
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
-    needs: [test, secrets, contract, postprocess, web-e2e, full-e2e, docs-walkthrough, lint, validate-docs, validate-examples, ui, visual, doc-coverage]
+    timeout-minutes: 15
+    needs: [test, secrets, contract, postprocess-unit, engine-contract, postprocess, web-e2e, full-e2e, docs-walkthrough, lint, validate-docs, validate-examples, ui, visual, doc-coverage, desktop-linux, report-contrast]
     if: always()
 
     steps:
@@ -890,17 +1405,21 @@ jobs:
           echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
           echo "| Integration Tests | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Secret Scan | ${{ needs.secrets.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| No-Docker Contract (ubuntu+windows) | ${{ needs.contract.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Post-process & Sync | ${{ needs.postprocess.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| No-Docker Contract (ubuntu, windows shards) | ${{ needs.contract.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Post-process Unit (shards) | ${{ needs.postprocess-unit.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Engine Contract | ${{ needs.engine-contract.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Unit & Sync | ${{ needs.postprocess.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Web UI E2E | ${{ needs.web-e2e.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Full CLI E2E | ${{ needs.full-e2e.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Docs Walkthrough | ${{ needs.docs-walkthrough.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Script Linting | ${{ needs.lint.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Documentation | ${{ needs.validate-docs.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Examples | ${{ needs.validate-examples.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| UI (Playwright) | ${{ needs.ui.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| UI (Playwright shards) | ${{ needs.ui.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| UI Visual Regression | ${{ needs.visual.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Doc Coverage | ${{ needs.doc-coverage.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Desktop boot tests (linux) | ${{ needs.desktop-linux.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Report Contrast (axe) | ${{ needs.report-contrast.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
           # Only fail if critical tests failed
@@ -913,8 +1432,14 @@ jobs:
           elif [ "${{ needs.contract.result }}" == "failure" ]; then
             echo "❌ No-Docker contract tests failed" >> $GITHUB_STEP_SUMMARY
             exit 1
+          elif [ "${{ needs.postprocess-unit.result }}" == "failure" ]; then
+            echo "❌ Post-process unit tests failed (one or more shards)" >> $GITHUB_STEP_SUMMARY
+            exit 1
+          elif [ "${{ needs.engine-contract.result }}" == "failure" ]; then
+            echo "❌ Engine contract tests failed" >> $GITHUB_STEP_SUMMARY
+            exit 1
           elif [ "${{ needs.postprocess.result }}" == "failure" ]; then
-            echo "❌ Post-process / sync tests failed" >> $GITHUB_STEP_SUMMARY
+            echo "❌ Unit / sync tests failed" >> $GITHUB_STEP_SUMMARY
             exit 1
           elif [ "${{ needs.web-e2e.result }}" == "failure" ]; then
             echo "❌ Web UI e2e failed" >> $GITHUB_STEP_SUMMARY
@@ -939,6 +1464,12 @@ jobs:
             exit 1
           elif [ "${{ needs.lint.result }}" == "failure" ]; then
             echo "❌ Script linting failed (ShellCheck at warning severity, or hadolint at error)" >> $GITHUB_STEP_SUMMARY
+            exit 1
+          elif [ "${{ needs.desktop-linux.result }}" == "failure" ]; then
+            echo "❌ Desktop boot tests (linux) failed" >> $GITHUB_STEP_SUMMARY
+            exit 1
+          elif [ "${{ needs.report-contrast.result }}" == "failure" ]; then
+            echo "❌ Report contrast (axe) failed" >> $GITHUB_STEP_SUMMARY
             exit 1
           else
             echo "✅ Critical checks passed" >> $GITHUB_STEP_SUMMARY

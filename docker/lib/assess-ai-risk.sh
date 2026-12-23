@@ -48,7 +48,9 @@ fi
 # a general CycloneDX type, and judging one this pipeline never fetched would be
 # a verdict on a component nobody here resolved.
 if ! jq -e '([.metadata.component // empty] + [.components[]?])
-            | map(select(.type == "machine-learning-model"
+            | map(select((.type == "machine-learning-model"
+                          and ((any(.properties[]?; .name == "bomlens:ai:usage") | not)
+                               or any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface")))
                          or (.type == "data"
                              and ((.properties // [])
                                   | any(.name == "bomlens:dataset:collectedBy")))))
@@ -110,9 +112,15 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
                                    | ($m != "") and (($n | test($m)) // false)))
         // null );
 
+  # An AIsbom scan keeps the licence its hub page declares in
+  # modelCard.properties (aisbom:hf:license) and leaves licenses[] empty. That
+  # value stands in only while licenses[] holds nothing.
   def lic_strings:
-    [ (.licenses // [])[] | (.license.id // .license.name // .expression // "")
-      | select(. != "") ];
+    ([ (.licenses // [])[] | (.license.id // .license.name // .expression // "")
+       | select(. != "") ]) as $own
+    | if ($own | length) > 0 then $own
+      else [ (.modelCard.properties // [])[]?
+             | select(.name == "aisbom:hf:license") | (.value // "") | select(. != "") ] end;
 
   # License axis for one component: worst verdict across its licenses, the
   # matched registry keys, and one human-readable reason per license.
@@ -175,11 +183,13 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
   # File-security axis for a model, from either of two sources — and both when
   # both ran. bomlens:hf:scan:* is what HuggingFace itself found (ClamAV +
   # picklescan), stamped by enrich-aibom.sh. bomlens:localscan:* is what we
-  # found by running picklescan here, stamped by scan-model-file-security.py;
-  # it is the only source for a model file that was never published, where no
-  # Hub API has an answer. Where both exist the worse verdict wins, and each
-  # reason names which scan it came from. null when neither recorded anything —
-  # the axis is then simply not evaluated, never assumed safe.
+  # found here — a picklescan run for pickle-format weights, or (for a Keras
+  # .h5/.keras file) the Lambda-layer/marshalled-code scan translated into the
+  # same vocabulary — stamped by scan-model-file-security.py; it is the only
+  # source for a model file that was never published, where no Hub API has an
+  # answer. Where both exist the worse verdict wins, and each reason names
+  # which scan it came from. null when neither recorded anything — the axis is
+  # then simply not evaluated, never assumed safe.
   def assess_security($p):
     ($p | map(select(.name == "bomlens:hf:scan:status")) | (.[0].value // "")) as $st
     | ($p | map(select(.name == "bomlens:localscan:status")) | (.[0].value // "")) as $ls
@@ -210,30 +220,30 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
     | (if $ls == "" then []
        elif $ls == "unsafe" then
          [{ v: "caution",
-            r: T(("file security: local pickle scan found code-execution globals"
+            r: T(("file security: local file scan found a code-execution risk"
                   + (if $lf != "" then " — \($lf)" else "" end) + " (caution)");
-                 ("파일 보안: 로컬 pickle 스캔에서 코드 실행 가능한 전역 객체 발견"
+                 ("파일 보안: 로컬 파일 스캔에서 코드 실행 위험 발견"
                   + (if $lf != "" then " — \($lf)" else "" end) + " (" + VW("caution") + ")")) }]
        elif $ls == "suspicious" then
          [{ v: "review",
-            r: T(("file security: local pickle scan found globals that need review"
+            r: T(("file security: local file scan found something that needs review"
                   + (if $lf != "" then " — \($lf)" else "" end) + " (review)");
-                 ("파일 보안: 로컬 pickle 스캔에서 검토가 필요한 전역 객체 발견"
+                 ("파일 보안: 로컬 파일 스캔에서 검토가 필요한 항목 발견"
                   + (if $lf != "" then " — \($lf)" else "" end) + " (" + VW("review") + ")")) }]
        elif $ls == "clean" then
          [{ v: "ok",
-            r: T("file security: local pickle scan found no code-execution globals "
-                 + "(pickle analysis only, not a malware scan) (ok)";
-                 "파일 보안: 로컬 pickle 스캔에서 코드 실행 전역 객체 없음 "
-                 + "(pickle 분석일 뿐 악성코드 검사는 아님) (" + VW("ok") + ")") }]
+            r: T("file security: local file scan found no code-execution risk "
+                 + "(static analysis only, not a malware scan) (ok)";
+                 "파일 보안: 로컬 파일 스캔에서 코드 실행 위험 없음 "
+                 + "(정적 분석일 뿐 악성코드 검사는 아님) (" + VW("ok") + ")") }]
        elif $ls == "not-applicable" then
          [{ v: "ok",
             r: T("file security: this weight format does not execute code on load (ok)";
                  "파일 보안: 이 가중치 형식은 로드 시 코드를 실행하지 않음 (" + VW("ok") + ")") }]
        else
          [{ v: "review",
-            r: T("file security: local pickle scan could not read the file (review)";
-                 "파일 보안: 로컬 pickle 스캔이 파일을 읽지 못함 (" + VW("review") + ")") }]
+            r: T("file security: local file scan could not read the file (review)";
+                 "파일 보안: 로컬 파일 스캔이 파일을 읽지 못함 (" + VW("review") + ")") }]
        end) as $loc
     | ($hf + $loc) as $per
     | if ($per | length) == 0 then null
@@ -275,17 +285,96 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
   # never contaminates a different model verdict. Keyed by bom-ref, the id
   # dependencies[] uses. A model with no dataset edges gets no datasets axis —
   # the links are not guessed. datasets_axis($ref) is called per model below.
-  ( [ .components[]? | select(.type == "data")
-      | { key: (.["bom-ref"] // .name // ""), value: ({ name: (.name // "(unnamed)") } + data_parts) }
-      | select(.key != "") ] | from_entries ) as $dmap
+  # A dataset scanned on its own is the document root (metadata.component);
+  # it is judged with its sources the same way as one a model card names.
+  ( [ ([ .metadata.component? // empty | select(type == "object") ] + [ .components[]? ])[]
+      | select(.type == "data")
+      | { key: (.["bom-ref"] // .name // ""),
+          value: ({ name: (.name // "(unnamed)"),
+                    unread: ([ (.properties // [])[] | select(.name == "bomlens:dataset:unresolved") ] | length > 0),
+                    lic: ([ .licenses[]? | (.license.id // .license.name // .expression // empty) ] | join(", ")),
+                    limited: ([ (.properties // [])[] | select(.name == "bomlens:dataset:sourceTrace" and .value == "depth-limit") ] | length > 0),
+                    unverified: [ (.properties // [])[]
+                                  | select(.name == "bomlens:dataset:sourceDataset:unverified") | .value ] }
+                  + data_parts) }
+      | select(.key != "") ] | from_entries ) as $own
   | ( reduce (.dependencies[]? | select(type == "object"))
         as $d ({}; .[$d.ref] += ($d.dependsOn // [])) ) as $deps
+  # A dataset built from other datasets carries their terms too. A data
+  # component has dependsOn edges that point at the sources enrich-aibom.sh
+  # traced; the worst verdict anywhere below a dataset is what the dataset is
+  # judged by. Only recorded licences and signals are read: a source that could
+  # not be read, has no licence, names its own sources only in words, or whose
+  # sources were past the depth limit reads review, never clean.
+  #
+  # Reachability is computed once per dataset (a breadth-first walk with one
+  # visited set), not per path, so a densely linked graph stays linear in its
+  # edges instead of growing with the number of paths through it.
+  | def kids($r): [ ($deps[$r] // [])[] | select($own[.] != null) ] | unique;
+  def reach($start):
+      { seen: [], frontier: kids($start) }
+      | until((.frontier | length) == 0;
+          .seen as $s
+          | ([ .frontier[] | select(. as $x | $s | any(.[]; . == $x) | not) ] | unique) as $new
+          | .seen += $new
+          | .frontier = ([ $new[] | kids(.)[] ] | unique))
+      | .seen;
+  ( $own | with_entries(.value = reach(.key)) ) as $reach
+  # The contribution of one node: its licence and signals, raised to review when it
+  # names sources in words or stopped at the depth limit.
+  | def self_of($k):
+      $own[$k] as $o
+      | ([ $o.overall ]
+         + (if ($o.unverified | length) > 0 then ["review"] else [] end)
+         + (if $o.limited then ["review"] else [] end)) | max_by(vrank[.]) as $v
+      | { v: $v,
+          why: (if $o.unread then T(": could not be read"; ": 읽을 수 없음")
+                elif vrank[$v] > vrank[$o.overall] and ($o.unverified | length) > 0
+                  then T(": names its own sources only in words"; ": 자신의 원천을 문장으로만 적음")
+                elif vrank[$v] > vrank[$o.overall]
+                  then T(": its sources past the depth limit were not read"; ": 깊이 상한 아래 원천은 읽지 않음")
+                elif $o.lic == "" then T(": no license declared"; ": 라이선스 미선언")
+                else ": " + $o.lic end) };
+  def sources_axis($ref):
+      ([ kids($ref)[] | select(. != $ref) as $k
+         | ([$k] + ($reach[$k] // []) | map(select(. != $ref)) | unique)
+         | map(. as $n | self_of($n) + { n: $n })
+         | max_by(vrank[.v]) + { through: $k } ]) as $per_kid
+      | ($own[$ref].unverified // []) as $txt
+      | ([ (if ($per_kid | length) > 0 then
+              ($per_kid | max_by(vrank[.v])) as $w
+              | { v: $w.v,
+                  r: (T("source \($own[$w.n].name)"; "원천 \($own[$w.n].name)")
+                      + (if $w.n != $w.through
+                         then T(" (through \($own[$w.through].name))"; " (\($own[$w.through].name)를 거쳐)")
+                         else "" end)
+                      + $w.why + " (" + VW($w.v) + ")") }
+            else empty end) ]
+         + [ $txt[] | { v: "review",
+                        r: T("source \"\(.)\": not a hub reference, needs checking (review)";
+                             "원천 \"\(.)\": 허브 참조가 아니라 확인 필요 (" + VW("review") + ")") } ]
+         + (if $own[$ref].limited then
+              [{ v: "review", r: T("sources past the depth limit were not read (review)";
+                                   "깊이 상한 아래 원천은 읽지 않음 (" + VW("review") + ")") }]
+            else [] end)) as $per
+      | if ($per | length) == 0 then null
+        else { verdict: ($per | map(.v) | max_by(vrank[.])), reasons: ($per | map(.r)) }
+        end;
+  ( $own | with_entries(
+      (sources_axis(.key)) as $sx
+      | .value += { src: $sx,
+                    overall: (([.value.overall] + (if $sx != null then [$sx.verdict] else [] end))
+                              | max_by(vrank[.])) } ) ) as $dmap
   | def datasets_axis($ref):
       [ ($deps[$ref] // [])[] | $dmap[.] // empty ] as $mds
       | if ($mds | length) == 0 then null
         else ($mds | map(.overall) | max_by(vrank[.])) as $w
            | (if $w == "ok" then ""
-              else " (" + (([ $mds[] | select(.overall == $w) | .name ][0:3]) | join(", ")) + ")"
+              else " (" + (([ $mds[] | select(.overall == $w)
+                               | .name + (if .src != null and vrank[.src.verdict] > vrank[.a.verdict]
+                                             and (.s == null or vrank[.src.verdict] > vrank[.s.verdict])
+                                          then T(", via its sources"; ", 원천 때문") else "" end) ][0:3])
+                             | join(", ")) + ")"
               end) as $named
            | { verdict: $w,
                reasons: [ T("datasets: \($mds | length) referenced, worst \($w)" + $named;
@@ -316,8 +405,14 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
   # components[], while a spec-shaped AI SBOM (hand-written, or from a supplier)
   # puts the model in metadata.component. The verdict must not depend on which
   # tool wrote the document.
+  # A model a source scan only saw the code use (bomlens:ai:usage) is listed,
+  # not judged: a hosted model has no licence or card here to judge it on. One
+  # the hub answered for (bomlens:ai:resolved=huggingface) has a licence and
+  # weight files to read, and is judged on those.
   def assess_component:
-      if .type == "machine-learning-model" then
+      if .type == "machine-learning-model"
+         and ((any(.properties[]?; .name == "bomlens:ai:usage") | not)
+              or any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface")) then
         (.properties // []) as $p0
         | (assess_license) as $a0
         | (assess_license_extras($p0)) as $ex
@@ -359,18 +454,21 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
                        + (if $tdx != null then $tdx.reasons else [] end))[0:8] | join("; ")) }
           ])
       elif .type == "data" then
-        (data_parts) as $d
-        | (["license"] + (if $d.s != null then ["signals"] else [] end)) as $axes
+        ($dmap[.["bom-ref"] // .name // ""] // ({ src: null } + data_parts)) as $d
+        | (["license"] + (if $d.s != null then ["signals"] else [] end)
+                       + (if $d.src != null then ["sources"] else [] end)) as $axes
         | .properties = (strip_assessment + [
             { name: "bomlens:assessment:axes",         value: ($axes | join(",")) },
             { name: "bomlens:assessment:license",      value: $d.a.verdict },
             { name: "bomlens:assessment:license:keys", value: ($d.a.keys | join(",")) }
           ]
           + (if $d.s != null then [{ name: "bomlens:assessment:signals", value: $d.s.verdict }] else [] end)
+          + (if $d.src != null then [{ name: "bomlens:assessment:sources", value: $d.src.verdict }] else [] end)
           + [
             { name: "bomlens:assessment:overall",      value: $d.overall },
             { name: "bomlens:assessment:reasons",
-              value: (($d.a.reasons + (if $d.s != null then $d.s.reasons else [] end))[0:8] | join("; ")) }
+              value: (($d.a.reasons + (if $d.s != null then $d.s.reasons else [] end)
+                       + (if $d.src != null then $d.src.reasons else [] end))[0:8] | join("; ")) }
           ])
       else . end;
 

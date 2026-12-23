@@ -1,0 +1,596 @@
+{
+  "contract": {
+    "name": "bomlens-engine",
+    "version": "1.4.0"
+  },
+  "engine": {
+    "version": "1.16.0",
+    "image": null,
+    "image_digest": null
+  },
+  "input": {
+    "kind": "source",
+    "mode": "POSTPROCESS",
+    "target": null
+  },
+  "run": {
+    "status": "succeeded",
+    "reason": null,
+    "started_at": "2026-12-21T23:38:17Z",
+    "ended_at": "2026-12-21T23:38:21Z",
+    "exit_code": 0
+  },
+  "steps": [
+    {
+      "id": "generate",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:17Z",
+      "ended_at": "2026-12-21T23:38:17Z",
+      "counts": {
+        "components": 71
+      },
+      "stage": 1,
+      "reused": false,
+      "reuse_unsafe": false,
+      "input_fingerprint": {
+        "algorithm": "bomlens-input-1",
+        "sha256": null,
+        "reusable": false,
+        "reasons": [
+          "registry-resolution"
+        ],
+        "components": [
+          {
+            "kind": "engine",
+            "name": "bomlens.sh",
+            "sha256": "a28078f7382c9c043ae3e4aa6d01ef5b340953134e99e16e32909e5aafabe7cd"
+          },
+          {
+            "kind": "engine",
+            "name": "build-prep.sh",
+            "sha256": "b4a565f839c59683497b1cbf1257c777540a7e09efa776e22857d205a5ca35c3"
+          },
+          {
+            "kind": "engine",
+            "name": "identify-conda.py",
+            "sha256": "6e54eae725304bd2ba4727805467e2058fd7f6f36eeca7be97e3cc9c09f689b7"
+          },
+          {
+            "kind": "engine",
+            "name": "read-python-venv.py",
+            "sha256": "c476c4c48280b0a8b79b8f8e40bededfbc56f80b2d0311215fdb042e2a58833c"
+          },
+          {
+            "kind": "file",
+            "name": ".",
+            "sha256": "05bedf9a9ea1e7efa56a30099e03f28f49565b99ae3fa1a7952e858ff4a403c2",
+            "count": 1
+          },
+          {
+            "kind": "image",
+            "name": "bomlens",
+            "sha256": null
+          },
+          {
+            "kind": "image",
+            "name": "stage1",
+            "sha256": "a060d6e913255c3aa0959d217dc705e1ed6712f6408e50ed56d2f4156831581b"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_AI_USAGE_TIMEOUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_ANDROID_FULL_GRAPH",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_ANDROID_R8",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_BUILD_TOOL",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_GO_TARGET_PLATFORM",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_GRADLE_FULL_GRAPH",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_GRADLE_USER_CACHE",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_INCLUDE_DEV_DEPENDENCIES",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_INCLUDE_NON_SHIPPED",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_KEEP_BUILD_OUTPUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_LICENSE_FETCH_TIMEOUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_LICENSE_PROBE_TIMEOUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_MAVEN_FULL_GRAPH",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_MAVEN_INCLUDE_PROVIDED",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_MAVEN_PROBE_TIMEOUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_MAVEN_USER_REPOSITORY",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_NODE_FULL_GRAPH",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_NODE_INSTALLED_LOCK",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_NO_AI_USAGE",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_NO_CARGO_LICENSE",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_NO_COPYRIGHT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_PHP_FULL_GRAPH",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_PREP_TIMEOUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_PYTHON_VENV",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "CDX_SPEC_VERSION",
+            "sha256": "ec6c168f4411ec8fa9ab8d47dd25954ce53728404fed0e7a9bc7f29dab38c30d"
+          },
+          {
+            "kind": "setting",
+            "name": "FETCH_LICENSE",
+            "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+          },
+          {
+            "kind": "setting",
+            "name": "HOST_GOTOOLCHAIN",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "PROJECT_NAME",
+            "sha256": "7b5013e08aa04e9ef68ec38d1285fdd322ed2554c8bd0980b3d5137f5e6b766b"
+          },
+          {
+            "kind": "setting",
+            "name": "PROJECT_VERSION",
+            "sha256": "7fbd210ebec11f65a97190ef900795c4b8da3805af3f5a1b8d1d272556b292ca"
+          },
+          {
+            "kind": "setting",
+            "name": "detected_ecosystem",
+            "sha256": "38a0963a6364b09ad867aa9a66c6d009673c21e182015461da236ec361877f77"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vendored",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:17Z",
+      "ended_at": "2026-12-21T23:38:17Z",
+      "stage": 2
+    },
+    {
+      "id": "suggest-vendored",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:17Z",
+      "ended_at": "2026-12-21T23:38:17Z",
+      "stage": 2
+    },
+    {
+      "id": "stamp-metadata",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:17Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "docmeta",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "normalize",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "license-registry",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-os-context",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-distro-supplier",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-maven-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-github-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-interpreter-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-eol",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-malicious",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-staleness",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:18Z",
+      "stage": 2
+    },
+    {
+      "id": "conformance",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:18Z",
+      "ended_at": "2026-12-21T23:38:19Z",
+      "stage": 2
+    },
+    {
+      "id": "deep-license",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:19Z",
+      "ended_at": "2026-12-21T23:38:19Z",
+      "stage": 2
+    },
+    {
+      "id": "source-file-tree",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:19Z",
+      "ended_at": "2026-12-21T23:38:19Z",
+      "stage": 2
+    },
+    {
+      "id": "source-snapshot",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:19Z",
+      "ended_at": "2026-12-21T23:38:19Z",
+      "stage": 2
+    },
+    {
+      "id": "reachability",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:19Z",
+      "ended_at": "2026-12-21T23:38:19Z",
+      "stage": 2
+    },
+    {
+      "id": "scan-security",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:19Z",
+      "ended_at": "2026-12-21T23:38:20Z",
+      "stage": 2
+    },
+    {
+      "id": "deep-cve",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:20Z",
+      "ended_at": "2026-12-21T23:38:20Z",
+      "stage": 2
+    },
+    {
+      "id": "go-vulndb",
+      "status": "skipped",
+      "reason": "no_input",
+      "detail": "no Go module (pkg:golang) in the SBOM",
+      "started_at": "2026-12-21T23:38:20Z",
+      "ended_at": "2026-12-21T23:38:20Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-notice",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:20Z",
+      "ended_at": "2026-12-21T23:38:20Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-risk-report",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:21Z",
+      "ended_at": "2026-12-21T23:38:21Z",
+      "stage": 2
+    },
+    {
+      "id": "sign",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-21T23:38:21Z",
+      "ended_at": "2026-12-21T23:38:21Z",
+      "stage": 2
+    }
+  ],
+  "tools": {
+    "mvn": "unknown",
+    "cdxgen": "13.8.0",
+    "syft": "1.57.2",
+    "trivy": "0.75.0"
+  },
+  "engines": [
+    "trivy"
+  ],
+  "data_sources": {
+    "trivy_db": {
+      "schema_version": 2,
+      "updated_at": "2026-12-21T19:15:13.24179118Z",
+      "downloaded_at": "2026-12-21T23:36:41.865819018Z"
+    },
+    "go_vulndb": null
+  },
+  "outputs": [
+    {
+      "role": "sbom.cyclonedx",
+      "path": "SpringBootDemo_1.1.0_bom.json",
+      "sha256": "af822f99a26e437f59943ea9a7091790376bd9be7c603f8f3cf75418fd986429",
+      "bytes": 286975
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_files.json",
+      "sha256": "46306eaba686585070f8e7e366ff9b98be13c72067af3beb1bad4d1dec8d706b",
+      "bytes": 79
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_source.json",
+      "sha256": "901cfe2112ed8bed9e24d90fb2319f3182466ce041d471ca8d0bdf132b2080a5",
+      "bytes": 4334
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_completeness.json",
+      "sha256": "c88600a77a18036c7cbb9fc3b6b4832859695d3ec6b39792b4c2cfb98bd9b4fc",
+      "bytes": 182
+    },
+    {
+      "role": "vulnerabilities.all",
+      "path": "SpringBootDemo_1.1.0_security.json",
+      "sha256": "1d1dac718d67beafcc78e89e01bba9875034ded53f0846a858d3fe07a4189328",
+      "bytes": 485459
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_security.md",
+      "sha256": "38778252a0e8fb3f856d4262a88eb02f254bc73c561bdfbe333dc2281e1816db",
+      "bytes": 14170
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_security.html",
+      "sha256": "1a081ba70d8a1d5fd2cec912b921af48a72772604a1965663d7c3c185e6809fb",
+      "bytes": 89975
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_security_epss.json",
+      "sha256": "4cdabe71f64104c230c8d67262cb813b72e571a5adcbb9da08ee33f4e4090185",
+      "bytes": 6141
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_NOTICE.txt",
+      "sha256": "b1c84e7b34283bed2329e3e64e4413c28270035f39b59d078131778b7cc9a84e",
+      "bytes": 116936
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_NOTICE.html",
+      "sha256": "94f7860377401c2c2dde3724f27bb684185c6928bd5401707c40ec80c7320c68",
+      "bytes": 147379
+    },
+    {
+      "role": "conformance",
+      "path": "SpringBootDemo_1.1.0_conformance.json",
+      "sha256": "95ba5e0983f00dc07a34aa122a47ab2e0a40eab0fef11c3462bbf80cf10cc931",
+      "bytes": 51314
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_conformance.md",
+      "sha256": "8e0879b763d1790786aaf6c9b08022bd33553daf7e98c41b4a87f7d01229400f",
+      "bytes": 12771
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_conformance.html",
+      "sha256": "1774fdbc38b7416947c53d8e22c5e30f259c18460385a3fbdeda392f948044b8",
+      "bytes": 48464
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_conformance.result",
+      "sha256": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+      "bytes": 4
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_summary.result",
+      "sha256": "b1d7840abac222597d8643ef68f1ca5093b3037efaab5c9c99e22549a5919ab4",
+      "bytes": 61
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_risk-report.md",
+      "sha256": "c45bf8290f6470a172656122b17600c927f314a579dbe220d6409d8e4909839d",
+      "bytes": 12406
+    },
+    {
+      "role": "other",
+      "path": "SpringBootDemo_1.1.0_risk-report.html",
+      "sha256": "95fa503b6ada5ad3e96e332258c93fcd1b72179cecf6f26e74828d8fe9afb59e",
+      "bytes": 71118
+    },
+    {
+      "role": "vulnerabilities.trivy",
+      "path": "SpringBootDemo_1.1.0_security.json",
+      "sha256": "1d1dac718d67beafcc78e89e01bba9875034ded53f0846a858d3fe07a4189328",
+      "bytes": 485459
+    }
+  ]
+}

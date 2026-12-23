@@ -4,6 +4,7 @@
 // container.mjs의 순수 로직 단위 테스트(electron 비의존). 실제 Docker 기동/E2E는
 // Windows에서 tests/windows-e2e-checklist.md와 desktop 워크플로우로 검증한다.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -12,21 +13,36 @@ import {
   AIBOM_IMAGE,
   APP_VERSION,
   cleanupOrphans,
+  DEEP_CVE_IMAGE,
   DEFAULT_IMAGE,
   DESKTOP_LABEL,
   FIRMWARE_IMAGE,
   ContainerError,
   CONTAINER_ERR,
   currentDockerBin,
+  defaultGuardStateDir,
   defaultOutputDir,
   detectWsl2Docker,
   dockerStatus,
+  EXTRA_CA_TARGET,
+  extraCaArgs,
   findFreePort,
+  imageEnvArgs,
+  proxyEnvArgs,
   imageRef,
   IMAGE_NAMESPACE,
+  optinImageRef,
   resetDockerBin,
   resolveDockerBin,
+  resolveHostDir,
+  versionTagBefore1132,
   scanMountArgs,
+  settingsMountArgs,
+  mavenRepositoryMountArgs,
+  gradleUserCacheArgs,
+  androidBuildArgs,
+  defaultAndroidBuildDir,
+  prepareAndroidBuildDir,
 } from "../lib/container.mjs";
 
 const pkg = createRequire(import.meta.url)("../package.json");
@@ -72,6 +88,60 @@ test("defaultOutputDir honours SBOM_OUTPUT_DIR when set", () => {
   }
 });
 
+test("defaultGuardStateDir follows bomlens.sh's XDG_STATE_HOME rule on macOS/Linux", () => {
+  const home = "/Users/example";
+  assert.equal(
+    defaultGuardStateDir({ platform: "darwin", env: {}, home }),
+    path.join(home, ".local", "state", "bomlens", "guard"),
+  );
+  assert.equal(
+    defaultGuardStateDir({ platform: "linux", env: { XDG_STATE_HOME: "/custom/state" }, home }),
+    path.join("/custom/state", "bomlens", "guard"),
+  );
+});
+
+test("defaultGuardStateDir follows bomlens.sh's LOCALAPPDATA rule on Windows", () => {
+  const home = "C:\\Users\\example";
+  assert.equal(
+    defaultGuardStateDir({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local" }, home }),
+    path.join("C:\\Users\\example\\AppData\\Local", "bomlens", "guard"),
+  );
+  assert.equal(
+    defaultGuardStateDir({ platform: "win32", env: {}, home }),
+    path.join(home, "AppData", "Local", "bomlens", "guard"),
+  );
+});
+
+// bomlens.sh's GUARD_STATE_DIR (the CLI) and this function must land on the
+// exact same host directory for a given platform+env, or a scan interrupted
+// from one launcher is never found by a rescan from the other -- the reason
+// this function exists at all. Mirrors bomlens.sh's own branch (both end in
+// .../bomlens/guard now; an earlier version of this file put Windows under an
+// extra .../bomlens/state/guard, which never matched the CLI's .../bomlens/guard).
+test("defaultGuardStateDir lands on the same host directory as bomlens.sh's CLI, per platform", () => {
+  const cliGuardStateDir = ({ platform, env, home }) =>
+    platform === "win32"
+      ? path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "guard")
+      : path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "guard");
+
+  for (const { platform, env, home } of [
+    { platform: "darwin", env: {}, home: "/Users/example" },
+    { platform: "linux", env: { XDG_STATE_HOME: "/custom/state" }, home: "/home/example" },
+    { platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local" }, home: "C:\\Users\\example" },
+    { platform: "win32", env: {}, home: "C:\\Users\\example" },
+  ]) {
+    assert.equal(defaultGuardStateDir({ platform, env, home }), cliGuardStateDir({ platform, env, home }));
+  }
+});
+
+test("defaultGuardStateDir honours SBOM_GUARD_STATE_DIR when set", () => {
+  const custom = path.join(os.tmpdir(), "custom-guard-state");
+  assert.equal(
+    defaultGuardStateDir({ platform: "darwin", env: { SBOM_GUARD_STATE_DIR: custom }, home: "/Users/example" }),
+    custom,
+  );
+});
+
 test("DEFAULT_IMAGE pins the app's own version, not :latest", () => {
   // `:latest`는 릴리스가 아니라 main 최신 빌드를 가리키므로 릴리스 앱이 그것을 받으면
   // 설치한 버전과 도는 스캐너가 어긋난다. 기본값은 이 앱의 package.json 버전이어야 한다.
@@ -101,12 +171,54 @@ test("fork images are published under this fork's namespace", () => {
 
 test("sibling images are pinned to the same version as the base image", () => {
   // 형제가 :latest에 남아 있으면 방금 띄운 베이스 이미지와 어긋난다.
+  // SBOM_SCANNER_IMAGE가 있으면 형제는 그것을 따르므로(아래 테스트) 여기서는 보지 않는다.
+  if (process.env.SBOM_SCANNER_IMAGE) return;
   if (!process.env.SBOM_FIRMWARE_IMAGE) {
     assert.equal(FIRMWARE_IMAGE, `${IMAGE_NAMESPACE}/bomlens-firmware:${APP_VERSION}`);
   }
   if (!process.env.SBOM_AIBOM_IMAGE) {
     assert.equal(AIBOM_IMAGE, `${IMAGE_NAMESPACE}/bomlens-aibom:${APP_VERSION}`);
   }
+  if (!process.env.SBOM_DEEP_CVE_IMAGE) {
+    assert.equal(DEEP_CVE_IMAGE, `${IMAGE_NAMESPACE}/bomlens-deep-cve:${APP_VERSION}`);
+  }
+});
+
+test("sibling images follow SBOM_SCANNER_IMAGE the way bomlens.sh does", () => {
+  const v = { version: "1.13.3" };
+  const d = `sha256:${"0".repeat(64)}`;
+  assert.equal(optinImageRef("firmware", { scannerImage: null, ...v }), `${IMAGE_NAMESPACE}/bomlens-firmware:1.13.3`);
+  assert.equal(optinImageRef("firmware", { scannerImage: "", ...v }), `${IMAGE_NAMESPACE}/bomlens-firmware:1.13.3`);
+  assert.equal(optinImageRef("aibom", { scannerImage: "ghcr.io/sktelecom/bomlens:1.13.2", ...v }), "ghcr.io/sktelecom/bomlens-aibom:1.13.2");
+  assert.equal(optinImageRef("deep-cve", { scannerImage: "ghcr.io/sktelecom/sbom-scanner:1.13.5", ...v }), "ghcr.io/sktelecom/bomlens-deep-cve:1.13.5");
+  assert.equal(optinImageRef("firmware", { scannerImage: "registry.example:5000/mirror/bomlens:main", ...v }), "registry.example:5000/mirror/bomlens-firmware:main");
+  assert.equal(optinImageRef("firmware", { scannerImage: "ghcr.io/sktelecom/bomlens", ...v }), "ghcr.io/sktelecom/bomlens-firmware:latest");
+  assert.equal(optinImageRef("firmware", { scannerImage: `ghcr.io/sktelecom/bomlens:1.13.2@${d}`, ...v }), "ghcr.io/sktelecom/bomlens-firmware:1.13.2");
+  // digest만 있으면 앱 버전 태그(버전을 모르면 :latest).
+  assert.equal(optinImageRef("firmware", { scannerImage: `ghcr.io/sktelecom/bomlens@${d}`, ...v }), "ghcr.io/sktelecom/bomlens-firmware:1.13.3");
+  assert.equal(optinImageRef("firmware", { scannerImage: `ghcr.io/sktelecom/bomlens@${d}`, version: null }), "ghcr.io/sktelecom/bomlens-firmware:latest");
+  assert.equal(optinImageRef("deep-cve", { scannerImage: "ghcr.io/sktelecom/bomlens-aibom:1.13.2", ...v }), "ghcr.io/sktelecom/bomlens-deep-cve:1.13.2");
+  // 원래 기본값(앱 버전 태그): BomLens 이미지 이름이 아닌 경우, /가 없는 짧은 로컬 이름,
+  // 1.13.2보다 낮은 버전 태그.
+  assert.equal(optinImageRef("aibom", { scannerImage: "registry.example/team/scanner:2.0", ...v }), `${IMAGE_NAMESPACE}/bomlens-aibom:1.13.3`);
+  assert.equal(optinImageRef("aibom", { scannerImage: "bomlens:dev", ...v }), `${IMAGE_NAMESPACE}/bomlens-aibom:1.13.3`);
+  assert.equal(optinImageRef("firmware", { scannerImage: "sbom-scanner:local", ...v }), `${IMAGE_NAMESPACE}/bomlens-firmware:1.13.3`);
+  assert.equal(optinImageRef("firmware", { scannerImage: "ghcr.io/sktelecom/bomlens:1.13.1", ...v }), `${IMAGE_NAMESPACE}/bomlens-firmware:1.13.3`);
+  assert.equal(optinImageRef("deep-cve", { scannerImage: "ghcr.io/sktelecom/sbom-scanner:v1.12.0", ...v }), `${IMAGE_NAMESPACE}/bomlens-deep-cve:1.13.3`);
+});
+
+test("versionTagBefore1132 compares versions number by number", () => {
+  const before = ["1.13.1", "1.9.0", "1.13.2-rc1", "v1.13.1", "0.1.0", "1.12.99"];
+  const notBefore = ["1.13.2", "v1.13.2", "1.13.10", "2.0.0", "latest", "main", "sha-abc123", "1.13", "1.13.2-", "1.2.3.4"];
+  for (const t of before) assert.equal(versionTagBefore1132(t), true, t);
+  for (const t of notBefore) assert.equal(versionTagBefore1132(t), false, t);
+});
+
+test("imageEnvArgs leaves out an empty image reference", () => {
+  assert.deepEqual(
+    imageEnvArgs({ SBOM_FIRMWARE_IMAGE: "a/bomlens-firmware:1", SBOM_AIBOM_IMAGE: "", SBOM_DEEP_CVE_IMAGE: undefined }),
+    ["-e", "SBOM_FIRMWARE_IMAGE=a/bomlens-firmware:1"],
+  );
 });
 
 test("cleanupOrphans lists by label and stops each orphan", async () => {
@@ -218,7 +330,7 @@ test("resolveDockerBin probes Homebrew and Rancher paths on macOS", () => {
 });
 
 test("scanMountArgs mounts each folder read-only and passes the roots env", () => {
-  // scan-sbom.sh --ui --mount와 같은 계약: /scan-targets/<이름>:ro 마운트 +
+  // bomlens.sh --ui --mount와 같은 계약: /scan-targets/<이름>:ro 마운트 +
   // SBOM_UI_SCAN_ROOTS("<컨테이너 경로>|<호스트 경로>" 줄 단위).
   const args = scanMountArgs(["/data/server-rootfs"]);
   assert.deepEqual(args, [
@@ -255,6 +367,51 @@ test("scanMountArgs keeps a Windows folder path intact in mount and env", () => 
     args[3],
     "SBOM_UI_SCAN_ROOTS=/scan-targets/extracted-rootfs|C:\\Users\\me\\extracted-rootfs\n",
   );
+});
+
+test("scanMountArgs resolves a symlinked picked folder to its real path", () => {
+  // bomlens.sh --ui가 SBOM_UI_HOST_DIR을 pwd -P로 resolve하는 것과 같은 이유:
+  // CLI로 같은(심볼릭 링크 너머의) 폴더를 스캔했을 때와 같은 가드 상태 키가 나오려면
+  // 여기서도 실제 경로를 써야 한다. 컨테이너 경로 쪽 이름은 사용자가 고른 원래
+  // 표기(링크 이름)를 그대로 쓴다 — 바뀌는 건 host 쪽 경로뿐이다.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bomlens-scanmount-"));
+  const real = path.join(tmp, "real-target");
+  fs.mkdirSync(real);
+  const link = path.join(tmp, "picked-link");
+  fs.symlinkSync(real, link, "dir");
+  try {
+    const args = scanMountArgs([link]);
+    const hostReal = fs.realpathSync.native(real);
+    assert.equal(args[1], `${hostReal}:/scan-targets/picked-link:ro`);
+    assert.equal(args[3], `SBOM_UI_SCAN_ROOTS=/scan-targets/picked-link|${hostReal}\n`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("resolveHostDir resolves a symlinked directory and creates a missing one", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bomlens-hostdir-"));
+  try {
+    const real = path.join(tmp, "real-out");
+    fs.mkdirSync(real);
+    const link = path.join(tmp, "out-link");
+    fs.symlinkSync(real, link, "dir");
+    assert.equal(resolveHostDir(link), fs.realpathSync.native(real));
+
+    const missing = path.join(tmp, "not-yet-created", "sbom-output");
+    const resolved = resolveHostDir(missing);
+    assert.ok(fs.statSync(missing).isDirectory());
+    assert.equal(resolved, fs.realpathSync.native(missing));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("resolveHostDir falls back to the original string when mkdir/realpath both fail", () => {
+  const boom = () => {
+    throw new Error("nope");
+  };
+  assert.equal(resolveHostDir("/some/unresolvable/path", { mkdir: boom, realpath: boom }), "/some/unresolvable/path");
 });
 
 // dockerStatus의 -1(spawn 실패, 진짜 못 찾음) vs 그 밖의 0이 아닌 코드(바이너리는 찾아서
@@ -332,4 +489,230 @@ test("detectWsl2Docker reflects whether `wsl.exe -- docker info` succeeds", asyn
 
   const fail = async () => ({ code: 1, out: "", err: "" });
   assert.equal(await detectWsl2Docker({ runImpl: fail, platform: "win32" }), false);
+});
+
+test("extraCaArgs mounts SBOM_EXTRA_CA_CERTS read-only and names it in the container", () => {
+  assert.deepEqual(extraCaArgs({ env: {} }), []);
+  const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+  const args = extraCaArgs({ env: { SBOM_EXTRA_CA_CERTS: "/etc/proxy-ca.pem" }, readFile: () => pem });
+  assert.deepEqual(args, [
+    "--mount",
+    `type=bind,source=${path.resolve("/etc/proxy-ca.pem")},target=${EXTRA_CA_TARGET},readonly`,
+    "-e",
+    "BOMLENS_EXTRA_CA_CERTS=/bomlens-ca/extra.pem",
+  ]);
+});
+
+test("extraCaArgs refuses a missing file or one with no PEM certificate", () => {
+  const missing = () => {
+    throw new Error("ENOENT");
+  };
+  for (const readFile of [missing, () => "not a certificate"]) {
+    assert.throws(
+      () => extraCaArgs({ env: { SBOM_EXTRA_CA_CERTS: "/nope/ca.pem" }, readFile }),
+      (err) => err instanceof ContainerError && err.code === CONTAINER_ERR.EXTRA_CA_INVALID && err.detail === "/nope/ca.pem",
+    );
+  }
+  // A comma would split the --mount value into another option.
+  const pem = () => "-----BEGIN CERTIFICATE-----\n";
+  assert.throws(
+    () => extraCaArgs({ env: { SBOM_EXTRA_CA_CERTS: "/certs/a,readonly=false/ca.pem" }, readFile: pem }),
+    (err) => err instanceof ContainerError && err.code === CONTAINER_ERR.EXTRA_CA_INVALID,
+  );
+});
+
+test("start passes the source-scan image settings to the UI container by name", () => {
+  // bomlens.sh --ui와 같은 계약: 값 없이 이름만 넘겨 docker가 이 프로세스의
+  // 환경에서 읽게 한다. SBOM_PULL은 Java 재실행 이미지를 받을지 정한다.
+  const src = fs.readFileSync(new URL("../lib/container.mjs", import.meta.url), "utf8");
+  for (const name of ["CDXGEN_IMAGE_PREFIX", "CDXGEN_JAVA_IMAGE", "SBOM_PULL"]) {
+    assert.match(src, new RegExp(`"-e",\\s*"${name}",`), name);
+  }
+});
+
+test("androidBuildArgs mounts the build files read-only only when a Dockerfile is there", () => {
+  const present = androidBuildArgs("/res/docker/android", { exists: () => true });
+  assert.deepEqual(present, [
+    "-v",
+    "/res/docker/android:/opt/bomlens-android-build:ro",
+    "-e",
+    "BOMLENS_ANDROID_BUILD_DIR=/opt/bomlens-android-build",
+  ]);
+  assert.deepEqual(androidBuildArgs("/res/docker/android", { exists: () => false }), []);
+  assert.deepEqual(androidBuildArgs("", { exists: () => true }), []);
+});
+
+test("defaultAndroidBuildDir points into resources when packaged and into the repo otherwise", () => {
+  assert.match(defaultAndroidBuildDir({ packaged: true, resourcesPath: "/app/resources" }).replaceAll("\\", "/"), /\/app\/resources\/docker\/android$/);
+  assert.match(defaultAndroidBuildDir({ packaged: false }).replaceAll("\\", "/"), /docker\/android$/);
+});
+
+test("prepareAndroidBuildDir copies the recipe under the user data folder and skips on failure", () => {
+  const calls = [];
+  const dest = prepareAndroidBuildDir({
+    source: "/Applications/BomLens.app/Contents/Resources/docker/android",
+    destRoot: "/Users/me/Library/Application Support/BomLens",
+    exists: () => true,
+    remove: (t) => calls.push(["remove", t]),
+    copy: (a, b) => calls.push(["copy", a, b]),
+  });
+  assert.equal(dest.replaceAll("\\", "/"), "/Users/me/Library/Application Support/BomLens/android-build");
+  assert.equal(calls[0][0], "remove");
+  assert.equal(calls[1][0], "copy");
+  const failing = () => {
+    throw new Error("EACCES");
+  };
+  assert.equal(
+    prepareAndroidBuildDir({ source: "/s", destRoot: "/d", exists: () => true, remove: () => {}, copy: failing }),
+    "",
+  );
+  assert.equal(prepareAndroidBuildDir({ source: "/s", destRoot: "/d", exists: () => false }), "");
+  assert.equal(prepareAndroidBuildDir({ source: "", destRoot: "/d" }), "");
+});
+
+test("prepareAndroidBuildDir copies real files over a stale copy", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bomlens-android-"));
+  try {
+    const source = path.join(tmp, "src");
+    const root = path.join(tmp, "user data");
+    fs.mkdirSync(source);
+    fs.mkdirSync(path.join(root, "android-build"), { recursive: true });
+    fs.writeFileSync(path.join(root, "android-build", "stale"), "x");
+    fs.writeFileSync(path.join(source, "Dockerfile"), "FROM scratch\n");
+    const dest = prepareAndroidBuildDir({ source, destRoot: root });
+    assert.equal(fs.readFileSync(path.join(dest, "Dockerfile"), "utf8"), "FROM scratch\n");
+    assert.equal(fs.existsSync(path.join(dest, "stale")), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("androidBuildArgs keeps Windows paths with a drive letter, spaces and Korean names in one argument", () => {
+  const dir = "C:\\Users\\홍 길동\\AppData\\Roaming\\BomLens\\android-build";
+  const args = androidBuildArgs(dir, { exists: () => true });
+  assert.equal(args[0], "-v");
+  assert.equal(args[1], `${dir}:/opt/bomlens-android-build:ro`);
+  assert.equal(args.length, 4);
+});
+
+test("settingsMountArgs mounts only the settings files that exist, read-only, at the CLI's paths", () => {
+  const present = new Set([
+    path.join("/home/u", ".m2", "settings.xml"),
+    path.join("/home/u", ".gradle", "gradle.properties"),
+    path.join("/home/u", ".gradle", "init.d"),
+  ]);
+  const args = settingsMountArgs({
+    home: "/home/u",
+    isFile: (p) => present.has(p) && !p.endsWith("init.d"),
+    isDir: (p) => present.has(p) && p.endsWith("init.d"),
+  });
+  assert.deepEqual(args, [
+    "-v", `${path.join("/home/u", ".m2", "settings.xml")}:/bomlens-settings/m2/settings.xml:ro`,
+    "-v", `${path.join("/home/u", ".gradle", "gradle.properties")}:/bomlens-settings/gradle/gradle.properties:ro`,
+    "-v", `${path.join("/home/u", ".gradle", "init.d")}:/bomlens-settings/gradle/init.d:ro`,
+  ]);
+});
+
+test("gradleUserCacheArgs mounts the Gradle cache and wrapper folders that exist, read-only", () => {
+  const caches = path.join("/home/u", ".gradle", "caches");
+  const dists = path.join("/home/u", ".gradle", "wrapper", "dists");
+  const both = new Set([path.join(caches, "modules-2"), dists]);
+  assert.deepEqual(gradleUserCacheArgs({ home: "/home/u", env: {}, isDir: (p) => both.has(p) }), [
+    "-v", `${caches}:/bomlens-user-cache/gradle:ro`,
+    "-v", `${dists}:/bomlens-user-cache/gradle-wrapper:ro`,
+  ]);
+  // GRADLE_USER_HOME wins over ~/.gradle.
+  const gh = path.join("/data", "gh");
+  assert.deepEqual(gradleUserCacheArgs({
+    home: "/home/u", env: { GRADLE_USER_HOME: gh }, isDir: (p) => p === path.join(gh, "caches", "modules-2"),
+  }), ["-v", `${path.join(gh, "caches")}:/bomlens-user-cache/gradle:ro`]);
+  // No modules-2: nothing; the opt-out: nothing.
+  assert.deepEqual(gradleUserCacheArgs({ home: "/home/u", env: {}, isDir: () => false }), []);
+  assert.deepEqual(gradleUserCacheArgs({
+    home: "/home/u", env: { BOMLENS_GRADLE_USER_CACHE: "false" }, isDir: (p) => both.has(p),
+  }), []);
+});
+
+test("settingsMountArgs covers every file the CLI mounts and nothing when none exist", () => {
+  const all = settingsMountArgs({ home: "/h", isFile: () => true, isDir: () => true });
+  const targets = all.filter((_, i) => i % 2 === 1).map((v) => v.split(":")[1]);
+  assert.deepEqual(targets, [
+    "/bomlens-settings/m2/settings.xml",
+    "/bomlens-settings/m2/settings-security.xml",
+    "/bomlens-settings/gradle/gradle.properties",
+    "/bomlens-settings/gradle/init.gradle",
+    "/bomlens-settings/gradle/init.gradle.kts",
+    "/bomlens-settings/gradle/init.d",
+  ]);
+  assert.ok(all.filter((_, i) => i % 2 === 1).every((v) => v.endsWith(":ro")));
+  assert.deepEqual(settingsMountArgs({ home: "/h", isFile: () => false, isDir: () => false }), []);
+  assert.deepEqual(settingsMountArgs({ home: "" }), []);
+});
+
+test("mavenRepositoryMountArgs mounts ~/.m2/repository read-only when it exists", () => {
+  const repo = path.join("/home/u", ".m2", "repository");
+  const args = mavenRepositoryMountArgs({
+    home: "/home/u",
+    env: {},
+    readFile: () => null,
+    isDir: (p) => p === repo,
+  });
+  assert.deepEqual(args, ["-v", `${repo}:/bomlens-settings/m2/repository:ro`]);
+  assert.deepEqual(mavenRepositoryMountArgs({ home: "/home/u", env: {}, readFile: () => null, isDir: () => false }), []);
+  assert.deepEqual(mavenRepositoryMountArgs({ home: "", env: {}, readFile: () => null, isDir: () => true }), []);
+});
+
+test("mavenRepositoryMountArgs follows <localRepository> outside comments and honours the opt-out", () => {
+  const settings = [
+    "<settings>",
+    "  <!-- <localRepository>/commented/out</localRepository> -->",
+    "  <localRepository>${user.home}/maven-repo</localRepository>",
+    "</settings>",
+  ].join("\n");
+  const seen = [];
+  const args = mavenRepositoryMountArgs({
+    home: "/home/u",
+    env: {},
+    readFile: () => settings,
+    isDir: (p) => (seen.push(p), true),
+  });
+  assert.deepEqual(args, ["-v", "/home/u/maven-repo:/bomlens-settings/m2/repository:ro"]);
+  assert.deepEqual(seen, ["/home/u/maven-repo"]);
+  for (const value of ["false", "0"]) {
+    assert.deepEqual(
+      mavenRepositoryMountArgs({ home: "/home/u", env: { BOMLENS_MAVEN_USER_REPOSITORY: value }, readFile: () => null, isDir: () => true }),
+      [],
+    );
+  }
+  // 다른 속성이나 상대 경로는 추측하지 않는다.
+  for (const value of ["${env.M2}/repo", "relative/repo"]) {
+    assert.deepEqual(
+      mavenRepositoryMountArgs({
+        home: "/home/u",
+        env: {},
+        readFile: () => `<settings><localRepository>${value}</localRepository></settings>`,
+        isDir: () => true,
+      }),
+      [],
+    );
+  }
+});
+
+test("proxyEnvArgs passes the proxy settings by name and leaves out a loopback proxy", () => {
+  const env = {
+    HTTP_PROXY: "http://proxy.example.com:3128",
+    https_proxy: "http://user:secret@proxy.example.com:3128",
+    HTTPS_PROXY: "http://127.0.0.1:3128",
+    http_proxy: "localhost:3128",
+    NO_PROXY: "localhost,.example.com",
+    no_proxy: "",
+  };
+  const args = proxyEnvArgs({ env });
+  assert.deepEqual(args, ["-e", "HTTP_PROXY", "-e", "NO_PROXY", "-e", "https_proxy"]);
+  assert.ok(args.every((a) => a === "-e" || /^[A-Za-z_]+$/.test(a)), "only variable names on the command line, no values");
+  for (const v of ["http://localhost", "https://localhost/", "[::1]:8080", "http://[::1]:3128", "127.0.0.2:80"]) {
+    assert.deepEqual(proxyEnvArgs({ env: { HTTP_PROXY: v } }), [], v);
+  }
+  assert.deepEqual(proxyEnvArgs({ env: { HTTP_PROXY: "http://localhost.corp.example:3128" } }), ["-e", "HTTP_PROXY"]);
+  assert.deepEqual(proxyEnvArgs({ env: {} }), []);
 });

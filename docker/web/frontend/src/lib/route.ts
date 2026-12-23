@@ -14,6 +14,10 @@
  *   `#/scan/<id>`                 → a scan's Overview
  *   `#/scan/<id>/<section>`       → a scan's specific section
  *   `#/scan/<id>/<section>?…`     → that section with its filters applied
+ *   `#/scan/<id>/<section>/<item>` → one item of a section that has them (a
+ *                                    source match under review)
+ *   `#/running/<id>`              → a scan still running: its progress, followed
+ *                                   live, so a reload or another tab joins it
  *
  * `<id>` is the scan's run_id — the run-folder name (`DoneEvent.id`, what
  * `loadScan` takes). `<section>` is a SectionId. Ids are encoded so any run_id
@@ -36,7 +40,9 @@ export type Route =
   /** The External lookup screen. `query.q`, when present, is the term to
    *  prefill and look up immediately (a shared link or a GlobalSearch pick). */
   | { kind: "lookup"; query?: RouteQuery }
-  | { kind: "scan"; id: string; section: SectionId; query?: RouteQuery };
+  | { kind: "scan"; id: string; section: SectionId; item?: string; query?: RouteQuery }
+  /** A running scan's progress screen, by run id. */
+  | { kind: "running"; id: string };
 
 const DEFAULT_SECTION: SectionId = "overview";
 
@@ -60,11 +66,16 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "lookup") {
     return query && Object.keys(query).length ? { kind: "lookup", query } : { kind: "lookup" };
   }
+  if (parts[0] === "running" && parts[1]) {
+    const id = safeDecode(parts[1]);
+    if (id) return { kind: "running", id };
+  }
   if (parts[0] === "scan" && parts[1]) {
     const id = safeDecode(parts[1]);
     if (id) {
       const section = (parts[2] ? safeDecode(parts[2]) : "") as SectionId;
-      const route: Route = { kind: "scan", id, section: section || DEFAULT_SECTION };
+      const item = parts[3] ? safeDecode(parts[3]) : "";
+      const route: Route = { kind: "scan", id, section: section || DEFAULT_SECTION, ...(item && { item }) };
       return query && Object.keys(query).length ? { ...route, query } : route;
     }
   }
@@ -79,10 +90,11 @@ export function buildHash(route: Route): string {
     const q = buildQuery(route.query);
     return q ? `#/lookup?${q}` : "#/lookup";
   }
+  if (route.kind === "running") return `#/running/${encodeURIComponent(route.id)}`;
   const path = `#/scan/${encodeURIComponent(route.id)}`;
   const base =
     route.section && route.section !== DEFAULT_SECTION
-      ? `${path}/${encodeURIComponent(route.section)}`
+      ? `${path}/${encodeURIComponent(route.section)}${route.item ? `/${encodeURIComponent(route.item)}` : ""}`
       : path;
   const q = buildQuery(route.query);
   return q ? `${base}?${q}` : base;
@@ -92,17 +104,17 @@ export function buildHash(route: Route): string {
  * Hash for a scan's section (Overview when omitted) — for `<a href>` targets.
  * Pass `query` to link straight into a filtered view.
  */
-export function scanHash(id: string, section?: SectionId, query?: RouteQuery): string {
-  return buildHash({ kind: "scan", id, section: section ?? DEFAULT_SECTION, query });
+export function scanHash(id: string, section?: SectionId, query?: RouteQuery, item?: string): string {
+  return buildHash({ kind: "scan", id, section: section ?? DEFAULT_SECTION, item, query });
 }
 
 /** Parse a query string into a plain map, dropping empty values. */
 export function parseQuery(search: string): RouteQuery {
-  const out: Record<string, string> = {};
-  for (const [k, v] of new URLSearchParams(search)) {
-    if (k && v) out[k] = v;
-  }
-  return out;
+  // fromEntries defines each key as an own property, so a key such as "__proto__"
+  // from the address bar stays data instead of writing through to the prototype.
+  return Object.fromEntries(
+    [...new URLSearchParams(search)].filter(([k, v]) => k && v),
+  );
 }
 
 /** Serialise a query map, dropping empty values and sorting keys. */
@@ -119,6 +131,11 @@ export function buildQuery(query?: RouteQuery): string {
 /** Hash for the home screen — Recent scans (the logo target). */
 export function homeHash(): string {
   return "#/";
+}
+
+/** Hash for a running scan's progress screen. */
+export function runningHash(id: string): string {
+  return buildHash({ kind: "running", id });
 }
 
 /** Hash for the New scan screen. */

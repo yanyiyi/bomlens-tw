@@ -22,8 +22,8 @@ msgstr ""
 
 #: cisa-guidance.json
 msgctxt "cisa-guidance.json:review.cisa-sbom-author-signature.how"
-msgid "A signature delivered beside the SBOM rather than inside it does not appear here, because this report reads one file. If the SBOM arrived with a detached signature, verify it against the sender's key before treating the contents as theirs, and record that you did. A signature carried inside the document is read automatically and this row will say so."
-msgstr "隨 SBOM 送達、但不在檔案之內的簽章不會出現在此處，因為本報告只讀取單一檔案。若 SBOM 附有分離簽章，請先以寄送方的金鑰驗證，再將內容視為出自對方，並記錄已完成驗證。內嵌於文件中的簽章會自動讀取，本列也會如實顯示。"
+msgid "A signature carried inside the document, or a detached one sitting next to the SBOM as <sbom-filename>.sig (cosign's own convention, e.g. from --sign), is detected automatically and this row will say so. A detached signature under a different name or location is not visible here, because this report only looks for that one convention. Verify it against the sender's key before treating the contents as theirs, and record that you did."
+msgstr "文件內含的簽章，或以 <sbom-filename>.sig 為名放在 SBOM 旁的分離簽章（cosign 的慣例，例如由 --sign 產生），會自動偵測，本列也會如實顯示。其他名稱或位置的分離簽章不會出現在此處，因為本報告只尋找這一種慣例。請先以寄送方的金鑰驗證，再將內容視為出自對方，並記錄已完成驗證。"
 
 #: cisa-guidance.json
 msgctxt "cisa-guidance.json:review.cisa-coverage.how"
@@ -672,23 +672,23 @@ msgstr "更新頻率"
 
 #: g7-guidance.json
 msgctxt "g7-guidance.json:review.g7-slp-data-flow.how"
-msgid "Write down how data moves through the system: where an input comes from, what the model receives, and where its output goes. Confirm the description matches how the system is actually deployed."
-msgstr "寫下資料在系統中的流動方式：輸入從哪裡來、模型收到什麼、輸出流向哪裡。並確認這份描述與系統實際部署的方式相符。"
+msgid "Describe how data moves through the system: where an input comes from, what the model receives, and where its output goes. In BomLens, declare it with the service in the AI declaration (service.dataFlows: the direction, a classification, and the source and destination addresses); the next scan writes it to the SBOM as CycloneDX services[].data, marked as the publisher's declaration. An SBOM from another tool counts when its services carry serviceData. Confirm the description matches how the system is actually deployed."
+msgstr "描述資料在系統中的流動方式：輸入從哪裡來、模型收到什麼、輸出流向哪裡。在 BomLens 中，請於 AI 宣告的服務項目中宣告（service.dataFlows：方向、分類，以及來源與目的地位址）；下次掃描會將其寫入 SBOM 的 CycloneDX services[].data，並標示為發佈者的宣告。其他工具產生的 SBOM，只要服務帶有 serviceData，也視為符合。請確認這份描述與系統實際部署的方式相符。"
 
 #: g7-guidance.json
 msgctxt "g7-guidance.json:review.g7-slp-data-usage.how"
-msgid "State what the system does with the data it receives — whether it is stored, passed to another component, or used for further training. Check this against the privacy notice you publish."
-msgstr "說明系統如何處理收到的資料——是儲存、傳給另一個元件，還是用於進一步訓練。並對照你們公開的隱私權聲明加以檢查。"
+msgid "State what the system does with the data it receives: whether it is stored, passed to another component, or used for further training. In BomLens, write it as the description of each data flow of the declared service (service.dataFlows[].description); the next scan writes it to the SBOM, marked as the publisher's declaration. Check this against the privacy notice you publish."
+msgstr "說明系統如何處理收到的資料：是儲存、傳給另一個元件，還是用於進一步訓練。在 BomLens 中，請寫在所宣告服務的各個資料流說明中 (service.dataFlows[].description)；下次掃描會將其寫入 SBOM，並標示為發佈者的宣告。請對照你們公開的隱私權聲明加以檢查。"
 
 #: g7-guidance.json
 msgctxt "g7-guidance.json:review.g7-slp-io.how"
-msgid "Describe the input and output the system accepts and produces — formats, size limits, and anything it refuses. A person confirms this because a model card lists modalities, not the system's actual interface."
-msgstr "描述系統接受的輸入與產生的輸出——格式、大小限制，以及會拒絕的內容。模型卡列出的是模態，而非系統的實際介面，因此需要人工確認。"
+msgid "Describe the input and output the system accepts and produces: formats, size limits, and anything it refuses. In BomLens, declare the service's input and output kinds (service.inputModality, service.outputModality); the next scan records them on the service, marked as the publisher's declaration. A person confirms the rest, because a model card lists modalities, not the system's actual interface."
+msgstr "描述系統接受的輸入與產生的輸出：格式、大小限制，以及會拒絕的內容。在 BomLens 中，請宣告服務的輸入與輸出種類 (service.inputModality, service.outputModality)；下次掃描會將其記錄在該服務上，並標示為發佈者的宣告。其餘部分需要人工確認，因為模型卡列出的是模態，而非系統的實際介面。"
 
 #: g7-guidance.json
 msgctxt "g7-guidance.json:review.g7-slp-app-area.how"
-msgid "State the field the system is intended for and the uses that are out of scope. This is a decision, not a fact a tool can read, and regulators ask for it directly."
-msgstr "說明系統的預期應用領域，以及不在範圍內的用途。這是一項判斷，不是工具能讀取的事實，而且監管機關會直接要求提供。"
+msgid "State the field the system is intended for and the uses that are out of scope. This is a decision, not a fact a tool can read, and regulators ask for it directly. In BomLens, declare the service's field and what it is for (service.domain, service.informationAboutApplication); the next scan records them on the service, marked as the publisher's declaration."
+msgstr "說明系統的預期應用領域，以及不在範圍內的用途。這是一項判斷，不是工具能讀取的事實，而且監管機關會直接要求提供。在 BomLens 中，請宣告服務的應用領域與用途 (service.domain, service.informationAboutApplication)；下次掃描會將其記錄在該服務上，並標示為發佈者的宣告。"
 
 #: g7-guidance.json
 msgctxt "g7-guidance.json:review.g7-ds-statistics.how"

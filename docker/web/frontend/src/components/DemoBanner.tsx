@@ -1,43 +1,43 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-import { FlaskConical } from "lucide-react";
+import { BeakerIcon } from "@primer/octicons-react";
+import { Banner } from "@primer/react";
 import { useTranslation } from "react-i18next";
 
 import { demoInstallUrl } from "@/lib/demo";
 
 /**
- * The strip the read-only demo shows under the top bar.
+ * The notice the read-only demo shows at the top of every screen.
  *
  * It says two things a visitor needs before they read anything else: the
  * numbers on screen came from a real scan (not mock data), and the actions
  * that would change something are off. Rendered only when the bundle is the
- * demo — `AppShell` gates it, so a normal build never mounts this.
+ * demo (`AppShell` gates it), so a normal build never mounts this.
  */
 export function DemoBanner() {
-  const { t, i18n } = useTranslation("common");
+  const { t, i18n } = useTranslation();
   return (
-    <div
-      role="note"
+    <Banner
+      variant="info"
+      className="bl-demo-banner"
       data-testid="demo-banner"
-      className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-b border-brand/25 bg-brand/5 px-4 py-2 text-xs text-muted-foreground"
+      leadingVisual={<BeakerIcon />}
+      primaryAction={
+        <Banner.PrimaryAction
+          as="a"
+          href={demoInstallUrl(i18n.language)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t("shell.demoBannerCta")}
+        </Banner.PrimaryAction>
+      }
     >
-      <FlaskConical
-        className="h-3.5 w-3.5 shrink-0 self-center text-brand"
-        aria-hidden
-      />
-      <span className="font-medium text-foreground">
-        {t("shell.demoBannerTitle")}
-      </span>
-      <span className="min-w-0 flex-1">{t("shell.demoBannerBody")}</span>
-      <a
-        href={demoInstallUrl(i18n.language)}
-        target="_blank"
-        rel="noreferrer"
-        className="shrink-0 font-medium text-brand underline underline-offset-2 hover:no-underline"
-      >
-        {t("shell.demoBannerCta")}
-      </a>
-    </div>
+      {/* Banner only offers heading levels for its title, and an h2 here would
+          come before the page's own h1. The title is a plain line instead. */}
+      <Banner.Title as={"p" as "h2"}>{t("shell.demoBannerTitle")}</Banner.Title>
+      <Banner.Description>{t("shell.demoBannerBody")}</Banner.Description>
+    </Banner>
   );
 }

@@ -1,6 +1,6 @@
 # Ruby Example
 
-> **English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](../../docs/start/first-scan.md) and the [usage guide](../../docs/reference/cli.md).
+**English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/) and the [usage guide](https://sktelecom.github.io/bomlens/reference/cli/).
 
 This example demonstrates SBOM generation for Ruby projects using Bundler.
 
@@ -20,11 +20,11 @@ This example demonstrates SBOM generation for Ruby projects using Bundler.
 
 ## Generate SBOM
 
-> **Windows**: `scan-sbom.sh` 대신 `..\..\scripts\scan-sbom.bat`를 실행하세요(Git Bash 필요). 명령줄 없이 쓰려면 `scripts\sbom-ui.bat`을 더블클릭 — [시작하기](../../docs/start/first-scan.ko.md) 참고.
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/ruby
-../../scripts/scan-sbom.sh --project "RubyExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "RubyExample" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output

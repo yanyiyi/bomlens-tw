@@ -1,72 +1,60 @@
 <p align="center">
-  <img src="docs/images/logo.svg" alt="BomLens — an SBOM generator" width="300" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg" />
+    <img src="docs/images/logo.svg" alt="BomLens" width="220" />
+  </picture>
 </p>
 
 <h1 align="center">BomLens</h1>
 
-> **BomLens** is a local-first [SBOM](https://sktelecom.github.io/bomlens/concepts/what-is-sbom/) generator and open-source risk assessor. It produces a CycloneDX SBOM, an open-source notice, and a security and license risk report for a single project in seconds — from source code, a container, a binary, firmware, an SBOM you received, or a HuggingFace AI model. CLI or browser UI, no SaaS.
+BomLens generates an [SBOM](https://sktelecom.github.io/bomlens/concepts/what-is-sbom/) (the list of open-source components in a piece of software), an open-source notice, and a security and license risk report for one project. The SBOM is CycloneDX, the OWASP standard JSON format. It reads a source folder or GitHub URL, a container image, a binary or firmware, an SBOM you received (`--analyze`), or a HuggingFace AI model, a model file, a Figshare or HuggingFace dataset, or a publisher's declaration. It runs on your own machine, with no hosted service to sign up for. BomLens is an [OWASP Incubator project](https://owasp.org/www-project-bomlens/).
 
-[![GitHub release](https://img.shields.io/github/v/release/sktelecom/bomlens?style=flat-square)](https://github.com/sktelecom/bomlens/releases)
-[![Container image](https://img.shields.io/badge/ghcr.io-bomlens-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/sktelecom/bomlens/pkgs/container/bomlens)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13059/badge)](https://www.bestpractices.dev/projects/13059)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sktelecom/bomlens/badge)](https://securityscorecards.dev/viewer/?uri=github.com/sktelecom/bomlens)
+[![GitHub release](https://img.shields.io/github/v/release/sktelecom/bomlens?style=flat-square)](https://github.com/sktelecom/bomlens/releases) [![Container image](https://img.shields.io/badge/ghcr.io-bomlens-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/sktelecom/bomlens/pkgs/container/bomlens) [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
+[![OWASP Incubator](https://img.shields.io/badge/OWASP-Incubator-blue?style=flat-square)](https://owasp.org/www-project-bomlens/) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13059/badge)](https://www.bestpractices.dev/projects/13059) [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sktelecom/bomlens/badge)](https://securityscorecards.dev/viewer/?uri=github.com/sktelecom/bomlens)
 
-Try it without installing anything: the [live demo](https://sktelecom.github.io/bomlens/demo/) is the real web UI holding finished scan results. To run your own scans, download the installer for [Windows](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), or go straight to the [CLI](#cli-advanced).
+한국어 문서: [sktelecom.github.io/bomlens/ko](https://sktelecom.github.io/bomlens/ko/). 한국어로 질문하거나 이슈를 남겨도 됩니다.
 
-<p align="center">
-  <img src="docs/images/web-ui-demo.gif" alt="BomLens web UI showing a scan result: the Overview with counts and a severity/license summary, the Components table with filters, the Vulnerabilities list, the Dependencies as a graph and tree, and the Licenses section" width="860" />
-</p>
+<p align="center"><img src="docs/images/web-ui-demo.png" alt="BomLens web UI Overview screen for a finished scan: component/vulnerability/dependency/artifact counts, a needs-attention banner, and the severity and license classification distributions" width="860" /></p>
 
-The demo at [sktelecom.github.io/bomlens/demo](https://sktelecom.github.io/bomlens/demo/) holds one finished scan of each kind: a Spring Boot project from source, a container image (1,393 components), a Raspberry Pi OS device image unpacked as firmware, an AI model as a CycloneDX ML-BOM checked against the G7 minimum elements, and a supplier SBOM checked against the format requirements. Read-only, nothing to install, and nothing is uploaded — it is a frozen copy of results from ordinary local runs.
+## Which way should I start?
 
-## What it does
+| If you want to | Use |
+|---|---|
+| Scan with no commands, on Windows or macOS | The desktop app: [BomLens-Setup.exe](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) (one file for Apple Silicon and Intel Macs). It checks Docker, pulls the image and opens the UI. It is unsigned for now; the [no-CLI quick start](docs/start/no-cli.md) shows how to open it. The signing rules and the privacy policy are in the [code signing policy](docs/reference/code-signing-policy.md). |
+| Script scans or run them in CI | The command line, below. Linux has no desktop app, so use the web UI with `bomlens.sh --ui` |
+| See results before installing | The read-only [live demo](https://sktelecom.github.io/bomlens/demo/), with one finished scan of each kind |
 
-One Docker image, two jobs. It **generates**: scan your source code, a container image, or a binary and get a CycloneDX SBOM, an open-source notice, and a security report. It also **assesses open-source risk** in what you receive — a supplier's finished SBOM (`--analyze`) or a firmware binary — reporting licenses and known vulnerabilities with Critical-7d / High-30d remediation deadlines. Every scan emits the risk report by default. Originally built by SK Telecom for supply-chain security, now open source.
+## Quick start
 
-Languages: Java, Python, Node.js, Ruby, PHP, Rust, Go, .NET, Swift, C/C++ (Conan/vcpkg, or `--identify-vendored` when there is no package manager), Modelica (`annotation(uses(...))` only — the libraries a `.mo` file directly declares, no lockfile or transitive resolution). Inputs: a source folder, a GitHub URL, a ZIP archive, a Docker image, a binary or RootFS, an existing SBOM, a Yocto build directory, firmware, a HuggingFace AI model (CycloneDX ML-BOM checked against the [G7 minimum elements for AI](https://sktelecom.github.io/bomlens/guides/ai-model/), which map to the EU AI Act's Annex IV), an AI model file read offline from its own header (GGUF, safetensors, PyTorch, ONNX and more), or a published research dataset from a Figshare item.
-
-The project is under active development at SK Telecom's open source program office. Releases go out every week or two, and every change runs through CI covering ShellCheck, the scanner integration tests, the web UI contract tests, and a per-language check of the ten example projects.
-
-Full docs — searchable, English and Korean — live at **[sktelecom.github.io/bomlens](https://sktelecom.github.io/bomlens/)**, mirrored under [docs/](docs/):
-
-- [First scan](docs/start/first-scan.md) ([한국어](docs/start/first-scan.ko.md)) — install through your first SBOM
-- [No-CLI quick start](docs/start/no-cli.md) ([한국어](docs/start/no-cli.ko.md)) — click by click, for non-developers
-- [Input scenarios](docs/guides/by-input.md) — GitHub URL, ZIP, local source, an existing SBOM, firmware
-- [CLI reference](docs/reference/cli.md) — every option and environment variable
-- Contributing to the tool itself — [CONTRIBUTING](CONTRIBUTING.md) and the [architecture](docs/concepts/architecture.md)
-
-## Quick Start
-
-Everything runs on a Docker engine (20.10+). The desktop app and web UI manage the image for you; only the CLI asks you to pull it. On Windows, free [Rancher Desktop](https://rancherdesktop.io/) or WSL2 + docker-ce works well; Docker Desktop also works, with licensing caveats for larger organizations.
-
-### Desktop app — no command line (recommended)
-
-Download the installer and double-click it: [BomLens-Setup.exe](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) for Windows or [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) for macOS. It checks Docker, pulls the image, and opens the UI — no console window. The app is unsigned for now; if Windows SmartScreen or macOS blocks it, the [no-CLI quick start](docs/start/no-cli.md) ([한국어](docs/start/no-cli.ko.md)) shows how to proceed. Build details are in [`electron/`](electron/README.md).
-
-![BomLens web UI — name a project, pick a scan target, and choose what to generate (SBOM, open-source notice, security report)](docs/images/web-ui-en.png)
-
-### Web UI
+Everything runs on a Docker engine (20.10+). On Windows the desktop app needs [Rancher Desktop](https://rancherdesktop.io/) (free) or Docker Desktop; docker-ce inside WSL2 works for the command line only.
 
 ```bash
-git clone https://github.com/sktelecom/bomlens.git && cd bomlens
-./scripts/scan-sbom.sh --ui     # opens http://localhost:8080; results save to the current folder
-#   Windows: double-click scripts\sbom-ui.bat
+mkdir -p ~/bomlens && cd ~/bomlens
+curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
+./scripts/bomlens.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
+
+# Web UI: run it from the folder you want to scan; it opens http://localhost:8080
+cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui
 ```
 
-Enter a project name and version, pick a scan target (current folder, GitHub URL, ZIP, SBOM, firmware upload, or Docker image), click Run scan, then view or download the results; live logs stream as it runs. To scan a folder outside the launch directory, add `--mount <dir>` (repeatable, or `--mount /` for the whole host); the desktop app has an Add folder button for the same.
+The archive works on Linux, macOS and WSL, and the first scan pulls the scanner image of that release. The scan writes its files to a `MyApp_1.0.0/` folder in the current directory. `--all` adds the notice, the security report and an SPDX copy to the SBOM, and [Artifacts](docs/reference/artifacts.md) says what each file is. In PowerShell a `.sh` file does not run and prints nothing, so download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) instead, unzip it and double-click `scripts\bomlens-ui.bat` for the web UI, or run the same scan with `scripts\bomlens.bat` (needs Git for Windows). `bomlens-ui.bat` does not pass your Maven or Gradle settings, so a project that needs a company repository is scanned with the desktop app or `bomlens.bat` ([Company network](docs/guides/company-network.md)).
 
-### CLI (advanced)
+Releases up to v1.15.16 name the commands `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`. With one of those archives, type the old name.
 
-```bash
-docker pull ghcr.io/sktelecom/bomlens:latest   # aliases: sbom-generator and sbom-scanner serve the same image
-./scripts/scan-sbom.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
-```
+## Documentation
 
-On Windows, run the same command through `scripts\scan-sbom.bat` (Git for Windows required). Outputs land in a `{Project}_{Version}/` subfolder, prefixed `{Project}_{Version}_…`: `bom.json` (SBOM), `NOTICE.{txt,html}`, `risk-report.{md,html}`, and `security.{json,md,html}`; add `--spdx` for an SPDX 2.3 copy. Other inputs and every option are in the [CLI reference](docs/reference/cli.md) and the [input-scenarios guide](docs/guides/by-input.md).
+The full docs, in English and Korean, are at [sktelecom.github.io/bomlens](https://sktelecom.github.io/bomlens/) and under [docs/](docs/).
 
-## Contributing & License
+- [First scan](docs/start/first-scan.md) and the [no-CLI quick start](docs/start/no-cli.md): install through your first SBOM
+- [Android (Gradle)](docs/guides/android-gradle.md), [Java (Maven)](docs/guides/java-maven.md), [iOS (SwiftPM and CocoaPods)](docs/guides/ios-swift.md), [C/C++ and embedded](docs/guides/identify-vendored.md): what to prepare for each
+- [Input scenarios](docs/guides/by-input.md) for every input form, and [Ecosystems](docs/reference/ecosystems.md) for what each language reads
+- [Company network](docs/guides/company-network.md): proxy, company CA and internal package repositories
+- [CLI reference](docs/reference/cli.md), [CI/CD integration](docs/guides/ci-cd.md), [Verify a release](docs/guides/verify-release.md), [What BomLens does not do](docs/concepts/limitations.md) and the [changelog](CHANGELOG.md)
 
-Issues and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) ([한국어](CONTRIBUTING.ko.md)) and [GitHub Issues](https://github.com/sktelecom/bomlens/issues). For questions, where to ask and what to include are in [SUPPORT.md](SUPPORT.md).
+## Why it exists
 
-Apache License 2.0 · © 2026 SK Telecom Co., Ltd. Bundled third-party tools keep their own licenses — see [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+SK Telecom asks its suppliers to submit an SBOM, and the `skt-submission` conformance profile checks one against the [submission requirements](https://sktelecom.github.io/guide/supply-chain/for-suppliers/requirements/) ([supplier SBOM guide](docs/guides/supplier-sbom.md)). Anyone can use BomLens. For company-wide governance, [TRUSCA](https://github.com/trustedoss/trusca) can run BomLens as its scan engine, and the SBOM can be uploaded to Dependency-Track ([upload guide](docs/guides/upload.md)).
+
+## Contributing and license
+
+Issues and PRs are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) ([한국어](CONTRIBUTING.ko.md)), the [architecture](docs/concepts/architecture.md), and [SUPPORT.md](SUPPORT.md) for where to ask. Apache License 2.0, © 2026 SK Telecom Co., Ltd. Bundled third-party tools keep their own licenses; see [NOTICE](NOTICE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

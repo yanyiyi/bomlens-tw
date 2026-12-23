@@ -25,6 +25,7 @@ export function Disclosure({
   size = "sm",
   className,
   summaryClassName,
+  onToggle,
   children,
 }: {
   summary: ReactNode;
@@ -32,24 +33,34 @@ export function Disclosure({
   size?: "sm" | "md";
   className?: string;
   summaryClassName?: string;
+  /** Called with the new open state whenever the user opens or closes it. */
+  onToggle?: (open: boolean) => void;
   children: ReactNode;
 }) {
   // Captured once so React never fights the user's own open/close toggling.
   const [initialOpen] = useState(defaultOpen);
   return (
-    <details className={cn("group", className)} open={initialOpen}>
+    <details
+      className={className}
+      open={initialOpen}
+      onToggle={onToggle ? (e) => onToggle(e.currentTarget.open) : undefined}
+    >
       <summary
         className={cn(
           "flex cursor-pointer list-none items-center rounded-sm",
+          "transition-colors duration-fast ease-out-soft hover:bg-muted/50",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "[&::-webkit-details-marker]:hidden",
           size === "md" ? "gap-2" : "gap-1.5",
           summaryClassName,
         )}
       >
+        {/* Turns on its OWN <details> only. A `group-open:` variant matches any
+            open ancestor, so a closed fold inside an open one showed a turned
+            chevron; the child combinators pin it to the nearest details. */}
         <ChevronRight
           className={cn(
-            "shrink-0 text-muted-foreground transition-transform duration-fast ease-out-soft group-open:rotate-90",
+            "shrink-0 text-muted-foreground transition-transform duration-fast ease-out-soft [details[open]>summary>&]:rotate-90",
             size === "md" ? "h-4 w-4" : "h-3.5 w-3.5",
           )}
           aria-hidden

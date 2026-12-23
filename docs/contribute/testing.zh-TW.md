@@ -45,9 +45,11 @@ tests/
 
 ### 只測試特定語言
 
+`test-scan.sh` 沒有只執行單一測試區塊的選項。若只想檢查某一種語言或輸入類型，請直接對相關的範例專案執行掃描：
+
 ```bash
-./tests/cases/test-java.sh
-./tests/cases/test-nodejs.sh
+cd examples/nodejs
+../../scripts/bomlens.sh --project NodeExample --version 1.0.0 --generate-only
 ```
 
 ## 執行模式
@@ -84,45 +86,7 @@ Verbose 模式的輸出範例：
 
 ## 撰寫測試 {#writing-tests}
 
-要新增一種語言的支援時，請照下面的格式撰寫測試案例。
-
-```bash
-# tests/cases/test-kotlin.sh
-
-#!/usr/bin/env bash
-set -euo pipefail
-
-source "$(dirname "$0")/../helpers/assert.sh"
-source "$(dirname "$0")/../helpers/setup.sh"
-
-TEST_NAME="Kotlin Gradle 原始碼分析"
-EXAMPLE_DIR="examples/kotlin"
-
-setup_test "$TEST_NAME"
-
-# 產生 SBOM
-run_scan \
-  --project "KotlinExample" \
-  --version "1.0.0" \
-  --target "$EXAMPLE_DIR" \
-  --generate-only
-
-# 斷言
-assert_file_exists "KotlinExample_1.0.0_bom.json"
-assert_json_field ".bomFormat" "CycloneDX"
-assert_json_field ".specVersion" "1.6"
-assert_components_count_gte 1
-assert_purl_prefix "pkg:maven/"  # Kotlin 使用 Gradle／Maven 生態系
-
-teardown_test
-```
-
-接著在 `tests/test-scan.sh` 註冊這個新測試。
-
-```bash
-# 加在 tests/test-scan.sh 內部
-source "$(dirname "$0")/cases/test-kotlin.sh"
-```
+要新增一種語言的支援時，請在 `tests/test-scan.sh` 新增一個測試區塊，並參考既有區塊的寫法（Test 3 的 Java Maven 區塊是很好的範本）：在測試工作目錄建立測試用專案，呼叫 `run_scan_with_logs`，以 `find_bom_file` 找出產生的 BOM，再用 `jq` 或 `assert_bom_sane`、`assert_spdx_sane`、`assert_root_has_direct_deps` 檢查結果。請依周圍區塊的做法遞增 `PASSED` 或 `FAILED`，失敗時呼叫 `show_failure_log`。
 
 完整流程請看[套件管理器指南](package-managers.md)。
 
@@ -165,7 +129,7 @@ jq '[.components[].licenses[]?.license.id] | unique' NodeExample_1.0.0_bom.json
 ### 針對特定測試除錯
 
 ```bash
-DEBUG_MODE=true ./tests/cases/test-nodejs.sh
+DEBUG_MODE=true ./tests/test-scan.sh
 ```
 
 ## CI 整合

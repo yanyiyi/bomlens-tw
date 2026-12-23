@@ -10,6 +10,7 @@ import type { ComponentItem, DoneEvent } from "./api";
 import { riskRank } from "./components";
 import { baseTally, kindTally, splitChecks } from "./conformance";
 import type { SectionId } from "./nav";
+import { inputSbomFileName, isAiScan } from "./results";
 
 export interface AttentionItem {
   id: "malicious" | "conformance" | "vulns" | "review" | "modelRisk" | "conformanceGap";
@@ -19,6 +20,8 @@ export interface AttentionItem {
   tone: "critical" | "high" | "info";
   /** Section to open when the item is actioned. */
   target: SectionId;
+  /** Filter to open it with, when the section can apply one. */
+  query?: Record<string, string>;
 }
 
 /**
@@ -38,11 +41,17 @@ export function needsAttention(result: DoneEvent): AttentionItem[] {
     items.push({ id: "malicious", count: malicious, tone: "critical", target: "components" });
   }
 
-  // Supplier-SBOM review: a failed format conformance leads the list — an
-  // incomplete or non-conformant SBOM makes the vuln and license findings below
-  // unreliable, so it should be fixed first.
+  // A failed format conformance leads the list — an incomplete or
+  // non-conformant SBOM makes the vuln and license findings below unreliable,
+  // so it should be fixed first. This mirrors nav.ts's gate on the
+  // Conformance section itself: a self-generated AI SBOM's G7 rollup lives on
+  // Models & datasets instead (see that file), so it is excluded here too to
+  // avoid pointing at a section that isn't shown; every other scan (supplied
+  // or self-generated software) shows the section, so its findings belong
+  // here just as much as a supplier's.
   const conf = result.conformance;
-  if (conf && conf.result === "fail") {
+  const conformanceVisible = Boolean(inputSbomFileName(result)) || !isAiScan(result);
+  if (conformanceVisible && conf && conf.result === "fail") {
     const failed = baseTally(splitChecks(conf.checks ?? []).base).failed;
     if (failed > 0) {
       items.push({ id: "conformance", count: failed, tone: "high", target: "conformance" });
@@ -59,6 +68,8 @@ export function needsAttention(result: DoneEvent): AttentionItem[] {
         count: crit + high,
         tone: crit > 0 ? "critical" : "high",
         target: "vulnerabilities",
+        // Opens the Critical and High rows this count is made of.
+        query: { view: "critical-high" },
       });
     }
   }
@@ -91,7 +102,7 @@ export function needsAttention(result: DoneEvent): AttentionItem[] {
   // mandatory check above: this SBOM passes and still has documentation gaps a
   // person can close, which is the whole point of the advisory baselines. Last,
   // and informational, because nothing here blocks the SBOM.
-  if (conf && conf.result !== "fail") {
+  if (conformanceVisible && conf && conf.result !== "fail") {
     const actionable = kindTally(conf.checks ?? []).actionable;
     if (actionable > 0) {
       items.push({
@@ -151,4 +162,142 @@ function riskyComponents(result: DoneEvent): ComponentItem[] {
  */
 export function riskyComponentCount(result: DoneEvent): number {
   return riskyComponents(result).length;
+}
+
+/**
+ * One thing worth looking at first, with where its number came from. A reference
+ * order for reading the scan, not a verdict: nothing here judges the scan or ranks
+ * importance, and every figure is a count BomLens already derives.
+ */
+export interface FirstCheck {
+  id: "knownExploited" | "fixableSevere" | "requiredItems";
+  count: number;
+  /** Section to open. */
+  target: SectionId;
+  /** Filter to open it with, when the section can apply one. */
+  query?: Record<string, string>;
+  /** Which of the scan's results the count was taken from. */
+  source: "vulnerabilities" | "conformance";
+  /** Vulnerability counts only: the rows counted and the scan's total. The
+   *  server lists a bounded number of rows, so the two can differ; the screen
+   *  says so instead of presenting a partial count as the whole. */
+  rowsListed?: number;
+  rowsTotal?: number;
+}
+
+/**
+ * Up to `limit` items to look at first, in a fixed reference order: findings
+ * known to be exploited, then Critical or High findings that already have a
+ * fixed version, then the required conformance items still open. Returns an
+ * empty list when none applies, and the caller leaves the block out.
+ *
+ * Counts come from the vulnerability rows the scan carries and from the
+ * conformance checks. Nothing is recomputed from anywhere else.
+ */
+export function firstChecks(result: DoneEvent, limit = 3): FirstCheck[] {
+  const items: FirstCheck[] = [];
+  const sec = result.security;
+  const rows = sec?.vulnerabilities ?? [];
+  const partial = (): Pick<FirstCheck, "rowsListed" | "rowsTotal"> =>
+    sec && rows.length < sec.TOTAL ? { rowsListed: rows.length, rowsTotal: sec.TOTAL } : {};
+
+  const kev = rows.filter((v) => v.kev).length;
+  if (kev > 0) {
+    items.push({
+      id: "knownExploited",
+      count: kev,
+      target: "vulnerabilities",
+      // The preset that lists exactly the rows counted.
+      query: { view: "exploited" },
+      source: "vulnerabilities",
+      ...partial(),
+    });
+  }
+
+  const fixable = rows.filter(
+    (v) => (v.severity === "CRITICAL" || v.severity === "HIGH") && Boolean(v.fixed),
+  );
+  if (fixable.length > 0) {
+    // One preset that lists exactly the counted rows: a severity filter alone
+    // would drop either the Critical or the High ones, or keep unfixed rows.
+    items.push({
+      id: "fixableSevere",
+      count: fixable.length,
+      target: "vulnerabilities",
+      query: { view: "fixable-severe" },
+      source: "vulnerabilities",
+      ...partial(),
+    });
+  }
+
+  // Same gate as needsAttention: the Conformance section is not shown for a
+  // self-generated AI SBOM, so pointing at it would be a dead end.
+  const conf = result.conformance;
+  const conformanceVisible = Boolean(inputSbomFileName(result)) || !isAiScan(result);
+  if (conformanceVisible && conf && conf.result === "fail") {
+    const open = baseTally(splitChecks(conf.checks ?? []).base).failed;
+    if (open > 0) {
+      items.push({
+        id: "requiredItems",
+        count: open,
+        target: "conformance",
+        source: "conformance",
+      });
+    }
+  }
+
+  return items.slice(0, Math.max(0, limit));
+}
+
+/**
+ * The "Needs attention" rows the Overview shows beside the first-checks block,
+ * without the rows that block already carries. A failed conformance is always
+ * its "required items" row (same count, same target). The Critical-and-High
+ * row is dropped only when every one of those findings has a fixed version, so
+ * the "with a fixed version" row counts exactly the same findings; when some
+ * have no fix the two numbers differ and both stay.
+ */
+export function overviewAttention(result: DoneEvent): AttentionItem[] {
+  const shown = firstChecks(result);
+  const fixable = shown.find((c) => c.id === "fixableSevere");
+  return needsAttention(result).filter((i) => {
+    if (i.id === "conformance") return false;
+    if (i.id === "vulns" && fixable && fixable.rowsListed === undefined) {
+      return fixable.count !== i.count;
+    }
+    return true;
+  });
+}
+
+/**
+ * End-of-life and outdated components as rows of the "Needs attention" list.
+ * They used to be jump cards that opened Components without a filter, so the
+ * count on the card and the rows it led to disagreed. Each row now carries the
+ * filter that lists exactly the components it counted (`eol=1`, `outdated=1`).
+ * `atRisk` is how many of the end-of-life ones also carry a vulnerability.
+ */
+export interface StaleRow {
+  id: "eol" | "outdated";
+  count: number;
+  atRisk?: number;
+  target: SectionId;
+  query: Record<string, string>;
+}
+
+export function staleRows(result: DoneEvent): StaleRow[] {
+  const sb = result.sbom;
+  const rows: StaleRow[] = [];
+  if ((sb?.eolCount ?? 0) > 0) {
+    rows.push({
+      id: "eol",
+      count: sb!.eolCount!,
+      atRisk: (sb?.atRiskCount ?? 0) > 0 ? sb!.atRiskCount : undefined,
+      target: "components",
+      query: { eol: "1" },
+    });
+  }
+  if ((sb?.outdatedCount ?? 0) > 0) {
+    rows.push({ id: "outdated", count: sb!.outdatedCount!, target: "components", query: { outdated: "1" } });
+  }
+  return rows;
 }

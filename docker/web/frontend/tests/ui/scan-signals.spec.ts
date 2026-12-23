@@ -46,6 +46,16 @@ const EMPTY_SOURCE = {
   sbom: { components: 0, componentList: [] },
 };
 
+/** A source scan that found nothing AND whose dependency analyzer also
+ *  couldn't run: the shape that made the two banners contradict each other.
+ *  "Direct dependencies only" implies there ARE direct dependencies,
+ *  which isn't true when components is 0. */
+const EMPTY_SOURCE_DEGRADED = {
+  ...base,
+  mode: "SOURCE",
+  sbom: { components: 0, componentList: [], sbomToolDegraded: "disk-space" },
+};
+
 /** The same scan with a manifest present — the banner must stay away. */
 const NORMAL_SOURCE = {
   ...base,
@@ -107,6 +117,72 @@ test("a scan with no components warns instead of reading as clean", async ({ pag
   await expect(banner).toContainText(/requirements\.txt/);
 });
 
+test("a zero-component scan does not also claim direct dependencies were found", async ({ page }) => {
+  await stub(page, { firmware: false, scanoss: false, docker: true }, EMPTY_SOURCE_DEGRADED);
+  await page.goto("/#/new");
+  await fillAndRun(page);
+
+  // The zero-components banner still shows, and folds in the degraded cause
+  // instead of leaving it unmentioned.
+  const banner = page.getByTestId("zero-components");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText(/couldn't run, so even direct dependencies/i);
+
+  // The separate "direct dependencies only" banner must NOT also render: at
+  // 0 components its own claim (dependencies were found, just not resolved
+  // transitively) would contradict the banner above.
+  await expect(page.getByText("Direct dependencies only")).toHaveCount(0);
+});
+
+/** An empty result the engine graded unreliable: the sentences are its own. */
+const EMPTY_SOURCE_GRADED = {
+  ...base,
+  mode: "SOURCE",
+  sbom: { components: 0, componentList: [] },
+  completeness: {
+    grade: "unreliable",
+    gradeLabel: { en: "Unreliable", ko: "신뢰 불가" },
+    componentCount: 0,
+    reasons: [
+      {
+        code: "empty-with-manifests",
+        grade: "unreliable",
+        detail: "pom.xml",
+        message: { en: "The source declares dependencies (pom.xml) but the scan found no component.", ko: "소스에 의존성이 선언되어 있지만(pom.xml) 컴포넌트가 없습니다." },
+        fix: { en: "Find the cause in the scan log and scan again.", ko: "스캔 로그에서 원인을 찾아 다시 스캔하세요." },
+      },
+    ],
+  },
+};
+
+test("a graded result shows the engine's reasons instead of the generic zero-components text", async ({ page }) => {
+  await stub(page, { firmware: false, scanoss: false, docker: true }, EMPTY_SOURCE_GRADED);
+  await page.goto("/#/new");
+  await fillAndRun(page);
+
+  const banner = page.getByTestId("completeness");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("Result completeness: Unreliable");
+  await expect(banner).toContainText(/declares dependencies \(pom\.xml\)/);
+  await expect(banner).toContainText(/Find the cause in the scan log/);
+  await expect(page.getByTestId("zero-components")).toHaveCount(0);
+});
+
+test("a graded empty result does not read as no vulnerabilities on the overview card", async ({ page }) => {
+  const done = {
+    ...EMPTY_SOURCE_GRADED,
+    security: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, UNKNOWN: 0, TOTAL: 0, vulnerabilities: [] },
+  };
+  await stub(page, { firmware: false, scanoss: false, docker: true }, done);
+  await page.goto("/#/new");
+  await fillAndRun(page);
+
+  const card = page.getByTestId("severity-incomplete");
+  await expect(card).toContainText("not a clean result");
+  await expect(card).toContainText("Unreliable");
+  await expect(page.getByText("No vulnerabilities found")).toHaveCount(0);
+});
+
 test("a scan that found components shows no such warning", async ({ page }) => {
   await stub(page, { firmware: false, scanoss: false, docker: true }, NORMAL_SOURCE);
   await page.goto("/#/new");
@@ -131,6 +207,74 @@ test("an AI model scan is not warned about its empty component list", async ({ p
   await fillAndRun(page);
 
   await expect(page.getByTestId("zero-components")).toHaveCount(0);
+});
+
+// Firmware scope: what the unpacker could not open. The vulnerability counts
+// describe only what was opened, so the overview says how much that was.
+const FIRMWARE_PARTIAL = {
+  ...base,
+  mode: "FIRMWARE",
+  sbom: {
+    components: 1,
+    firmwareScope: {
+      unknownPercent: 25,
+      unknownBytes: 250000,
+      failedSteps: 2,
+      encryptedRegions: 1,
+      failedFormats: ["ubi"],
+      missingExtractors: ["sasquatch"],
+      namesMore: 0,
+    },
+    componentList: [
+      { name: "busybox", version: "1.36.1", group: "", purl: "pkg:generic/busybox@1.36.1", type: "library", licenses: ["GPL-2.0-only"] },
+    ],
+  },
+};
+
+const FIRMWARE_OPENED_FULLY = {
+  ...FIRMWARE_PARTIAL,
+  sbom: { ...FIRMWARE_PARTIAL.sbom, firmwareScope: null },
+};
+
+test("a firmware scan that could not open part of the image says how much", async ({ page }) => {
+  await stub(page, { firmware: true, scanoss: false, docker: true }, FIRMWARE_PARTIAL);
+  await page.goto("/#/new");
+  await fillAndRun(page);
+
+  const note = page.getByTestId("firmware-scope");
+  await expect(note).toBeVisible();
+  await expect(note).toContainText("25%");
+  await expect(note).toContainText("ubi");
+  await expect(note).toContainText("sasquatch");
+  // It states scope; it must not read as a failed scan.
+  await expect(note).not.toContainText(/fail(ed|ure)\b/i);
+});
+
+// A submitted SBOM is the supplier's data. Its firmware properties are not this
+// scan's statement about its own coverage, so the note stays away from it: the
+// run keeps the submitted document as _input.json, which is what marks it.
+test("a submitted SBOM never gets the firmware scope note", async ({ page }) => {
+  const submitted = {
+    ...FIRMWARE_PARTIAL,
+    mode: "ANALYZE",
+    results: [
+      ...(FIRMWARE_PARTIAL as { results?: unknown[] }).results ?? [],
+      { name: "supplier_1.0_input.json", size: 100 },
+    ],
+  };
+  await stub(page, { firmware: true, scanoss: false, docker: true }, submitted);
+  await page.goto("/#/new");
+  await fillAndRun(page);
+
+  await expect(page.getByTestId("firmware-scope")).toHaveCount(0);
+});
+
+test("a firmware scan that opened everything shows no scope note", async ({ page }) => {
+  await stub(page, { firmware: true, scanoss: false, docker: true }, FIRMWARE_OPENED_FULLY);
+  await page.goto("/#/new");
+  await fillAndRun(page);
+
+  await expect(page.getByTestId("firmware-scope")).toHaveCount(0);
 });
 
 // 20-b: versions the resolver chose, not versions anyone installed. Measured on
@@ -212,7 +356,7 @@ test("the licence-decision filter narrows to the rows a person has to resolve", 
   await page.getByRole("link", { name: /^Components/ }).first().click();
 
   await page.getByRole("button", { name: /^Filters/ }).click();
-  await page.getByRole("checkbox", { name: "Licence to decide" }).check();
+  await page.getByRole("menuitemcheckbox", { name: "License to decide" }).click();
   await page.keyboard.press("Escape");
 
   await expect(page.getByText("python-dateutil", { exact: true }).first()).toBeVisible();
@@ -242,7 +386,7 @@ test("the filter is not offered when every licence was placed", async ({ page })
   await page.getByRole("link", { name: /^Components/ }).first().click();
 
   await page.getByRole("button", { name: /^Filters/ }).click();
-  await expect(page.getByRole("checkbox", { name: "Licence to decide" })).toHaveCount(0);
+  await expect(page.getByRole("menuitemcheckbox", { name: "License to decide" })).toHaveCount(0);
 });
 
 // 20-d: the scan log is streamed and never stored, so a result opened later had
@@ -263,6 +407,11 @@ test("warnings the scan emitted survive onto the result screen", async ({ page }
   await page.goto("/#/new");
   await fillAndRun(page);
 
+  // This scan found nothing and warned, so two warning notices apply and they
+  // share one banner; the warning lines sit in its "Details" fold.
+  const merged = page.getByTestId("merged-warning");
+  await expect(merged).toBeVisible();
+  await merged.getByText("Details", { exact: true }).click();
   const box = page.getByTestId("scan-warnings");
   await expect(box).toBeVisible();
   await expect(box).toContainText("No package manifest detected");

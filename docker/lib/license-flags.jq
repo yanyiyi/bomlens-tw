@@ -9,7 +9,11 @@
 # Scope is deliberately narrow: the licenses that standard OSS-compliance tooling
 # does NOT already make obvious and that the AI guidance (OpenChain 3.5, G7)
 # calls out — behavioral-use restrictions (RAIL/OpenRAIL, Llama/Gemma/Falcon
-# community licenses) and non-commercial terms (CC-BY-NC…). Permissive (MIT,
+# community licenses), non-commercial terms (CC-BY-NC…) and no-derivatives
+# terms (CC-BY-ND…), and a license text that names no open source license
+# but a commercial or proprietary one ("commercial", "Proprietary", "Other/
+# Proprietary License", "All rights reserved"), which grants only what the
+# vendor's own terms say. Permissive (MIT,
 # Apache) and ordinary copyleft (GPL/LGPL) are intentionally NOT flagged here, so
 # a normal software scan's NOTICE is unchanged.
 #
@@ -19,6 +23,8 @@ def license_flag($s):
   (($s // "") | ascii_downcase | gsub("[ ._/-]+"; " ")) as $n |
   if   ($n | test("openrail|\\brail\\b|responsible ai|community license|\\bllama|\\bgemma\\b|falcon llm")) then "behavioral-use"
   elif ($n | test("cc by nc|non ?commercial")) then "non-commercial"
+  elif ($n | test("cc by nd|no ?deriv(ative)?s|no derivative works")) then "no-derivatives"
+  elif ($n | test("\\bcommercial\\b|\\bproprietary\\b|all rights reserved|closed source")) then "proprietary"
   else "" end;
 
 # ---------------------------------------------------------------------------
@@ -41,7 +47,86 @@ def license_flag($s):
 # Known permissive SPDX ids (uppercased). An allowlist, not a heuristic — keep
 # in sync with the PERMISSIVE set in licenses.ts (single line: the drift guard
 # extracts the quoted ids from this def).
-def permissive_ids: ["MIT","MIT-0","ISC","0BSD","BSD-2-CLAUSE","BSD-3-CLAUSE","APACHE-2.0","APACHE-1.1","ZLIB","UNLICENSE","BSL-1.0","PSF-2.0","PYTHON-2.0","CC0-1.0","WTFPL","NCSA","X11"];
+def permissive_ids: ["MIT","MIT-0","ISC","0BSD","BSD-2-CLAUSE","BSD-3-CLAUSE","BSD-3-CLAUSE-LBNL","APACHE-2.0","APACHE-1.1","ZLIB","UNLICENSE","BSL-1.0","PSF-2.0","PYTHON-2.0","CC0-1.0","WTFPL","NCSA","X11","MIT-X11","UNICODE-3.0","UNICODE-DFS-2016"];
+
+# Worst-of ranking across a component's licenses (licenses.ts TIER_RANK):
+# network > strong > weak > uncategorized > permissive. Known copyleft outranks
+# an unknown license; an unknown license outranks known-permissive.
+def class_rank: {"network-copyleft": 5, "strong-copyleft": 4, "weak-copyleft": 3, "uncategorized": 2, "permissive": 1};
+
+# ---------------------------------------------------------------------------
+# Strict SPDX expression parser: parentheses, AND over OR, WITH.
+#
+# MIRROR of parseSpdxExpression in licenses.ts. A term is ONE token (an id,
+# optionally `<id> WITH <exception>`), so prose that merely contains the word "or"
+# ("GNU General Public License v2 or later") does not parse and the callers fall
+# back to what they did before.
+#
+# spdx_tree parses into a tree: a term is a string, an operator is
+# {op: "and"|"or", a: [operand, ...]}. It is linear in the length of the
+# expression. A stray parenthesis or an operator in the wrong place gives null.
+#
+# spdx_dnf turns the tree into disjunctive normal form, the same shape
+# parse_license_expr returns: a list of OR alternatives, each a list of AND
+# terms. Distributing AND over OR is exact for the two combinators used on it
+# (best of the alternatives, worst of the terms), so nesting needs no new
+# evaluation rule. The expansion grows exponentially with the number of ANDed
+# OR groups, so it stops as soon as it would pass 64 alternatives and gives []
+# instead. Every step only grows the list, so stopping early gives the same
+# answer as expanding fully and checking at the end. Callers that need an
+# answer above that size read the tree directly (tree_leaves, tree_verdict).
+# ---------------------------------------------------------------------------
+def spdx_dnf_cap: 64;
+
+def spdx_tree_or($t; $start):
+  def prim($i):
+    ($t[$i] // "") as $x
+    | if $x == "(" then
+        spdx_tree_or($t; $i + 1) as $r
+        | if ($t[$r.i] // "") == ")" then {n: $r.n, i: ($r.i + 1)} else error("unbalanced") end
+      elif $x == "" or ($x | test("^(and|or|\\))$"; "i")) then error("syntax")
+      elif (($t[$i + 1] // "") | ascii_upcase) == "WITH" then
+        (($t[$i + 2] // "") as $e
+         | if $e == "" or ($e | test("^(and|or|[()])$"; "i")) then error("syntax")
+           else {n: ($x + " WITH " + $e), i: ($i + 3)} end)
+      else {n: $x, i: ($i + 1)} end;
+  def andp($i):
+    prim($i) | {a: [.n], i}
+    | until((($t[.i] // "") | ascii_upcase) != "AND";
+            prim(.i + 1) as $r | {a: (.a + [$r.n]), i: $r.i})
+    | if (.a | length) == 1 then {n: .a[0], i} else {n: {op: "and", a}, i} end;
+  andp($start) | {a: [.n], i}
+  | until((($t[.i] // "") | ascii_upcase) != "OR";
+          andp(.i + 1) as $r | {a: (.a + [$r.n]), i: $r.i})
+  | if (.a | length) == 1 then {n: .a[0], i} else {n: {op: "or", a}, i} end;
+
+def spdx_tree($s):
+  ((($s // "") | gsub("\\("; " ( ") | gsub("\\)"; " ) ")) | [splits("\\s+")] | map(select(. != ""))) as $t
+  | if ($t | length) == 0 then null
+    else
+      (try spdx_tree_or($t; 0) catch null)
+      | if . == null or .i != ($t | length) then null else .n end
+    end;
+
+# Every term of a tree, in order (duplicates kept).
+def tree_leaves:
+  if type == "string" then . else .a[] | tree_leaves end;
+
+# DNF of a tree, or an error once it would pass spdx_dnf_cap alternatives.
+def tree_dnf:
+  if type == "string" then [[.]]
+  elif .op == "or" then
+    reduce (.a[] | tree_dnf) as $r ([];
+      if (length + ($r | length)) > spdx_dnf_cap then error("too-many") else . + $r end)
+  else
+    reduce (.a[] | tree_dnf) as $r ([[]];
+      if (length * ($r | length)) > spdx_dnf_cap then error("too-many")
+      else [.[] as $x | $r[] as $y | $x + $y] end)
+  end;
+
+def spdx_dnf($s):
+  spdx_tree($s) as $tree
+  | if $tree == null then [] else (try ($tree | tree_dnf) catch []) end;
 
 # Classify ONE license id/name/expression. Order matters: AGPL and LGPL are
 # matched before the bare GPL test so they don't fall to strong-copyleft, and a
@@ -61,12 +146,20 @@ def permissive_ids: ["MIT","MIT-0","ISC","0BSD","BSD-2-CLAUSE","BSD-3-CLAUSE","A
 # CC-BY-NC, CC-BY-ND) impose attribution or a field-of-use limit but never
 # propagate the license, so they land on permissive for THIS axis — a
 # non-commercial restriction is a real limitation, but flagging it is
-# license_flag's job (bomlens:licenseReview), not this one's; CC-BY-NC is
-# already caught there. CC-BY-ND is not, and neither axis currently says so.
+# license_flag's job (bomlens:licenseReview), not this one's; CC-BY-NC and
+# CC-BY-ND are caught there.
 def license_class($s):
   (($s // "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $id
-  | if $id == "" then "uncategorized"
+  | (if (([$id | scan("/")] | length) == 1 and ($id | test("://") | not)) then ($id | sub("\\s*/\\s*"; " OR ")) else $id end) as $x
+  | (if ($x | test("\\s(and|or)\\s|[()]"; "i")) then spdx_tree($x) | [select(. != null) | tree_leaves] | unique else [] end) as $terms
+  | if ($terms | length) > 1 or (($terms | length) == 1 and $terms[0] != $id) then
+      # An SPDX expression: the strength of the worst term. The label is a warning, so
+      # it never takes the most permissive branch of an OR (the verdict does that).
+      $terms | map(license_class(.)) | max_by(class_rank[.])
+    elif $id == "" then "uncategorized"
     elif ((permissive_ids | index($id | ascii_upcase)) != null) then "permissive"
+    elif ($id | test("^\\S+\\s+WITH\\s+\\S+$"; "i"))
+         and ((permissive_ids | index($id | sub("\\s+WITH\\s+.*$"; "") | ascii_upcase)) != null) then "permissive"
     elif ($id | test("\\bAGPL"; "i")) then "network-copyleft"
     elif ($id | test("\\bLGPL"; "i")) then "weak-copyleft"
     elif ($id | test("\\b(MPL|EPL|CDDL|CPL|OSL|EUPL|CeCILL|Sleepycat)\\b"; "i")) then "weak-copyleft"
@@ -76,16 +169,65 @@ def license_class($s):
     elif ($id | test("\\bCC-BY\\b"; "i")) then "permissive"
     else "uncategorized" end;
 
-# Worst-of ranking across a component's licenses (licenses.ts TIER_RANK):
-# network > strong > weak > uncategorized > permissive. Known copyleft outranks
-# an unknown license; an unknown license outranks known-permissive.
-def class_rank: {"network-copyleft": 5, "strong-copyleft": 4, "weak-copyleft": 3, "uncategorized": 2, "permissive": 1};
+
+# ---------------------------------------------------------------------------
+# Generic-classifier redundancy, MIRRORED in licenses.ts (worstTier).
+#
+# A component can carry the same license twice: a precise SPDX id (from a
+# lockfile or wheel metadata) and a PyPI trove-classifier string ("License ::
+# OSI Approved :: BSD License") for the same grant. The classifier alone is
+# genuinely ambiguous (which BSD?) and stays uncategorized on its own — that
+# headline rule is unchanged. But worst-of was treating the SAME license
+# stated twice as if the second statement were an unrelated, unidentified
+# second license, which pulled real python packages (babel, python-dateutil,
+# every Jupyter package pinning "BSD License" alongside "BSD-3-Clause") down
+# to Uncategorized despite an exact, known-permissive id sitting right next to
+# it in the same array. Only drop the generic string when a specific id from
+# its OWN family is also present on the SAME component — a genuinely
+# different second license (nvidia-nvtx's Apache-2.0 + Other/Proprietary
+# License, python-dateutil's + Dual License) still pulls the class down, since
+# neither is this classifier's family.
+def generic_license_synonym_family($s):
+  {
+    "BSD LICENSE": "BSD",
+    "APACHE SOFTWARE LICENSE": "APACHE",
+    "APACHE LICENSE 2.0": "APACHE",
+    "APACHE LICENSE, VERSION 2.0": "APACHE",
+    "MIT LICENSE": "MIT",
+    "PYTHON SOFTWARE FOUNDATION LICENSE": "PYTHON"
+  }[$s];
+
+def license_family_ids($family):
+  {
+    "BSD": ["BSD-2-CLAUSE", "BSD-3-CLAUSE"],
+    "APACHE": ["APACHE-1.1", "APACHE-2.0"],
+    "MIT": ["MIT", "MIT-0"],
+    "PYTHON": ["PSF-2.0", "PYTHON-2.0"]
+  }[$family];
+
+# Drop a generic classifier string from $ids when the same list also carries a
+# precise id from its family; every other string (including a genuinely
+# unidentified one) passes through untouched.
+def drop_redundant_generic_synonyms($ids):
+  ($ids | map(ascii_upcase)) as $upper
+  | $ids | map(
+      . as $id
+      | generic_license_synonym_family($id | ascii_upcase) as $family
+      | select(
+          $family == null
+          or ([$upper[] | select(. as $u | license_family_ids($family) | index($u))] | length == 0)
+        )
+      | $id
+    );
 
 # One class for a whole CycloneDX component: the strongest class across its
 # non-empty license ids/names/expressions (the same strings the web server
-# extracts for the UI); a component with no license info is "uncategorized".
+# extracts for the UI), after dropping a generic classifier redundant with a
+# precise id also on this component; a component with no license info (or
+# only redundant generic strings) is "uncategorized".
 def component_license_class:
   [ (.licenses // [])[] | (.license.id // .license.name // .expression // "") | select(. != "") ]
+  | drop_redundant_generic_synonyms(.)
   | if length == 0 then "uncategorized"
     else map(license_class(.)) | max_by(class_rank[.]) end;
 
@@ -103,15 +245,17 @@ def component_license_class:
 # bad term condemns it). license_class above deliberately ignores the operators
 # and takes the worst term — safe for a strength label, wrong for a verdict.
 #
-# Scope: flat expressions only. Parentheses are NOT parsed — a nested expression
-# yields no terms and the caller records "unknown" rather than guessing. AND
-# binds tighter than OR (per the SPDX spec), which falls out of splitting on OR
-# first and then on AND.
+# Scope: flat expressions are split on OR and then on AND (AND binds tighter, per
+# the SPDX spec). A parenthesised expression goes through spdx_dnf (above), which
+# parses the nesting strictly and returns the same shape; one it cannot parse
+# yields no terms and the caller records "unknown" rather than guessing. One
+# that parses but has more than spdx_dnf_cap alternatives also yields no terms
+# here; expr_verdict then evaluates its tree instead.
 #
 # Shape: [[term, …], …] — a list of OR alternatives, each a list of AND terms.
 #   "MIT OR Apache-2.0"      -> [["MIT"], ["Apache-2.0"]]
 #   "EPL-1.0 AND LGPL-2.1"   -> [["EPL-1.0", "LGPL-2.1"]]
-#   "(A OR B) AND C"         -> []            (parenthesised: not parsed)
+#   "(A OR B) AND C"         -> [["A","C"],["B","C"]]   (nesting distributed)
 # ---------------------------------------------------------------------------
 
 # A slash is the other OR spelling seen in the wild ("MIT/X11"). Only treated as
@@ -122,7 +266,8 @@ def slash_is_or($s):
 
 def parse_license_expr($s):
   (($s // "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $e
-  | if $e == "" or ($e | test("[()]")) then []
+  | if $e == "" then []
+    elif ($e | test("[()]")) then spdx_dnf($e)
     else
       (if slash_is_or($e) then ($e | sub("\\s*/\\s*"; " OR ")) else $e end)
       | [ splits("\\s+OR\\s+"; "i") ]
@@ -182,21 +327,43 @@ def term_verdict($term; $outbound; $compat):
 # Verdict for one license string (which may be an SPDX expression) against the
 # outbound license. Returns null when the string yields no parseable terms, so
 # the caller can fall back to "unknown".
+#
+# An expression too large to expand (see spdx_dnf) is evaluated on its tree with
+# the same rules: AND takes the worst verdict of its operands, OR the best. On a
+# total order that gives the same verdict as the expanded form.
+def tree_verdict($outbound; $compat):
+  if type == "string" then term_verdict(.; $outbound; $compat)
+  elif .op == "and" then [.a[] | tree_verdict($outbound; $compat)] | max_by(verdict_rank[.verdict])
+  else [.a[] | tree_verdict($outbound; $compat)] | min_by(verdict_rank[.verdict]) end;
+
 def expr_verdict($s; $outbound; $compat):
   (parse_license_expr($s)) as $groups
-  | if ($groups | length) == 0 then null
+  | if ($groups | length) == 0 then
+      (if (($s // "") | test("[()]")) then spdx_tree($s) else null end) as $tree
+      | if $tree == null then null else $tree | tree_verdict($outbound; $compat) end
     else
       $groups
       | map( map(term_verdict(.; $outbound; $compat)) | max_by(verdict_rank[.verdict]) )
       | min_by(verdict_rank[.verdict])
     end;
 
-# Verdict for a whole CycloneDX component. Several `licenses[]` entries mean the
-# consumer may choose one (CycloneDX treats them as alternatives), so the best
-# verdict across entries wins — the same rule as OR inside an expression.
+# Verdict for a whole CycloneDX component. CycloneDX does not say how several
+# `licenses[]` entries combine, so the meaning comes from where they were read:
+#   - a Debian package (pkg:deb/): the entries are the licenses of its copyright
+#     file (os-licenses.sh), which name the licenses of different files, so all
+#     of them apply and the worst verdict wins, the same rule as AND. An entry
+#     that cannot be parsed counts as "unknown" rather than being left out, so
+#     the rest cannot clear the package on their own.
+#   - anything else: the entries are alternatives (a Maven POM listing several
+#     licenses offers a choice), so the best verdict wins, the same rule as OR.
 def component_license_conflict($outbound; $compat):
   [ (.licenses // [])[] | (.license.id // .license.name // .expression // "") | select(. != "") ] as $strings
+  | ((.purl // "") | ascii_downcase | startswith("pkg:deb/")) as $all_apply
   | if ($strings | length) == 0 then {verdict: "unknown", why: "The component declares no license."}
+    elif $all_apply then
+      [ $strings[] | (expr_verdict(.; $outbound; $compat)
+          // {verdict: "unknown", why: ("The license \"" + . + "\" could not be parsed as an SPDX expression.")}) ]
+      | max_by(verdict_rank[.verdict])
     else
       ([ $strings[] | expr_verdict(.; $outbound; $compat) | select(. != null) ]) as $vs
       | if ($vs | length) == 0

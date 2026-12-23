@@ -1,0 +1,189 @@
+---
+description: 다른 프로그램이 BomLens 스캔 엔진을 쿠버네티스나 Docker에서 엔진 계약대로 실행하게 해 주는 Python 패키지입니다.
+---
+
+# 엔진 실행기
+
+BomLens를 스캔 엔진으로 쓰는 프로그램은 [엔진 계약](engine-contract.ko.md)대로 엔진 컨테이너를 직접 실행할 수도 있고, 엔진 실행기를 호출할 수도 있습니다. 실행기는 Python 패키지(`bomlens-runner`, 표준 라이브러리만 사용, Python 3.10 이상)이며, 그런 프로그램마다 작성해야 했던 다음 일을 맡습니다.
+
+- `MODE=PLAN`을 실행하고, 실행 계획을 읽어 허용 범위에 맞는지 검사합니다.
+- 1단계와 2단계를 쿠버네티스 Job이나 Docker 컨테이너로 실행하고, 1단계의 종료 코드, 메모리 부족 여부, 로그를 2단계에 넘기며, 1단계가 강제 종료되면 소스 복구 실행을 합니다.
+- 결과 매니페스트와 거기 적힌 출력 파일을 검사합니다.
+- 반환하기 전에 모든 Job과 Pod를 지웁니다.
+
+각 릴리스의 실행기는 그 릴리스의 실행 계획과 매니페스트를 알고 있습니다. 그래서 실행기 버전만 올리면 프로그램 코드를 고치지 않아도 그 릴리스의 엔진 변경이 반영됩니다.
+
+## 설치
+
+실행기가 처음 포함되는 릴리스부터, 정식 릴리스(`MAJOR.MINOR.PATCH`, 사전 릴리스 태그 제외)마다 패키지가 릴리스 버전 그대로 PyPI에 올라갑니다.
+
+```bash
+pip install bomlens-runner==<version>
+```
+
+릴리스 노트마다 발행된 파일의 SHA-256과 패키지에 담긴 이미지 digest를 적어 두므로, 프로그램은 둘 다 고정할 수 있습니다. PyPI는 한 버전의 첫 업로드를 그대로 보관하므로, 릴리스의 이미지를 다시 올렸을 때는 패키지를 `MAJOR.MINOR.PATCH.postN` 버전으로 새 digest와 함께 다시 발행하고, 릴리스 노트에 그 버전을 적습니다. 그 릴리스 전에는 `main`의 커밋에서 설치합니다.
+
+```bash
+pip install "git+https://github.com/sktelecom/bomlens@<commit>#subdirectory=runner"
+```
+
+커밋에서 설치한 패키지에는 릴리스 이미지가 없습니다. 명령에는 `images`를, `RunnerPolicy`에는 `Images.parse(...)`를 넘깁니다.
+
+`bomlens-runner` 명령은 JSON 정책 파일로 스캔 하나를 실행합니다. 프로그램에서는 패키지를 직접 호출합니다.
+
+## 소스 스캔 실행
+
+```python
+from pathlib import Path
+from bomlens_runner import Images, RunnerPolicy, Volume, run_source_scan
+from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
+
+policy = RunnerPolicy(
+    images=Images.parse("ghcr.io/sktelecom/bomlens:1.16.0@sha256:4f9f9968e91dc9fb338d3beca9a052cfa1f1b3b5b25c4370cad73cf37f1fe57a"),
+    workspace=Volume("pvc-workspace", Path("/workspace")),   # 클레임 이름과 이 프로세스에서 보이는 위치
+    trivy_db=Volume("pvc-trivy", Path("/trivy")),
+    uid=1000, gid=1000,
+    labels={"example.com/app": "scanner"},
+)
+backend = KubernetesBackend(KubeApi.in_cluster(),
+                            KubernetesOptions(namespace="scan", workspace_claim="pvc-workspace",
+                                              trivy_db_claim="pvc-trivy"))
+result = run_source_scan(policy, backend, scan_id="a1b2c3", project="app", version="1.0",
+                         scan_dir=Path("/workspace/a1b2c3"), source=Path("/workspace/a1b2c3/src"),
+                         on_log=lambda stage, line: print(stage, line))
+print(result.manifest.run_status, result.output_dir)
+```
+
+`run_image_scan`은 이미지를 레지스트리에서 읽어 컨테이너 하나로 스캔합니다(`MODE=IMAGE`). root가 아닌 `uid`가 필요합니다. 두 함수 모두 `RunResult`를 돌려줍니다. 여기에는 출력 폴더, 검사를 마친 매니페스트(`EngineResult`), 실행 계획의 상태와 사유, 감지한 생태계, 컨테이너별 종료 코드와 시간 초과 및 메모리 부족 여부가 들어 있습니다(`as_metadata()`는 이를 사전으로 줍니다). 출력 파일은 `read_output`으로 읽습니다. 파일마다 크기와 sha256을 매니페스트와 대조하고 한 번만 읽습니다.
+
+| 인자 | 뜻 |
+|---|---|
+| `scan_id` | 영문 소문자, 숫자, `-`로 된 1~32자. Job 이름과 라벨에 쓰이므로, 같은 id로 다시 호출하면 중단된 이전 실행이 남긴 것을 지웁니다 |
+| `scan_dir` | 이 스캔에 쓸 작업 공간 아래 폴더. 실행기는 `scan_dir/bomlens/`에 파일을 두고 그 폴더를 새로 만듭니다 |
+| `source` | 작업 공간 아래의 소스 트리 |
+| `on_stage` | 각 단계 전에 `prep`, `cdxgen`, `postprocess`로 호출됩니다. 여기서 `ScanCancelled`를 던지면 스캔이 멈춥니다 |
+| `on_log` | 컨테이너가 출력한 줄마다 `(stage, line)`으로 호출됩니다(64 KiB를 넘는 줄은 잘리고, 컨테이너당 16 MiB까지). 컨테이너 출력이 나가는 곳은 여기뿐이며, 예외 메시지에는 출력 줄이나 경로가 들어가지 않습니다 |
+| `cancel` | 실행기가 주기적으로 확인하는 함수. 참을 돌려주면 실행 중인 컨테이너를 멈추고 지운 뒤 `ScanCancelled`를 던집니다 |
+
+## 정책
+
+실행기는 컨테이너에 넘길 값을 자기 프로세스 환경에서 읽지 않습니다. 컨테이너가 받는 값은 실행기가 정한 값, 검사한 실행 계획이 정한 값, 정책에 적혀 있고 그 컨테이너에 허용된 값 중 하나입니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `images` | 엔진 이미지와, 쓸 때는 `deep_license`, `deep_cve` 이미지. 각각 `repository:tag@sha256:...` 형식. `latest`와 다이제스트 없는 이미지는 거부합니다 |
+| `workspace`, `trivy_db` | 클레임 이름과 이 프로세스에서 보이는 위치. 실행기가 마운트하는 경로는 모두 `workspace.local_root` 아래에 있어야 하고 심볼릭 링크를 거치면 안 됩니다 |
+| `grype_db` | 선택 사항이며 `deep_cve`와 함께 씁니다. grype DB가 든 볼륨을 2단계에 읽기 전용으로 마운트해 이미지의 DB 대신 읽습니다. DB를 내려받을 수 없는 망에서 씁니다. `grype db update`가 만드는 폴더(`GRYPE_DB_CACHE_DIR`)이고 `uid`가 읽을 수 있어야 합니다(grype는 소유자 전용으로 만들므로 `chmod -R a+rX`). `grype_db_subpath`로 그 안의 폴더를 지정합니다 |
+| `stage1_repositories`, `stage1_image_prefix` | 1단계 이미지를 받을 수 있는 곳(기본값 `ghcr.io/cdxgen/`). 미러 접두어를 주면 기본값 대신 그 접두어만 허용하고, `MODE=PLAN`에 `CDXGEN_IMAGE_PREFIX`로 넘깁니다 |
+| `limits`, `timeouts` | 컨테이너별 메모리, CPU, `/tmp` 크기와, 컨테이너별 시간 제한 및 이미지 pull 시간 제한. 1단계는 Python 의존성을 `/tmp` 아래에 설치하므로, 큰 휠(CUDA 라이브러리를 포함한 torch 등)을 받는 프로젝트는 기본값 8 GiB인 `tmp_bytes`보다 훨씬 큰 공간이 필요할 수 있습니다. 이를 넘으면 Kubernetes가 1단계를 축출하고 SBOM에는 `disk-space`가 기록됩니다 |
+| `uid`, `gid` | 실행 계획, 2단계, 이미지 스캔 컨테이너를 실행할 사용자이자, 1단계가 쓴 파일의 소유자(`HOST_UID`/`HOST_GID`). 실행기 자신의 사용자를 주세요. 실행기가 컨테이너용으로 쓰는 파일은 소유자만 읽을 수 있습니다 |
+| `stage1_env`, `stage2_env`, `image_env` | 컨테이너별로 넘길 값. 실행기가 직접 정하는 이름이나 그 컨테이너가 받지 않는 이름은 거부합니다. 값으로 쿠버네티스 Secret 키를 가리키는 `SecretRef`를 주면 값이 Job에 적히지 않습니다. `NVD_API_KEY`, `TRIVY_USERNAME`, `TRIVY_PASSWORD`, `TRIVY_REGISTRY_TOKEN`, 사용자 이름이나 비밀번호가 들어간 프록시 주소는 이 방법으로만 받습니다 |
+| `stage1_env`의 저장소 설정 | 패키지 미러에만 닿는 네트워크를 위해 1단계는 `GOPROXY`, `GOSUMDB` 외에 `MVNW_REPOURL`(프로젝트의 Maven 래퍼가 Maven을 내려받는 저장소), `NPM_CONFIG_REGISTRY`(또는 `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `CARGO_REGISTRY_DEFAULT`, `CARGO_REGISTRIES_<이름>_INDEX`와 `_PROTOCOL`, `BUNDLE_MIRROR__RUBYGEMS__ORG`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`, `GOINSECURE`도 받습니다. 레지스트리 라이선스 조회가 라이선스를 묻는 주소인 `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`도 받습니다. 1단계는 트리에 있는 모든 생태계의 주소를 먼저 한 번씩 묻고, 하나라도 HTTP 응답이 전혀 없으면 모든 생태계의 조회를 끕니다. 404 같은 오류 상태도 응답으로 칩니다. 그래서 공개 레지스트리에 닿지 않는 곳에서 npm과 Python 패키지가 함께 있는 트리를 스캔하려면 `NPM_URL`과 함께 `PYPI_URL`도 줘야 합니다. cdxgen은 자체 제한이 없는 레지스트리 주소(사내 저장소 관리 서버 등)에 조회를 간격 없이 한 번에 최대 16개까지 보냅니다. 그래서 여러 스캔을 함께 돌리면 그 서버의 요청 한도에 걸릴 수 있으며, 그때는 동시에 돌리는 스캔 수를 줄입니다. 실행 계획에 없어도 실행기가 넘깁니다. 사용자 이름이나 비밀번호가 든 값은 `SecretRef`로만 받습니다. Maven과 Gradle 미러는 `caller_mounts`의 `maven-settings`와 `gradle-*` 역할로 지정합니다 |
+| `extra_ca_file` | TLS를 가로채는 프록시를 위한 추가 CA 인증서 PEM 파일로, 작업 공간 볼륨 안에 있어야 합니다. 이미지 스캔과 소스 스캔의 1단계, 2단계가 읽기 전용으로 마운트하고 `BOMLENS_EXTRA_CA_CERTS`를 그 파일로 정합니다. 이미지 스캔은 `image_env`에서 `BOMLENS_TRIVY_DB_MAX_AGE_DAYS`도 받으므로, 오래된 Trivy 데이터베이스만 닿는 네트워크에서 쓸 수 있습니다 |
+| `caller_mounts` | 실행 계획의 호출자 역할(`cache-maven`, `cache-gradle`, `maven-settings`와 그 밖의 설정 역할)에 마운트할 폴더나 파일. 다른 스캔과 동시에 실행될 수 있는 스캔에는 `cache-gradle`을 따로 줍니다. Gradle은 컨테이너 사이에서 잠금을 넘기지 못해, 한 폴더를 공유한 스캔은 컴포넌트가 거의 없거나 하나도 없이 끝났습니다. 내려받은 파일은 `gradle-cache`(`modules-2`가 있는 폴더이며 읽기 전용입니다. 다른 스캔이 읽는 동안에는 어느 스캔도 쓰지 않아야 합니다)로, Gradle 배포판은 `gradle-wrapper`(사용자의 `wrapper/dists`)로 공유합니다 |
+| `labels` | 모든 Job과 Pod에 붙일 라벨 |
+| `stage2_network` | 2단계에 `egress` 라벨을 붙입니다. 네트워크가 필요한 조회를 켤 때 씁니다(기본값은 네트워크 없음) |
+| `deep_license`, `deep_cve` | 2단계를 deep-license 또는 deep-cve 이미지로 실행합니다(둘을 함께 쓸 수는 없음) |
+
+## 무엇을 검사하나
+
+실행 계획에서는 다음을 거부합니다.
+
+- 다른 계약 이름이나 주 버전
+- `generate`, `postprocess` 순서가 아닌 단계
+- 다이제스트로 고정되지 않았거나 허용 저장소 밖에 있는 1단계 이미지, 설정과 다른 2단계 이미지
+- 모르는 마운트 역할이나 그 단계에 맞지 않는 역할
+- 시스템 폴더, `/`, `/tmp`나 `/trivy-db` 아래(문서에 적은 예외 제외), `..`가 들어간 마운트 대상
+- `bomlens-plan/` 밖의 계획 파일, 필수로 표시된 호출자 역할
+- 숫자가 아닌 사용자, 셸이 아닌 진입점, 필수 값이 빠진 2단계 환경변수
+
+허용 목록에 없는 환경변수 이름은 버리고 `RunResult.dropped_plan_env`에 남깁니다.
+
+결과 매니페스트에서는 다음을 거부합니다.
+
+- 심볼릭 링크이거나 4 MiB를 넘는 파일
+- 다른 계약 이름이나 주 버전
+- 모르는 실행 상태나 단계 상태
+- 성공으로 기록됐는데 종료 코드가 0이 아닌 실행
+
+출력 파일은 경로가 단순한 파일 이름이 아니거나, 256 MiB를 넘거나, 크기나 sha256이 매니페스트와 다르면 거부합니다. 모르는 단계 id, 사유, 역할은 그대로 둡니다.
+
+## 쿠버네티스 준비
+
+실행기는 Job만 만듭니다. 클러스터 쪽에서 준비할 것은 다음과 같습니다.
+
+- 1단계를 허용하는 Pod Security 수준의 네임스페이스. 1단계는 의존성 해석기가 패키지를 설치하고 lock 파일을 쓰기 때문에 root(`0:0`)로 실행되며, `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`를 가집니다. `baseline`은 이를 허용하고 `restricted`는 허용하지 않습니다. 나머지 컨테이너는 정책의 비root 사용자로 실행되고 capability를 모두 뺍니다.
+- 실행기 서비스 계정의 Role: `jobs`(create, get, list, delete), `pods`(get, list, delete), `pods/log`(get)
+- 작업 공간 클레임(실행기와 Job이 다른 노드에 놓일 수 있으면 `ReadWriteMany`)과 Trivy 데이터베이스 클레임
+- 클러스터가 요구하는 Pod 설정은 정책의 `kubernetes` 객체에 둡니다: `service_account`, `image_pull_secrets`, `node_selector`, `tolerations`, `priority_class`, `fs_group`, `host_aliases`(`{"ip": ..., "hostnames": [...]}` 목록이며 모든 Pod에 들어갑니다).
+- 아래 라벨로 Pod를 고르는 NetworkPolicy. 실행기는 NetworkPolicy를 만들지 않으므로 그 권한이 필요 없습니다.
+
+| 라벨 | 값 |
+|---|---|
+| `app.kubernetes.io/part-of` | `bomlens-engine` |
+| `app.kubernetes.io/component` | `engine-plan`, `engine-stage1`, `engine-restore`, `engine-stage2`, `engine-image`, `engine-chown` |
+| `bomlens.engine/network` | 1단계와 이미지 스캔(그리고 `stage2_network`를 켠 2단계)은 `egress`, 나머지는 `none` |
+| `bomlens.engine/scan` | 스캔 id |
+
+`bomlens.engine/network: none`에는 모든 통신을 막는 정책을, `egress`에는 DNS와 클러스터 사설 대역을 뺀 인터넷만 허용하는 정책을 걸면 CLI와 같은 네트워크 조건이 됩니다. NetworkPolicy를 실제로 적용하는 CNI가 필요합니다. 모든 Pod는 seccomp 프로필 `RuntimeDefault`, 서비스 계정 토큰 없음, 서비스 링크 없음, 읽기 전용 루트 파일시스템, `/tmp`의 `emptyDir`로 실행됩니다. 쿠버네티스에는 Pod 단위 프로세스 수 제한이 없으므로 `limits.pids`는 노드에 `podPidsLimit`이 설정된 경우에만 적용됩니다.
+
+CI는 커밋에서 빌드한 이미지로 [kind](https://kind.sigs.k8s.io/) 클러스터에서 실행기를 돌립니다(`tests/test-engine-runner-kind.sh`). 소스 스캔, 취소한 스캔, 이미지 스캔, 그리고 위 두 정책 아래에서 네트워크 라벨이 동작하는지를 확인합니다.
+
+## Docker 준비
+
+`DockerBackend`는 같은 컨테이너를 `docker` CLI로, `DOCKER_HOST`가 가리키는 데몬에서 실행합니다. 컨테이너와 이미지 엔드포인트만 허용하는 소켓 프록시로 충분합니다. 실행기가 쓰는 명령은 `version`, `image inspect`, `pull`, `create`, `inspect`, `start`, `logs`, `kill`, `rm`, `ps`입니다.
+
+```python
+from bomlens_runner.docker import DockerBackend, DockerOptions
+
+backend = DockerBackend(DockerOptions(
+    workspace="scan-workspace",         # subpath로 마운트하는 named volume
+    trivy_db="scan-trivy",
+    egress_network="scan-egress",       # 1단계와 이미지 스캔이 붙는 네트워크
+    refuse_networks=("app-internal",),  # 옵션과 관계없이 붙지 않는 네트워크
+    instance_labels={"example.com/instance": "prod"},
+    secrets=lambda ref: read_secret(ref.name, ref.key),
+))
+```
+
+| 옵션 | 뜻 |
+|---|---|
+| `volume_strategy` | `named`(기본값): 작업 공간과 Trivy 볼륨이 subpath로 마운트하는 Docker 볼륨이며, Docker API 1.45 이상이 필요합니다. `bind`: 호스트 폴더입니다(API 1.41 이상) |
+| `workspace`, `trivy_db`, `grype_db` | 볼륨 이름, `bind`이면 절대 경로의 호스트 폴더. 정책의 `workspace.local_root`는 실행기가 같은 파일을 보는 위치입니다 |
+| `egress_network` | `egress` 라벨이 붙은 컨테이너가 붙는 네트워크의 이름(id는 거부). `host`, `none`, `bridge`, `refuse_networks`, 워커 자신의 컨테이너가 붙은 네트워크는 거부합니다 |
+| `worker_container` | 네트워크를 확인할 워커 자신의 컨테이너. 지정하지 않으면 컨테이너 안에서 돌 때 `HOSTNAME`으로 찾습니다 |
+| `instance_labels` | 모든 컨테이너에 붙이고, 이전 시도가 남긴 컨테이너를 지울 범위를 이 설치로 좁히는 라벨 |
+| `secrets` | 컨테이너를 만들 때 `SecretRef`를 값으로 바꾸는 함수 |
+
+컨테이너에 넘길 값은 명령줄에도, docker CLI의 환경에도 들어가지 않습니다. 소유자만 읽을 수 있는 env 파일에 적고, 컨테이너를 만든 직후 지웁니다. 컨테이너를 만든 뒤에는 데몬이 기록한 마운트와 설정을 요청한 것과 대조하고, 다르면 시작하지 않고 지웁니다. 모든 컨테이너에는 다음이 적용됩니다.
+
+- `--security-opt no-new-privileges`
+- `--cap-drop ALL`(root 컨테이너는 root용 capability만 추가)
+- 추가 스왑 없는 메모리 제한, CPU 제한, 프로세스 수 제한
+- 읽기 전용 루트(1단계는 `stage1_read_only_root`를 끄지 않은 경우)
+- `egress` 라벨이 없으면 `--network none`
+- 지워도 되는 시각을 담은 `bomlens.engine/deadline` 라벨
+
+named volume은 `volume-nocopy`로 마운트하고, `/tmp`는 새로 만든 작업 공간 폴더입니다. `run`이 반환하면 컨테이너는 지워진 상태이고, 지우지 못하면 `ContainerStillRunning`을 던집니다.
+
+`bomlens-runner` 명령은 정책 파일에 `docker` 객체가 있으면 Docker를 씁니다. 객체에는 위 옵션(`secrets` 제외)을 적습니다. `SecretRef` `{"secret": {"name": "proxy", "key": "url"}}`는 실행기 환경변수 `BOMLENS_SECRET_PROXY_URL`에서 읽습니다(이름과 키를 대문자로, 그 밖의 문자는 `_`로 바꿈). 이 변수들은 `docker` 명령에 넘기지 않습니다.
+
+CI는 러너의 데몬에서 Docker 백엔드를 돌립니다(`tests/test-engine-runner-docker.sh`). 호스트 폴더와 named volume 각각으로 한 소스 스캔, 취소한 스캔, 1단계 도중 강제 종료한 실행기의 컨테이너를 나열하고 제거하는 경우, 이미지 스캔을 확인합니다.
+
+## 강제 종료된 워커가 남긴 컨테이너 정리
+
+실행기를 호출한 프로세스가 강제 종료되면(`SIGKILL`, 강제 시간 제한) 실행기의 제거 코드가 돌지 않아, 따라가던 컨테이너가 남습니다. 같은 `scan_id`로 다시 호출하면 그 컨테이너를 제거합니다. 나머지는 프로그램이 주기적으로 정리할 수 있습니다.
+
+```python
+for c in backend.list_engine_containers():
+    if c.deadline is None or c.deadline < time.time() or scan_has_ended(c.scan_id):
+        backend.remove_engine_container(c.name)
+```
+
+`list_engine_containers(labels=None)`는 백엔드 범위 안의 엔진 컨테이너마다 `EngineContainer`를 돌려줍니다. 실행 중인지와 상관없이 모두 나열하며, 항목은 `name`, `scan_id`, `component`, `deadline`(유닉스 시각), `running`입니다. 플랫폼이 기록하지 않았거나 실행기가 쓰지 않는 형태로 기록된 값은 `None`입니다. Docker는 `instance_labels`가 붙은 컨테이너를, 쿠버네티스는 네임스페이스의 Job을 나열하고, 쿠버네티스의 deadline은 Job 시작 시각에 `activeDeadlineSeconds`를 더한 값입니다. `labels`로 범위를 더 좁힐 수 있습니다. 어느 컨테이너를 지울지는 프로그램이 판단합니다.
+
+`remove_engine_container(name)`는 컨테이너 하나(Docker) 또는 Job과 그 Pod(쿠버네티스)를 제거하고, 사라진 것을 확인한 뒤 돌아오거나 `ContainerStillRunning`을 냅니다. 범위 안에 그 이름의 엔진 컨테이너가 없으면 아무것도 지우지 않고 `False`를 돌려줍니다. 쿠버네티스의 Job은 이 함수가 없어도 `activeDeadlineSeconds`에 끝나고, 그 뒤 `ttl_after_finished`초가 지나면 삭제됩니다.
+
+## 버전
+
+패키지 버전은 함께 나온 BomLens 릴리스의 버전과 같고, 그 릴리스의 이미지를 담고 있습니다. 명령에 `images`를 주지 않으면 이 이미지를 쓰고, 프로그램에서는 `release_images()`로 가져옵니다. 실행기는 자신이 만들어진 계약 주 버전(1)만 읽고 다른 주 버전은 거부합니다.

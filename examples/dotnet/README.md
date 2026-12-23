@@ -1,6 +1,6 @@
 # .NET Example
 
-> **English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](../../docs/start/first-scan.md) and the [usage guide](../../docs/reference/cli.md).
+**English**: A sample project for trying SBOM generation. The scan commands below are language-neutral; for English docs see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/) and the [usage guide](https://sktelecom.github.io/bomlens/reference/cli/).
 
 This example demonstrates SBOM generation for a .NET (net8.0) web project using NuGet.
 
@@ -18,11 +18,11 @@ This example demonstrates SBOM generation for a .NET (net8.0) web project using 
 
 ## Generate SBOM
 
-> **Windows**: run `..\..\scripts\scan-sbom.bat` instead of `scan-sbom.sh` (Git Bash required). For no command line, double-click `scripts\sbom-ui.bat` — see [getting started](../../docs/start/first-scan.md).
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/dotnet
-../../scripts/scan-sbom.sh --project "DotNetExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "DotNetExample" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output

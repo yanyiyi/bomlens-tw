@@ -1,0 +1,155 @@
+---
+title: 在本機執行的 SBOM 產生器與開放原始碼風險評估工具
+description: 從原始碼、容器或韌體產生 CycloneDX SBOM、開源授權聲明與風險報告，不需要 SaaS。
+template: splash
+tableOfContents: false
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+import HomeSearch from '../../components/HomeSearch.astro';
+
+export const sampleBom = `{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [
+    { "name": "log4j-core",
+      "version": "2.14.1",
+      "type": "library" }
+  ]
+}`;
+export const sampleNotice = `log4j-core 2.14.1
+License: Apache-2.0
+https://logging.apache.org/log4j/2.x/
+
+Licensed under the Apache License,
+Version 2.0 (the "License"); ...`;
+export const sampleSecurity = `log4j-core 2.14.1
+CVE-2021-44228  CRITICAL
+Fixed in: 2.15.0
+CISA KEV: yes`;
+export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+<div class="home" data-glow="on">
+
+<section class="home-hero">
+
+# 在本機完成 SBOM 產生與開放原始碼風險評估
+
+<p class="home-lead">輸入原始碼、容器、韌體或你收到的 SBOM，一次執行就能產出 SBOM、開源授權聲明與風險報告。不需要 SaaS，也不需要帳號。</p>
+
+<div class="home-actions">
+  <a class="btn btn-primary" href={`${base}/zh-TW/start/first-scan/`}>執行第一次掃描</a>
+  <a class="btn" href={`${base}/demo/`} target="_blank" rel="noopener">開啟線上示範<span class="sr-only">（在新分頁開啟）</span></a>
+</div>
+
+<button type="button" class="home-search" data-open-search aria-keyshortcuts="Control+K Meta+K">
+  <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>
+  <span>搜尋指南、選項與報告</span>
+  <kbd aria-hidden="true">⌘ K</kbd>
+</button>
+
+</section>
+
+<section class="home-start" aria-labelledby="home-start-title">
+  <h2 id="home-start-title" class="home-eyebrow">常見工作</h2>
+  <div class="start-grid">
+    <a class="start-card" href={`${base}/zh-TW/guides/supplier-sbom/`}>
+      <strong>提交或檢查供應者 SBOM</strong>
+      <span>提交前先依提交要求檢查 SBOM，或驗證你收到的 SBOM。</span>
+    </a>
+    <a class="start-card" href={`${base}/zh-TW/guides/ci-cd/`}>
+      <strong>在 CI 中使用</strong>
+      <span>在流水線中執行掃描，並依結果把關。</span>
+    </a>
+    <a class="start-card" href={`${base}/zh-TW/guides/reports/`}>
+      <strong>解讀產出物</strong>
+      <span>產生授權聲明與安全報告，並了解如何解讀。</span>
+    </a>
+    <a class="start-card" href={`${base}/zh-TW/start/no-cli/`}>
+      <strong>不用指令開始</strong>
+      <span>安裝桌面程式，不必輸入指令就能掃描。</span>
+    </a>
+  </div>
+</section>
+
+<section class="home-meta">
+  <div class="chips" aria-label="支援的輸入">
+    <span class="home-eyebrow">支援的輸入</span>
+    <a class="chip" href={`${base}/zh-TW/guides/by-input/`}>原始碼</a>
+    <a class="chip" href={`${base}/zh-TW/guides/by-input/`}>容器</a>
+    <a class="chip" href={`${base}/zh-TW/guides/firmware/`}>韌體</a>
+    <a class="chip" href={`${base}/zh-TW/guides/linux-device/`}>Linux 裝置</a>
+    <a class="chip" href={`${base}/zh-TW/guides/supplier-sbom/`}>收到的 SBOM</a>
+    <a class="chip" href={`${base}/zh-TW/guides/ai-model/`}>AI 模型</a>
+  </div>
+  <ul class="trust">
+    <li>CycloneDX 1.6</li>
+    <li>在你的電腦上執行</li>
+    <li><a href="https://owasp.org/www-project-bomlens/">OWASP Incubator 專案</a></li>
+    <li>Apache-2.0</li>
+  </ul>
+</section>
+
+<HomeSearch />
+
+<section class="home-samples" aria-labelledby="home-samples-title">
+  <h2 id="home-samples-title">一次執行的產出</h2>
+  <p class="home-sub">檔名與實際產出相同，內容為節錄。</p>
+  <div class="sample-grid">
+    <figure class="sample">
+      <figcaption><span class="dots" aria-hidden="true"></span>MyApp_1.0.0_bom.json</figcaption>
+      <pre tabindex="0"><code>{sampleBom}</code></pre>
+      <p>SBOM：以 CycloneDX 1.6 記錄元件、授權條款與相依性。</p>
+    </figure>
+    <figure class="sample">
+      <figcaption><span class="dots" aria-hidden="true"></span>MyApp_1.0.0_NOTICE.txt</figcaption>
+      <pre tabindex="0"><code>{sampleNotice}</code></pre>
+      <p>開源授權聲明：可隨產品一併散布的標準文字。</p>
+    </figure>
+    <figure class="sample">
+      <figcaption><span class="dots" aria-hidden="true"></span>MyApp_1.0.0_security.md</figcaption>
+      <pre tabindex="0"><code>{sampleSecurity}</code></pre>
+      <p>安全報告：弱點、修正版本，以及應優先查看的訊號。</p>
+    </figure>
+  </div>
+</section>
+
+## 功能說明
+
+BomLens 是針對單一專案、以本機優先為原則的 SBOM 產生器與開放原始碼風險評估工具。輸入可以是原始碼、容器映像檔、二進位檔案、韌體、你收到的 SBOM，或 HuggingFace 上的 AI 模型，一次執行就能產出 [SBOM](concepts/what-is-sbom.zh-TW.md)（CycloneDX 1.6）、開源授權聲明與安全風險報告。遇到 AI 模型時會建立 CycloneDX ML-BOM，並依 [AI 的 G7 最低要素](guides/ai-model.zh-TW.md)檢查，這些要素的叢集與歐盟 AI Act 的附件 IV 有所重疊。
+
+![BomLens 網頁介面的掃描結果摘要畫面：元件、弱點、相依性與產出物數量、需注意事項橫幅，以及嚴重程度與授權分類的分布](./images/web-ui-demo.png)
+
+想在安裝之前先看看結果長什麼樣子？<a href={`${base}/demo/`} target="_blank" rel="noopener">線上示範<span class="sr-only">（在新分頁開啟）</span></a>就是真正的網頁介面，每一種輸入各有一份已完成的掃描：以原始碼掃描的 Spring Boot 專案、容器映像檔、裝置韌體映像檔、以 CycloneDX ML-BOM 呈現的 AI 模型，以及依格式要求檢查過的供應者 SBOM。不必安裝，也不會上傳任何資料：內容是一般本機執行結果的固定副本。
+
+不想用指令列？下載安裝程式並雙擊即可。這需要 Docker 引擎；在 Windows 上，免費的 [Rancher Desktop](https://rancherdesktop.io/) 很好用。逐步說明在[免指令列快速開始](start/no-cli.zh-TW.md)。請下載適合你系統的安裝程式：[Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) 或 [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)。初次啟動會下載掃描器映像檔，約占 1.4 GB 磁碟空間。
+
+正在開發應用程式？請從對應專案的頁面開始：[Android (Gradle)](guides/android-gradle.md)、[Java (Maven)](guides/java-maven.md) 或 [iOS（SwiftPM 與 CocoaPods）](guides/ios-swift.md)。
+
+## 更多指南
+
+<CardGrid>
+  <Card title="CLI 參考">
+
+所有選項與分析模式。
+
+[CLI 參考](reference/cli.zh-TW.md)
+
+  </Card>
+  <Card title="授權聲明與安全報告">
+
+產生與解讀產出物，以及網頁介面的用法。
+
+[授權聲明與安全報告](guides/reports.zh-TW.md)
+
+  </Card>
+  <Card title="AI 模型 SBOM">
+
+為 HuggingFace 模型建立 ML-BOM，依 G7 最低要素檢查，並對應到歐盟 AI Act。
+
+[AI 模型 SBOM](guides/ai-model.zh-TW.md)
+
+  </Card>
+</CardGrid>
+
+</div>

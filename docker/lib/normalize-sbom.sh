@@ -12,6 +12,9 @@
 set -e
 
 SBOM="$1"
+# The container's scan mode (the MODE environment variable entrypoint.sh runs
+# under), read before $MODE below is reused for this script's own flag.
+SCAN_MODE="${MODE:-}"
 MODE="${2:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -34,6 +37,19 @@ TMP="$(mktemp)"
 # array. Apply this first so every later step receives an array.
 NULL_FIX='(.components) |= (if type=="array" then . else [] end)'
 
+# Always: take the user and password out of a URL in any string of the SBOM
+# (scheme://user:password@host/ becomes scheme://host/). A lock file or a
+# registry setting can carry them, and they would be copied into purls,
+# externalReferences and properties. http, https and ftp lose any user part
+# (a token alone is a credential there); other schemes lose it only when it
+# has a password, so git+ssh://git@host/ stays. The percent-encoded form in a
+# purl repository_url qualifier is handled too.
+URL_CRED_FIX='walk(if type=="string" and (contains("@") or contains("%40")) then
+    gsub("(?<s>(?i:https?|ftp)://)[^/?#\\s]+@"; .s)
+    | gsub("(?<s>[A-Za-z][A-Za-z0-9+.-]*://)[^/?#\\s:@]+:[^/?#\\s]*@"; .s)
+    | gsub("(?<s>(?i:https?)%3A%2F%2F)(?:(?!%2F)[^/\\s@])+%40"; .s)
+    else . end)'
+
 # Always: drop empty file components. syft's SPDX->CycloneDX conversion turns each
 # SPDX file entry into a CycloneDX component of type "file" with NO name and NO
 # purl — an unidentifiable noise row (no CVE match, no license, no attribution).
@@ -43,6 +59,51 @@ NULL_FIX='(.components) |= (if type=="array" then . else [] end)'
 # that are BOTH a file AND carry neither name nor purl — real packages (which
 # always have a name or purl) and named file components are untouched.
 DROP_EMPTY_FILES='(.components) |= (if type=="array" then map(select((.type != "file") or ((.name // "") != "") or ((.purl // "") != ""))) else . end)'
+
+# Always: drop the file entry syft writes for a binary it identified. A binary
+# found by its signature (syft:package:type=binary) comes with a second component
+# of type "file" for the same path, with no purl and no version, so the binary is
+# listed twice and the copy can never be matched. Drop a nameless-identity file
+# component whose path ends where one of a binary package's location paths ends
+# (the two paths are written from different roots), and move its hashes to the
+# package when that package has none and this is its only such file.
+BINARY_FILE_DEDUP='(if (.components | type) == "array" then
+    def _same($a; $b): ($a | ltrimstr("/")) as $x | ($b | ltrimstr("/")) as $y
+        | $x != "" and $y != "" and ($x == $y or ($x | endswith("/" + $y)) or ($y | endswith("/" + $x)));
+    def _base: split("/") | last;
+    def _isbin: any((.properties // [])[]; .name == "syft:package:type" and .value == "binary");
+    def _locs: [ (.properties // [])[] | select((.name // "") | test("^syft:location:[0-9]+:path$")) | .value ]
+        + [ (.evidence.occurrences // [])[] | .location // empty ];
+    def _isfile: .type == "file" and ((.purl // "") == "") and ((.version // "") == "") and ((.name // "") != "");
+    # Paths that end the same way share their last segment, so the binary
+    # packages are indexed by the last segment of each location once, and a
+    # file entry is compared only with the few binaries filed under its own
+    # name. Comparing every file with every component made a 60,000-component
+    # root filesystem take hours.
+    .components as $all
+    | [ range(0; $all | length) | select($all[.] | _isbin) ] as $binIdx
+    | (reduce $binIdx[] as $i ({}; reduce ($all[$i] | _locs[]) as $p (.;
+          ($p | _base) as $k | .[$k] = ((.[$k] // []) + [$i])))) as $byBase
+    | [ range(0; $all | length) as $i | $all[$i] | select(_isfile) | .name as $n
+        | [ ($byBase[$n | _base] // [])[] | . as $b | select(any($all[$b] | _locs[]; _same(.; $n))) ] | unique
+        | select(length > 0) | {i: $i, owners: .} ] as $dups
+    | if ($dups | length) == 0 then . else
+        (reduce $dups[] as $d ({}; .[$d.i | tostring] = true)) as $dropIdx
+        | (reduce $dups[] as $d ({}; reduce $d.owners[] as $b (.; .[$b | tostring] = ((.[$b | tostring] // []) + [$d.i])))) as $mineOf
+        | (reduce $dups[] as $d ({}; ($all[$d.i]["bom-ref"] // null) as $r | if $r then .[$r] = true else . end)) as $refs
+        | .components = [ range(0; $all | length) as $i | $all[$i]
+            | if $dropIdx[$i | tostring] then empty
+              elif _isbin and ((.hashes // []) | length) == 0 then
+                  ($mineOf[$i | tostring] // []) as $mine
+                  | if ($mine | length) == 1 and (($all[$mine[0]].hashes // []) | length) > 0
+                    then .hashes = $all[$mine[0]].hashes else . end
+              else . end ]
+        | if (.dependencies | type) == "array" then
+            .dependencies |= [ .[] | select($refs[.ref // ""] | not)
+                | if (.dependsOn | type) == "array" then .dependsOn |= map(select($refs[.] | not)) else . end ]
+          else . end
+      end
+  else . end)'
 
 # Always: strip a redundant " : <version>" suffix a supplier SBOM sometimes bakes
 # into the component name itself (observed in supplier-provided SPDX input,
@@ -64,6 +125,33 @@ NAME_VERSION_DEDUP='(.components) |= (if type=="array" then map(
           else . end
       else . end
   ) else . end)'
+
+# Always: drop .NET Framework base assemblies read from packages.config or a
+# Reference element. They ship with the framework and are not NuGet packages, but
+# the reader lists them as pkg:nuget/System with no version, which then matches
+# unrelated advisories and cannot be resolved. Closed name list, and only an
+# entry with no version at all: a System.* package that has a version is a real
+# NuGet package and stays. Names that are also real NuGet packages (System.Net.Http,
+# System.IO.Compression, System.Management, System.Security, Microsoft.CSharp)
+# are left out of the list, since a versionless one may be a package whose version
+# the reader could not fill in. Not applied to a supplier SBOM under analysis.
+DOTNET_BASE_ASSEMBLIES='["System","System.Core","System.Data","System.Data.DataSetExtensions","System.Xml","System.Xml.Linq","System.Web","System.Drawing","System.Configuration","System.Numerics","System.Runtime.Serialization","System.ServiceModel","System.Transactions","System.Windows.Forms","System.Deployment","System.Messaging","System.EnterpriseServices"]'
+DOTNET_BASE_FIX='(if (.components | type) == "array" then
+    '"$DOTNET_BASE_ASSEMBLIES"' as $base
+    | def _drop: (.purl // "") as $p | ((.version // "") == "")
+        and ($p | test("^pkg:nuget/[^@?#]+@?$"))
+        and (($p | sub("^pkg:nuget/"; "") | sub("@$"; "") | ascii_downcase) as $n | any($base[]; ascii_downcase == $n));
+    ([ .components[] | select(_drop) | .["bom-ref"] // empty ]) as $refs
+    | .components |= map(select(_drop | not))
+    | if ($refs | length) > 0 and (.dependencies | type) == "array" then
+        .dependencies |= [ .[] | select((.ref // "") as $r | $refs | index($r) | not)
+            | if (.dependsOn | type) == "array" then .dependsOn |= map(select(. as $d | $refs | index($d) | not)) else . end ]
+      else . end
+  else . end)'
+
+# A supplier SBOM under analysis (ANALYZE) is judged as delivered: a versionless
+# entry there is a finding of the check, not something to tidy first.
+if [ "$SCAN_MODE" = "ANALYZE" ]; then DOTNET_BASE_FIX='.'; fi
 
 # Always: sort components deterministically by purl (fallback name@version).
 SORT_FILTER='(.components) |= (if type=="array" then sort_by(.purl // ((.name // "") + "@" + (.version // ""))) else . end)'
@@ -88,8 +176,24 @@ SORT_FILTER='(.components) |= (if type=="array" then sort_by(.purl // ((.name //
 #   - only when no bsi:component:filename already exists (never overwrite);
 #   - basename via the last "/"-segment (rindex), matching how syft writes paths;
 #   - only when that basename matches ARTIFACT_EXT_RE.
-# cdxgen has no location property at all, so this is a no-op there.
+#
+# cdxgen has no location property at all, so the syft path above is a no-op for
+# every cdxgen-backed source scan (Maven, npm, PyPI, ...). For those, fall back to
+# building the filename from the purl instead, but only where the ecosystem's own
+# packaging convention makes it a fact, not a guess:
+#   - Maven: purl carries group/artifact/version/type explicitly, and the Maven
+#     repository layout names the file <artifact>-<version>[-<classifier>].<type>
+#     deterministically (type defaults to "jar" when the purl omits it). This is
+#     the only cdxgen-sourced ecosystem currently covered.
+#   - npm: an installed dependency is a directory (node_modules/<name>), not a
+#     single file, so there is no filename to report and this stays unfilled.
+#   - PyPI: a wheel's real filename encodes the platform/ABI tag (e.g.
+#     "-cp311-cp311-manylinux...whl"), which the purl does not carry. Guessing
+#     it would be a wrong value, so this stays unfilled too.
+#   - Left unfilled here shows up as a genuine "source-unavailable" gap rather
+#     than a fabricated one.
 ARTIFACT_EXT_RE='\\.(jar|war|ear|aar|so|a|dll|dylib|deb|rpm|apk|whl|egg|gem|nupkg|tgz|crate|ko|node|pyd|exe|bin)(\\.[0-9]+)*$'
+MAVEN_PURL_RE='^pkg:maven/[^/]+/[^@]+@[^?]+'
 FILENAME_FILTER='(.components) |= (if type=="array" then map(
     if (.properties? // []) | any(.name == "bsi:component:filename") then .
     else ( [ (.properties? // [])[]
@@ -97,7 +201,18 @@ FILENAME_FILTER='(.components) |= (if type=="array" then map(
              | .value ]
            | map(select(type=="string" and (. != "")))
            | (.[0] // "") ) as $p
-      | if $p == "" then .
+      | if $p == "" then
+          ( (.purl // "") ) as $purl
+          | if ($purl | test("'"$MAVEN_PURL_RE"'")) then
+              ($purl | capture("^pkg:maven/(?<grp>[^/]+)/(?<art>[^@]+)@(?<ver>[^?]+)(\\?(?<qs>.*))?$")) as $m
+              | ( ( ($m.qs // "") | if test("(^|&)type=") then capture("(^|&)type=(?<t>[^&]+)").t else "jar" end ) ) as $ext
+              # Maven repository layout inserts the classifier (sources, javadoc,
+              # a shaded/uber-jar suffix, ...) between version and extension when
+              # the artifact carries one: <artifact>-<version>-<classifier>.<type>.
+              | ( ( ($m.qs // "") | if test("(^|&)classifier=") then ("-" + capture("(^|&)classifier=(?<c>[^&]+)").c) else "" end ) ) as $clf
+              | .properties = ((.properties // []) + [{name:"bsi:component:filename", value: ($m.art + "-" + $m.ver + $clf + "." + $ext)}])
+            else .
+            end
         else ($p | (if test("/") then .[(rindex("/")+1):] else . end)) as $base
           | if ($base != "") and ($base | test("'"$ARTIFACT_EXT_RE"'"))
             then .properties = ((.properties // []) + [{name:"bsi:component:filename", value:$base}])
@@ -190,6 +305,28 @@ PYRANGE_DEDUP='
                            | map(.dependsOn |= (if type=="array" then map(select(. as $d | ($drop|index($d))==null)) else . end)) )
      else . end)'
 
+# A requirements.txt line with no version (`flask`) leaves a second pypi entry
+# besides the installed one (`flask@3.1.3`): the manifest entry has a purl and
+# bom-ref without a version, no versionSpecifiers property and no place in the
+# dependency graph. Once pip has installed the package, the installed entry says
+# the same thing with the version, so the manifest entry is dropped. Names are
+# compared the way PEP 503 does (case-insensitive, runs of - _ . are one). A
+# versionless entry with no installed sibling stays, and so does one the graph
+# refers to.
+PYUNPINNED_DEDUP='
+  def pep503: (. // "" | ascii_downcase | gsub("[-_.]+"; "-"));
+  ( [ .components[]?
+      | select(((.purl // "") | startswith("pkg:pypi/")) and ((.version // "") != ""))
+      | (.name | pep503) ] | unique ) as $installed
+  | ( [ .dependencies[]? | (.ref, (.dependsOn[]?)) ] | unique ) as $used
+  | ( [ .components[]?
+        | select(((.purl // "") | startswith("pkg:pypi/"))
+                 and ((.version // "") == "")
+                 and ((.name | pep503) as $nm | ($installed | index($nm)) != null)
+                 and ((.["bom-ref"] // .purl // "") as $r | ($used | index($r)) == null))
+        | (.["bom-ref"] // .purl) ] | unique ) as $drop
+  | .components |= map(select((.["bom-ref"] // .purl // "") as $r | ($drop | index($r)) == null))'
+
 # cdxgen can emit spec-invalid swift PURLs: pkg:swift REQUIRES a namespace
 # (e.g. pkg:swift/github.com/apple/swift-log@1.0.0), but the root component and
 # first-party modules come out as pkg:swift/<name>@<ver> with no namespace. A
@@ -198,6 +335,47 @@ PYRANGE_DEDUP='
 # scan silently produces an empty report. Drop only those invalid purls (the
 # component name/version are retained); valid namespaced swift purls are untouched.
 PURL_FIX='(.metadata.component) |= (if (has("purl") and (.purl|test("^pkg:swift/[^/]+@"))) then with_entries(select(.key!="purl")) else . end) | (.components) |= (if type=="array" then map(if (has("purl") and (.purl|test("^pkg:swift/[^/]+@"))) then with_entries(select(.key!="purl")) else . end) else . end)'
+
+# cdxgen lists a resolved Swift package again from the import statements and
+# from the checked-out copy's own Package.swift: a pkg:generic entry with no
+# version, and a purl-less entry with version "unspecified". Both name a package
+# that Package.resolved already gave a namespaced pkg:swift purl and (usually) a
+# license, so they only inflate the count and lower the license and purl
+# coverage. A component is dropped only when all of these hold: exactly one
+# namespaced pkg:swift component has its name (two packages sharing a name in
+# different namespaces make the match ambiguous, so nothing is dropped), it has
+# no version, it has a bom-ref or purl to identify it, and it carries nothing but
+# the bookkeeping properties cdxgen adds to such copies (no license, evidence,
+# hashes, or other properties, which would mark a first-party target). Dependency
+# edges of a dropped copy are merged into the kept package and every edge that
+# named it points at the kept one. Platform modules (Foundation, XCTest) and the
+# root are left alone.
+SWIFT_DUP_FIX='def swift_ref: (.["bom-ref"] // .purl // "");
+  def swift_ns: ((.purl // "") | test("^pkg:swift/[^/]+/"));
+  ( [ .components[]? | select(swift_ns) ] | group_by(.name // "")
+    | map(select(length == 1 and ((.[0].name // "") != "") and (.[0] | swift_ref) != "") | {((.[0].name)): (.[0] | swift_ref)})
+    | add // {} ) as $keep
+  | ( [ .components[]?
+        | select( (swift_ns | not)
+                  and (swift_ref != "")
+                  and ((.name // "") as $n | $n != "" and $keep[$n] != null)
+                  and (((.version // "") == "") or (.version == "unspecified"))
+                  and (((.purl // "") == "") or (.purl == ("pkg:generic/" + .name)))
+                  and ((.licenses // []) | length == 0)
+                  and (.evidence == null)
+                  and ((.hashes // []) | length == 0)
+                  and ((.properties // []) | all(.name | test("^(cdx:swift:|internal:|cdx:license:|bomlens:licenseClass$)"))) )
+        | {(swift_ref): $keep[.name]} ] | add // {} ) as $drop
+  | if ($drop | length) == 0 then . else
+      .components |= map(select(swift_ref as $r | ($drop | has($r)) | not))
+      | (if (.dependencies|type)=="array" then
+          .dependencies |= ( map(.ref as $r | .ref = ($drop[$r // ""] // $r)
+                                 | .dependsOn = ((.dependsOn // []) | map($drop[.] // .)))
+            | group_by(.ref)
+            | map(.[0] + {dependsOn: (map(.dependsOn) | add | unique) })
+            | map(.ref as $r | .dependsOn |= map(select(. != $r))) )
+         else . end)
+    end'
 
 # Make vendored (SCANOSS-identified) components reachable by the security scan.
 # SCANOSS labels C/C++ matches with pkg:github/<owner>/<repo> PURLs, which Trivy
@@ -288,6 +466,97 @@ def src_props($sn; $sv; $sr; $se):
     else . end
 ) else . end)'
 
+# OS package PURLs in the form Trivy and the purl-spec use (os-purl-form.jq):
+# a deb epoch as a qualifier, apk distro as the bare release id, qualifiers
+# sorted, and the syft `upstream` qualifier dropped from a component whose
+# source package OS_SRC_FIX above has already kept in
+# aquasecurity:trivy:SrcName (which is what Trivy matches on). A component
+# without SrcName (nested, or with no version) keeps its upstream. Applied to
+# every deb, rpm and apk PURL in the document.
+OS_PURL_FORM="$(cat "$SCRIPT_DIR/os-purl-form.jq")"'
+(.. | objects | select((.purl? | type) == "string" and (.purl | test("^pkg:(deb|rpm|apk)/"; "i"))))
+  |= ((if (.properties | type) == "array"
+       then any(.properties[]; type == "object" and .name == "aquasecurity:trivy:SrcName")
+       else false end) as $src
+      | .purl |= os_purl_form($src))'
+
+# Fill component.supplier from what the generator already read out of the
+# package's own metadata, and from nothing else. CycloneDX's supplier is the
+# organisation or person that supplied the component; cdxgen and syft put the
+# same answer in other fields: publisher (a Maven POM's <organization>, an npm
+# package's publisher), authors[] (PyPI, RubyGems, Composer author metadata) or
+# the legacy author string. Taken in that order, the first one present becomes
+# supplier.name. Every "<...>" is dropped, and so is a "(...)" or "[...]" that
+# holds only an email address or a URL (the email and URL of an npm-style
+# "Name <email> (url)"); other brackets, as in "Example (Holdings), Inc.", stay.
+# An unclosed "(" followed by an email or URL is dropped to the end. An email
+# address or a URL (http://, https://, ftp://, www.) anywhere else is dropped
+# too, so "Alice <a@x.org>, Bob <b@y.org>" reads "Alice, Bob", "Jane Doe
+# jane@example.org" reads "Jane Doe", and a value that is only an email address
+# or only a URL is not used. Spaces around "," and ";" are tidied, and the
+# separator is kept. Several author names are joined. bomlens:supplierSource names
+# the field it came from. A component that already has a supplier is never
+# touched, and one with none of these fields stays without a supplier: a name
+# is never derived from a purl namespace, a download URL or a guess. Nested
+# components[].components get the same rule.
+#
+# Not applied to distribution and firmware packages (pkg:deb, pkg:rpm, pkg:apk,
+# pkg:alpm, pkg:opkg, pkg:generic) or an operating-system component: syft puts
+# the package's Maintainer in publisher, which is usually one person's name
+# rather than who supplied the package, and the distribution is not guessed in
+# its place. Not applied to a supplier's own SBOM (ANALYZE), a document under
+# review whose supplier fields are left as the supplier wrote them, or to a
+# merge of SBOMs (MERGE), whose inputs were each normalized when they were made.
+SUPPLIER_FIX='(
+  def supplier_clean:
+    if type == "string" then
+      "[^\\s,;<>()\\[\\]]" as $t
+      | "(?:\($t)+@\($t)+\\.\($t)+|\\b(?:https?|ftp)://\($t)*|\\bwww\\.\($t)+)" as $addr
+      | gsub("<[^>]*>"; "") | gsub("<[^>]*$"; "")
+      | gsub("\\(\\s*" + $addr + "\\s*\\)"; ""; "i")
+      | gsub("\\[\\s*" + $addr + "\\s*\\]"; ""; "i")
+      | gsub("\\(\\s*" + $addr + "[^)]*$"; ""; "i")
+      | gsub($addr; ""; "i")
+      | gsub("\\(\\s*\\)|\\[\\s*\\]"; "")
+      | gsub("\\s+"; " ")
+      | [ scan("[^,;]*[,;]?") | select(. != "")
+          | {t: (sub("[,;]$"; "") | sub("^ +"; "") | sub(" +$"; "")),
+             s: (if test("[,;]$") then .[-1:] else "" end)}
+          | select(.t != "") ]
+      | . as $p
+      | [ range(0; $p | length) as $i
+          | $p[$i].t + (if $i < ($p | length) - 1 then $p[$i].s + " " else "" end) ]
+      | join("")
+    else "" end;
+  def supplier_fill:
+    if type == "array" then map(
+      (if (.supplier // {}) != {}
+          or ((.purl // "") | type == "string" and test("^pkg:(deb|rpm|apk|alpm|opkg|generic)/"))
+          or (.type == "operating-system")
+       then .
+       else
+         ((.publisher // "") | supplier_clean) as $pub
+         | ([ (.authors // [])[]? | (.name? // "") | supplier_clean | select(. != "") ]
+             | reduce .[] as $a ([]; if any(.[]; ascii_downcase == ($a | ascii_downcase)) then . else . + [$a] end)) as $auth
+         | ((.author // "") | supplier_clean) as $legacy
+         | (if $pub != "" then [$pub, "publisher"]
+            elif ($auth | length) > 0 then [($auth | join(", ")), "authors"]
+            elif $legacy != "" then [$legacy, "author"]
+            else null end) as $pick
+         | if $pick == null then .
+           else .supplier = {name: $pick[0]}
+             | .properties = (((.properties // []) | map(select(.name != "bomlens:supplierSource")))
+                 + [{name: "bomlens:supplierSource", value: $pick[1]}])
+           end
+       end)
+      | (if (.components | type) == "array" then .components |= supplier_fill else . end)
+    ) else . end;
+  .components |= supplier_fill
+)'
+case "$SCAN_MODE" in
+    ANALYZE|MERGE) SUPPLIER_FIX='.' ;;
+esac
+
 # Always: normalize component license aliases to SPDX ids. cdxgen records some
 # licenses as non-SPDX free text ("Expat license", "Apache License 2.0"); the v1.3
 # web UI surfaces (license filter, distribution card, dependency tree) read these
@@ -309,8 +578,13 @@ LICENSE_FIX='(.components) |= (if type=="array" then map(
     .licenses |= map(
       if (has("expression") and (.expression|type)=="string") then
         (normalize(.expression)) as $n |
-        (if $n != .expression then {license:{id:$n}} else . end)
+        (if $n == .expression then .
+         elif ($n | test("\\s")) then {expression:$n}
+         else {license:{id:$n}} end)
       elif ((.license|type)=="object" and (.license.id == null) and ((.license.name // null) != null)) then
+        (normalize(.license.name)) as $en |
+        if ($en != .license.name) and ($en | test("\\s")) then {expression:$en}
+        else
         .license |= (normalize(.name) as $n |
           if $n != .name then ({id:$n} + (if .url then {url:.url} else {} end))
           elif (.name | test("^(custom|unknown|noassertion)$"; "i"))
@@ -320,13 +594,14 @@ LICENSE_FIX='(.components) |= (if type=="array" then map(
                ({id:$tid} + (if .url then {url:.url} else {} end) + {text:.text})
              else . end)
           else . end)
+        end
       else . end
     )
   else . end
 ) else . end)'
 
 # Tag components whose declared license needs human review (AI behavioral-use /
-# non-commercial) with a bomlens:licenseReview property, so the web UI can badge
+# non-commercial / no-derivatives, or a proprietary or commercial license) with a bomlens:licenseReview property, so the web UI can badge
 # them from structural data. Uses the SAME classifier as the NOTICE's review
 # section (license-flags.jq), so badge and notice never disagree. Runs after
 # LICENSE_FIX so normalized .license.id is in place; permissive/copyleft are not
@@ -356,6 +631,20 @@ LICENSE_CLASS_FIX='(.components) |= (if type=="array" then map(
   .properties = (((.properties // []) | map(select(.name != "bomlens:licenseClass")))
     + [{name:"bomlens:licenseClass", value: component_license_class}])
 ) else . end)'
+
+# In an iOS project (Swift Package Manager or CocoaPods components present) the
+# gems a Gemfile.lock lists are the build tooling (fastlane, cocoapods, xcodeproj
+# and what they pull in), not code that ships in the app. Mark them
+# bomlens:dependency-role=build-tool so a report can keep them apart from the
+# app's own dependencies. Nothing is dropped, and a project with no Swift or
+# CocoaPods component is left alone: a Ruby gem there is an ordinary dependency.
+BUILD_TOOL_FIX='(([ (.components // [])[] | (.purl // "") | select(test("^pkg:(swift|cocoapods)/")) ] | length) > 0) as $ios
+  | if $ios and ((.components | type) == "array") then (.components) |= map(
+      if ((.purl // "") | test("^pkg:gem/")) then
+        .properties = (((.properties // []) | map(select(.name != "bomlens:dependency-role")))
+          + [{name:"bomlens:dependency-role", value:"build-tool"}])
+      else . end)
+    else . end'
 
 # Stamp each component with how its license sits against the project's OUTBOUND
 # license (bomlens:licenseConflict + :why), using the rules in license-compat.json.
@@ -398,17 +687,25 @@ if [ "$MODE" = "--stable" ]; then
         ${LICENSE_FLAGS_DEF}
         ${NORMALIZE_DEF}
         ${NULL_FIX}
+        | ${URL_CRED_FIX}
         | ${VERSION_EVR_CONTAMINATION_FIX}
         | ${DROP_EMPTY_FILES}
+        | ${BINARY_FILE_DEDUP}
         | ${NAME_VERSION_DEDUP}
+        | ${DOTNET_BASE_FIX}
         | ${PYRANGE_DEDUP}
+        | ${PYUNPINNED_DEDUP}
+        | ${SWIFT_DUP_FIX}
         | ${PURL_FIX}
         | ${VENDORED_CPE_FIX}
         | ${OS_SRC_FIX}
+        | ${OS_PURL_FORM}
         | ${LICENSE_FIX}
         | ${LICENSE_REVIEW_FIX}
         | ${LICENSE_CLASS_FIX}
+        | ${BUILD_TOOL_FIX}
         | ${LICENSE_CONFLICT_FIX}
+        | ${SUPPLIER_FIX}
         | ${FILENAME_FILTER}
         | ${SORT_FILTER}
         | walk(if type==\"object\" and has(\"timestamp\") then .timestamp = \"1970-01-01T00:00:00Z\" else . end)
@@ -421,7 +718,7 @@ if [ "$MODE" = "--stable" ]; then
         | del(.serialNumber)
     " "$SBOM" > "$TMP"
 else
-    jq -S --argjson vmap "$VMAP_JSON" --argjson compat "$COMPAT_JSON" "${LICENSE_FLAGS_DEF} ${NORMALIZE_DEF} ${NULL_FIX} | ${UNKNOWN_VERSION_FIX} | ${VERSION_EVR_CONTAMINATION_FIX} | ${DROP_EMPTY_FILES} | ${NAME_VERSION_DEDUP} | ${PYRANGE_DEDUP} | ${PURL_FIX} | ${VENDORED_CPE_FIX} | ${OS_SRC_FIX} | ${LICENSE_FIX} | ${LICENSE_REVIEW_FIX} | ${LICENSE_CLASS_FIX} | ${LICENSE_CONFLICT_FIX} | ${FILENAME_FILTER} | ${SORT_FILTER}" "$SBOM" > "$TMP"
+    jq -S --argjson vmap "$VMAP_JSON" --argjson compat "$COMPAT_JSON" "${LICENSE_FLAGS_DEF} ${NORMALIZE_DEF} ${NULL_FIX} | ${URL_CRED_FIX} | ${UNKNOWN_VERSION_FIX} | ${VERSION_EVR_CONTAMINATION_FIX} | ${DROP_EMPTY_FILES} | ${BINARY_FILE_DEDUP} | ${NAME_VERSION_DEDUP} | ${DOTNET_BASE_FIX} | ${PYRANGE_DEDUP} | ${PYUNPINNED_DEDUP} | ${SWIFT_DUP_FIX} | ${PURL_FIX} | ${VENDORED_CPE_FIX} | ${OS_SRC_FIX} | ${OS_PURL_FORM} | ${LICENSE_FIX} | ${LICENSE_REVIEW_FIX} | ${LICENSE_CLASS_FIX} | ${BUILD_TOOL_FIX} | ${LICENSE_CONFLICT_FIX} | ${SUPPLIER_FIX} | ${FILENAME_FILTER} | ${SORT_FILTER}" "$SBOM" > "$TMP"
 fi
 
 mv "$TMP" "$SBOM"

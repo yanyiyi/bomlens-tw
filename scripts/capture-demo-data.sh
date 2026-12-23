@@ -22,7 +22,7 @@
 #   scripts/capture-demo-data.sh <scan-output-dir> [dest-dir]
 #
 #   <scan-output-dir>  A folder holding one sub-folder per finished scan, as
-#                      produced by `scan-sbom.sh -o <dir>`. Every run folder in
+#                      produced by `bomlens.sh -o <dir>`. Every run folder in
 #                      it is captured; move anything you do not want published
 #                      out of the way first.
 #   [dest-dir]         Where to write (default: docs/demo/data).
@@ -73,7 +73,7 @@ done
 if [ ${#RUNS[@]} -eq 0 ]; then
     echo "[ERROR] No finished scan runs found in $SRC" >&2
     echo "        Produce some first, e.g.:" >&2
-    echo "        scripts/scan-sbom.sh --project Demo --version 1.0.0 \\" >&2
+    echo "        scripts/bomlens.sh --project Demo --version 1.0.0 \\" >&2
     echo "            --target examples/java-maven --generate-only -o $SRC" >&2
     exit 1
 fi
@@ -157,19 +157,39 @@ for run in "${RUNS[@]}"; do
     enc="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$run")"
     fetch "/scan?id=$enc" "$DEST/scan-$run.json"
     fetch "/results?id=$enc" "$DEST/results-$run.json"
+    # A source scan records the folder it read as an absolute path on the capture
+    # machine (a CI runner's work directory). The demo shows it as the scan's
+    # origin, so keep the part that means something to a reader: the path inside
+    # the repository.
+    python3 - "$DEST/scan-$run.json" <<'PY'
+import json, re, sys
+p = sys.argv[1]
+d = json.load(open(p))
+cfg = d.get("scanConfig") or {}
+label = cfg.get("sourceLabel") or ""
+m = re.search(r"/((?:docs|examples)/.*)$", label)
+if label[:1] in ("~", "/") and m:
+    cfg["sourceLabel"] = m.group(1)
+    with open(p, "w") as fh:
+        json.dump(d, fh)
+PY
     mkdir -p "$DEST/files/$run"
     # Artifacts are copied rather than re-fetched: /file streams the same bytes
     # and copying keeps the run folder's names exactly as results[] reports them.
     #
-    # Markdown reports are the exception. This folder ends up inside the MkDocs
-    # docs tree, where any *.md is taken as a page to render — it would be turned
-    # into HTML (so the download would 404) and would fail `--strict` for not
-    # being in the nav. Every one of them ships an .html twin carrying the same
-    # report, so dropping them costs the demo nothing.
+    # Markdown reports are the exception. This folder is published inside the docs
+    # site, and a .md there is not a download a browser shows. Every one of them
+    # ships an .html twin carrying the same report, so dropping them costs the demo
+    # nothing.
     # Dot-files are internal (.scanmeta.json records how the scan was launched);
     # the server keeps them out of /results, so they must stay out of the copied
     # folder and its zip too, or the demo would publish more than the app does.
+    # Each engine's own security result is left out for the same reason: the
+    # app shows the merged _security.json, and a firmware run's Trivy result
+    # alone is about as large (60 MB) as the merged one.
     find "$SRC/$run" -maxdepth 1 -type f ! -name '*.md' ! -name '.*' \
+        ! -name '*_security_trivy.json' ! -name '*_security_grype.json' \
+        ! -name '*_security_cvebintool.json' \
         -exec cp {} "$DEST/files/$run/" \;
 
     # The file-content snapshot is dropped unless the scan read the operator's

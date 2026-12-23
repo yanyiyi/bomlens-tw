@@ -39,7 +39,7 @@ test("zh-TW: shell renders in Traditional Chinese with <html lang> synced", asyn
 
 test("zh-TW: language toggle round-trips and persists", async ({ page }) => {
   await openShellZh(page);
-  const toggle = page.getByRole("group", { name: "語言" });
+  const toggle = page.getByRole("list", { name: "語言" });
   await expect(toggle.getByRole("button", { name: "TW" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -49,7 +49,7 @@ test("zh-TW: language toggle round-trips and persists", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   // en -> zh-TW (the group is now labelled in English)
   await page
-    .getByRole("group", { name: "Language" })
+    .getByRole("list", { name: "Language" })
     .getByRole("button", { name: "TW" })
     .click();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-TW");

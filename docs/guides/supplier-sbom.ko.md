@@ -6,47 +6,74 @@ description: 외부에서 받은 SBOM(CycloneDX/SPDX)이 요구사항을 충족�
 
 협력사나 다른 팀에서 받은 SBOM(JSON)이 요구사항을 충족하는지 검증하는 방법을 설명합니다. 검증에 이어 라이선스와 취약점을 분석하고, 위험 보고서까지 만듭니다. 소스 코드가 없어도 SBOM 파일 하나만 있으면 됩니다.
 
+## 직접 만든 SBOM을 제출할 때
+
+SK텔레콤에 소프트웨어를 납품하는 공급사라면, SBOM을 보내기 전에 제출 기준을 충족하는지 확인합니다.
+
+1. 스캔할 때 적합성 검사 기준을 SKT 제출 기준으로 고릅니다. 데스크톱 앱이나 웹 UI에서는 스캔 설정의 **출력 형식**을 열고 **적합성 검사 기준**을 SKT 제출 기준으로 바꿉니다. CLI에서는 `--conformance-profile skt-submission`을 붙입니다. 기본 검사 기준은 바뀌지 않으므로 스캔할 때마다 고릅니다.
+2. 결과에서 **적합성 검사**를 엽니다. 실패하면 실패한 항목이 알려 주는 내용을 고치고 다시 스캔합니다([적합성 검사 보고서 읽기](#적합성-검사-보고서-읽기)).
+3. 통과하면 결과 폴더의 `{Project}_{Version}_bom.json` 하나만 제출합니다. 나머지 파일은 직접 검토할 때 씁니다.
+
+### 무엇을 제출하나요?
+
+SBOM 파일 하나만 제출합니다. 결과 폴더 전체를 보내거나 폴더를 압축해서 보내지 않습니다. 폴더 안의 나머지 파일은 보고서이며 SBOM이 아닙니다. 그중 여러 개가 JSON이라 SBOM으로 오해하기 쉽습니다.
+
+스캔하면 아래와 같은 폴더가 생깁니다(실제 파일은 옵션에 따라 다릅니다).
+
+```text
+MyApp_1.0.0/
+  MyApp_1.0.0_bom.json          <- 이 파일을 제출합니다 (SBOM, CycloneDX)
+  MyApp_1.0.0_conformance.json  적합성 검사 보고서 (.md, .html도 있음)
+  MyApp_1.0.0_risk-report.md    위험 보고서 (.html도 있음)
+  MyApp_1.0.0_security.json     취약점 보고서이며 SBOM이 아닙니다 (.md, .html도 있음)
+  MyApp_1.0.0_NOTICE.txt        오픈소스 고지문 (.html도 있음)
+  MyApp_1.0.0_files.json        스캔한 소스의 파일 목록, 화면 표시용
+  MyApp_1.0.0_source.json       스캔한 소스의 파일 내용, 화면 표시용
+```
+
+| | 제출물 | 받는 쪽에서 보이는 모습 |
+|--|-------|----------------------|
+| 잘못된 예 | 폴더 전체를 압축한 `MyApp_1.0.0.zip` | JSON이 여러 개라 SBOM 하나를 찾을 수 없습니다. 받는 도구가 zip을 바이너리 파일 하나로 읽으면 구성요소가 0건이고 보고서에 취약점 행이 없습니다 |
+| 올바른 예 | `MyApp_1.0.0_bom.json` 하나 | SBOM 하나를 그대로 읽습니다 |
+
+SBOM을 여러 개 보낼 때만 zip으로 묶습니다. 예를 들어 제품마다 하나씩 보내는 경우입니다. 이때 zip 안에는 `_bom.json` 파일만 넣고, 결과 폴더의 다른 파일은 넣지 않습니다.
 
 ## 언제 쓰나
 
-협력사나 다른 팀이 소스 대신 SBOM 파일을 전달했고, 그 SBOM이 품질 기준을 갖췄는지 확인한 뒤 라이선스와 취약점을 점검해야 할 때 씁니다. 입력은 CycloneDX와 SPDX(JSON, Tag-Value) 모두 가능하며, 내부에서 CycloneDX로 변환해 분석합니다.
+협력사나 다른 팀이 소스 대신 SBOM 파일을 전달했고, 그 SBOM이 품질 기준을 갖췄는지 확인한 뒤 라이선스와 취약점을 점검해야 할 때 씁니다. 입력은 CycloneDX(JSON, XML)와 SPDX(JSON, Tag-Value) 모두 가능하며, 내부에서 CycloneDX로 변환해 분석합니다. SPDX RDF/XML은 아직 지원하지 않습니다.
 
-검증 기준은 SBOM이 의존성 점검에 쓸 만한 품질을 갖췄는지를 보는 항목들입니다. 조직마다 요구사항이 다를 수 있으니, 참고 사례로 SK텔레콤 [공급망 보안 가이드](https://sktelecom.github.io/guide/supply-chain/for-suppliers/)의 [SBOM 요구사항](https://sktelecom.github.io/guide/supply-chain/for-suppliers/requirements/)을 둘 수 있습니다.
+BomLens는 SK텔레콤의 공급사 SBOM 제출을 위해 만든 도구이며, 아래 표는 그 요구사항을 따릅니다. 검증 기준은 SBOM이 의존성 점검에 쓸 만한 품질을 갖췄는지를 보는 항목들입니다. 조직마다 요구사항이 다를 수 있으니, 참고 사례로 SK텔레콤 [공급망 보안 가이드](https://sktelecom.github.io/guide/supply-chain/for-suppliers/)의 [SBOM 요구사항](https://sktelecom.github.io/guide/supply-chain/for-suppliers/requirements/)을 둘 수 있습니다.
 
 | 구분 | 기준 |
 |------|------|
-| 포맷 | CycloneDX v1.3~1.6 또는 SPDX v2.2~2.3 |
+| 포맷 | CycloneDX v1.3~1.7 또는 SPDX v2.2~2.3 |
 | 필수 메타데이터 | timestamp, 생성 도구 정보, 최상위 컴포넌트 이름과 버전 |
-| 필수 컴포넌트 필드 | name, version, 표준 `pkg:type/name@version` 형식의 PURL(`pkg:generic` 금지) |
+| 필수 컴포넌트 필드 | name, version, 표준 `pkg:type/name@version` 형식의 PURL. 타입이 요구하는 네임스페이스 포함(`pkg:maven/<groupId>/<artifactId>`, `pkg:rpm/<배포판>/<이름>`), purl-spec에 정의된 타입 사용, `pkg:generic` 금지 |
 | 완전성 | 직접 의존성과 추이적(transitive) 의존성 모두 포함 |
 | 권장 | supplier, 라이선스(SPDX ID), hash |
 
-> 위 허용 포맷 범위는 SK텔레콤 제출 기준의 기본값입니다. 조직이 다른 범위를 허용한다면 `CYCLONEDX_SPEC_VERSIONS`, `AI_CYCLONEDX_SPEC_VERSIONS`(AI SBOM), `SPDX_SPEC_VERSIONS` 환경 변수(공백으로 구분한 목록)로 덮어쓸 수 있습니다. 목록은 [Docker 이미지 환경 변수](../reference/docker-image.md)에 있습니다.
+> 위 허용 포맷 범위는 SK텔레콤 제출 기준의 기본값입니다. 조직이 다른 범위를 허용한다면 `CYCLONEDX_SPEC_VERSIONS`, `AI_CYCLONEDX_SPEC_VERSIONS`(AI SBOM), `SPDX_SPEC_VERSIONS` 환경 변수(공백으로 구분한 목록)로 덮어쓸 수 있습니다. 목록은 [Docker 이미지 환경 변수](../reference/docker-image.ko.md)에 있습니다.
+
+위 표의 `pkg:generic` 금지 항목은 기본 검사 기준이 아니라 `skt-submission` 기준에서 나옵니다. 기본 기준은 `pkg:generic`을 권고 사항으로만 다루고 PURL 포함률도 100%가 아니라 90%를 기준으로 삼습니다. 웹 UI의 SBOM 업로드는 바꾸지 않으면 `skt-submission`을 쓰고, CLI는 `--conformance-profile skt-submission`을 붙여야 합니다.
 
 ## 한 번에 실행하기
 
-### 웹 UI에서
+### 데스크톱 앱이나 웹 UI에서
 
-웹 UI를 열고 **SBOM 업로드**를 골라 받은 파일을 올린 뒤, 프로젝트 이름과 버전을 입력하고 스캔을 실행합니다. Yocto SPDX 2.2 빌드는 문서가 아니라 `<image>.spdx.tar.zst`를 건네는데, 그 빌드가 만드는 유일한 SBOM이므로 이 아카이브도 그대로 올릴 수 있습니다.
+데스크톱 앱이나 웹 UI를 열고(설치는 [첫 스캔](../start/first-scan.ko.md) 참고) **SBOM 업로드**를 골라 받은 파일을 올린 뒤, 프로젝트 이름과 버전을 입력하고 스캔을 실행합니다. Yocto SPDX 2.2 빌드는 문서가 아니라 `<image>.spdx.tar.zst`를 건네는데, 그 빌드가 만드는 유일한 SBOM이므로 이 아카이브도 그대로 올릴 수 있습니다.
 
-Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 (NVD CPE)**을 켜세요. 오래된 Maven 라이브러리를 NVD 전용 취약점까지 대조해 다른 출처가 놓치는 항목을 찾아내며, 대신 스캔이 더 오래 걸립니다. 이 옵션은 SBOM 업로드뿐 아니라 기본 이미지를 쓰는 모든 스캔 모드에서 나타나고, 패키지 SBOM이 없는 펌웨어와 AI 모델 스캔에서만 숨겨집니다. 처음 실행할 때 deep-cve 이미지를 한 번 내려받습니다. CLI의 `--deep-cve`와 같은 매칭입니다.
-
-```bash
-./scripts/scan-sbom.sh --ui     # http://localhost:8080 이 열립니다
-#   Windows: scripts\sbom-ui.bat 더블클릭
-```
-
-설치는 [시작하기](../start/first-scan.ko.md)를 참고하세요.
+Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 (NVD CPE)**을 켜세요. 오래된 Maven 라이브러리를 NVD 전용 취약점까지 대조해 다른 출처가 놓치는 항목을 찾아내며, 대신 스캔이 더 오래 걸립니다. CLI의 `--deep-cve`와 같은 매칭입니다. 어느 스캔 모드에서 이 옵션이 나타나는지, 처음 실행할 때 무엇을 내려받는지는 [정밀 CVE 대조](reports.ko.md#정밀-cve-대조---deep-cve)를 참고하세요.
 
 ### CLI에서
 
 명령줄 없이 하고 싶다면 [비개발자 빠른 시작](../start/no-cli.ko.md)을 먼저 보세요. 아래는 CLI 기준입니다.
 
-스캐너 이미지를 한 번 받아 두고(`docker pull ghcr.io/sktelecom/bomlens:latest`), 받은 SBOM 파일을 `--analyze`에 넘깁니다.
+받은 SBOM 파일을 `--analyze`에 넘깁니다. 스캐너 이미지는 첫 스캔이 알아서 받습니다.
 
 ```bash
-./scripts/scan-sbom.sh --project supplier-app --version 2.0.0 \
+./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
   --analyze "./supplier-sbom.json" \
+  --conformance-profile skt-submission \
   --generate-only
 ```
 
@@ -56,29 +83,41 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 
 | 산출물 | 파일 | 의미 |
 |--------|------|------|
-| 적합성 보고서 | `{Project}_{Version}_conformance.{json,md,html}` | 품질 기준 충족 여부와 누락 항목 |
+| 적합성 검사 보고서 | `{Project}_{Version}_conformance.{json,md,html}` | 품질 기준 충족 여부와 누락 항목 |
 | SBOM(변환본) | `{Project}_{Version}_bom.json` | SPDX 입력은 CycloneDX 1.6으로 변환, CycloneDX 입력은 원본 spec 버전 유지 |
 | 오픈소스 고지문 | `{Project}_{Version}_NOTICE.{txt,html}` | 라이선스별 구성요소 고지문 |
-| 위험분석보고서 | `{Project}_{Version}_risk-report.{md,html}` | 적합성·취약점·라이선스 종합과 대응 기한 |
+| 오픈소스 위험 보고서 | `{Project}_{Version}_risk-report.{md,html}` | 적합성·취약점·라이선스 종합과 대응 기한 |
 
-자체 생성 SBOM과 달리, 받은 SBOM에는 적합성 보고서가 추가로 생성되고 위험분석보고서 1절에 그 요약이 들어갑니다.
+자체 생성 스캔도 이제 기본으로 같은 적합성 검사 보고서 파일을 만듭니다([입력 시나리오별 처리](by-input.ko.md#4종-산출물) 참고). 어느 쪽이든 그 요약은 오픈소스 위험 보고서 1절에 들어갑니다. 웹 UI는 두 경우 모두 결과를 **적합성 검사**에 보여 주며, 어떤 검사 기준으로 판정했는지도 함께 표시합니다.
 
-## 적합성 보고서 읽기
+## 적합성 검사 보고서 읽기
 
-적합성 보고서는 받은 SBOM이 품질 기준을 갖췄는지 항목별로 점검한 결과입니다. 검증은 변환 전 원본을 기준으로 하므로, SPDX를 넣어도 원본 SPDX의 필드를 그대로 확인합니다.
+적합성 검사 보고서는 SBOM 자체의 항목을 선택한 검사 기준에 따라 한 행씩 점검합니다. SPDX 입력은 변환 전 원본 문서를 점검합니다. 이 화면의 통과와 실패는 선택한 적합성 검사 기준의 형식 요건에 대한 결과입니다. 법규 준수 여부를 판정하지 않습니다. 화면의 판정은 통과 또는 실패로 표시되고, 아래의 `fail`과 `warn`은 보고서 파일에 적히는 값입니다.
 
-- 필수 항목이 하나라도 미달이면 `fail`입니다. 필수 항목은 [언제 쓰나](#언제-쓰나)의 기준 표와 같습니다 — 스펙 버전 범위(CycloneDX v1.3~1.6, SPDX v2.2~2.3), timestamp, 도구 정보, 최상위 컴포넌트, name/version 커버리지, PURL 커버리지와 문법(표준 `pkg:type/name@version` 형식, `pkg:generic` 금지), 추이적 의존성. AI SBOM은 AIBOM 도구가 산출하는 CycloneDX 1.7도 허용합니다.
-- 권장 항목이 미달이면 `warn`이며, `fail`로 보지는 않습니다. 라이선스와 hash 커버리지 외에, 규제 기준선이 요구하는 컴포넌트별 권고 필드도 여기에 포함됩니다 — SHA-512 체크섬 커버리지, 컴포넌트 작성 주체, 컴포넌트 파일명, 소스·배포 URI, 전달 파일 속성(스캔으로 확인할 수 없으면 검토 필요로 표시), 그리고 아래에서 설명하는 파일 구성요소 식별자 포함률.
-- name/version과 PURL 커버리지는 패키지 구성요소만을 대상으로 잽니다. 바이너리와 펌웨어 SBOM은 전달된 파일도 파일 구성요소로 함께 싣는데, 디스크 위의 파일에는 패키지 버전도 PURL 타입도 없습니다. 이런 파일을 분모에 넣으면 존재할 수 없는 필드를 두고 미달 판정을 내리게 됩니다. 그렇다고 파일을 식별에서 면제하지는 않고, 파일이 실제로 지니는 식별자인 해시를 파일 구성요소 식별자 검사가 확인합니다. 패키지 없이 파일만 실린 SBOM은 `fail`입니다. 취약점 매칭이 패키지 식별자를 키로 삼기 때문에 파일 목록만으로는 아무것도 답할 수 없습니다.
-- 2026년 최소 요소 중에는 필드가 비어 있을 때 그 이유를 밝히라는 항목이 있습니다. 값을 확인하지 못한 것인지, 알면서 공개하지 않은 것인지를 구분하라는 요구입니다. BomLens가 생성한 SBOM은 문서 전체에 대해 그 진술을 담습니다. 스캔은 확인하지 못하는 경우만 만들기 때문입니다. 받은 SBOM이 자기 공백에 대해 아무 말도 하지 않으면 이 항목은 공백으로 보고됩니다.
-- HTML 보고서 상단 카드에 적합/부적합과 누락 목록이 표시됩니다.
-- 규제 기준선과 대응되는 검사에는 행 아래에 참고 규정이 붙고, 크로스워크 절이 프레임워크별 충족 현황을 집계합니다 — BSI TR-03183-2(EU 사이버복원력법을 위한 독일 기술지침)와 미국 SBOM 최소 요소(2026년판)입니다. 크로스워크는 참고 자료이며 준수 판정을 하지 않습니다. 동작 방식은 [AI 모델 SBOM 가이드](ai-model.ko.md#규제-크로스워크)에서 설명합니다.
+- 필수 행이 미달이면 `fail`이고, `fail`이 하나라도 있으면 SBOM 전체가 실패입니다.
+- 권장 행이 미달이면 `warn`이며 판정을 바꾸지 않습니다.
+- SBOM을 보낸 쪽에 `fail` 항목을 고쳐 다시 보내 달라고 요청합니다. 가장 흔한 것은 PURL 누락, `pkg:generic` 사용, 표시 이름으로 만들어 네임스페이스가 빠진 PURL, 추이적 의존성 누락입니다.
 
-`fail`이 나오면 SBOM을 보낸 쪽에 어떤 필드가 빠졌는지 알려 보완을 요청합니다. 가장 흔한 미충족 항목은 PURL 누락, `pkg:generic` 사용, 추이적 의존성 누락(직접 의존성만 포함)입니다.
+| 행 | 기본 기준 | `skt-submission` |
+|----|-----------|------------------|
+| 스펙 버전(CycloneDX v1.3~1.7, SPDX v2.2~2.3), timestamp, 도구 정보 | `fail` | `fail` |
+| 최상위 컴포넌트 이름과 버전 | `fail`. `.`이나 `/scan` 같은 고정 이름은 `warn` | `fail`. 파일 이름 `{name}_{version}_bom.json`과 다를 때도 `fail` |
+| 패키지 컴포넌트의 name/version 포함률(100%) | `fail` | `fail` |
+| PURL 포함률 | 90% 미만이면 `fail` | 100% 미만이면 `fail` |
+| PURL 문법과 타입이 요구하는 네임스페이스(`pkg:maven/<groupId>/...`) | `fail` | `fail` |
+| `pkg:generic` | `warn` | `fail` |
+| purl-spec에 정의된 PURL 타입 | `warn` | `fail` |
+| OS 패키지 네임스페이스가 배포판인지, 버전 값이 버전인지 | `warn` | `fail` |
+| 추이적 의존성(패키지 컴포넌트가 둘 이상일 때) | `fail` | `fail` |
+| 버전 보충 필요(버전이나 공급사 사유) | 검사하지 않음 | `fail` |
+| upstream purl 없음 | 검사하지 않음 | `warn` |
+| 라이선스, hash 등 컴포넌트별 필드, 2026년 최소 요소 | `warn` | `warn` |
 
-## 위험분석보고서 읽기
+`skt-submission`에서 펌웨어, 루트 파일시스템, 바이너리, Yocto 빌드 스캔은 일부 행을 `warn`으로 완화합니다. 그 조건과 자체개발 구성요소 예외, `--resolve-purl`, 수정 제안, 검사하지 않는 항목은 [산출물 레퍼런스](../reference/artifacts.ko.md#적합성-검사-보고서)에 있습니다.
 
-위험분석보고서(`_risk-report`)는 새로 스캔하지 않고 위의 산출물을 재집계해 만든 문서입니다. 네 부분으로 구성됩니다.
+## 오픈소스 위험 보고서 읽기
+
+오픈소스 위험 보고서(`_risk-report`)는 새로 스캔하지 않고 위의 산출물을 재집계해 만든 문서입니다. 네 부분으로 구성됩니다.
 
 1. 요구사항 충족 — 적합성 결과 표. `fail`이면 미충족 항목을 명시합니다.
 2. 취약점 집계와 대응 기한 — 심각도별 집계와 함께 권고 대응 기한(Critical 7일, High 30일 이내 대응 계획이나 위험 정당화 마련)을 표로 정리합니다.
@@ -87,80 +126,18 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 
 ## SPDX 입력
 
-SPDX(JSON, Tag-Value)를 넣으면 내부에서 `syft convert`로 CycloneDX로 바꾼 뒤 동일한 파이프라인으로 분석합니다. 적합성 검증은 변환 전 SPDX 원본을 기준으로 합니다. 변환 과정에서 timestamp나 도구, 추이적 의존성 같은 메타데이터가 정규화되거나 사라질 수 있기 때문입니다. SPDX의 라이선스 표현 일부는 CycloneDX로 옮기면서 단순화될 수 있습니다.
+CycloneDX XML 문서는 검증 전에 CycloneDX JSON으로 다시 쓰며, 컴포넌트 해시와 루트 컴포넌트, 루트에서 이어지는 의존성 연결은 그대로 보존합니다. services, vulnerabilities, pedigree, evidence 절은 옮기지 않으며 건너뛴 절은 스캔 로그에 이름이 남습니다. DTD나 엔티티를 선언한 문서는 거부합니다. SPDX(JSON, Tag-Value)를 넣으면 내부에서 `syft convert`로 CycloneDX로 바꾼 뒤 동일한 파이프라인으로 분석합니다. 적합성 검증은 변환 전 SPDX 원본을 기준으로 합니다. 변환 과정에서 timestamp나 도구, 추이적 의존성 같은 메타데이터가 정규화되거나 사라질 수 있기 때문입니다. SPDX의 라이선스 표현 일부는 CycloneDX로 옮기면서 단순화될 수 있습니다.
 
-## Yocto 이미지
-
-Yocto 빌드는 자체 SPDX SBOM을 만들 수 있고, BomLens는 이를 일반 SPDX 경로가 아니라 전용 파서로 읽습니다. Yocto 문서에는 일반 경로가 잃어버리는 정보가 두 가지 들어 있기 때문입니다.
-
-SBOM을 만들려면 `local.conf`에 다음을 넣고 평소대로 빌드합니다.
-
-```
-INHERIT += "create-spdx-3.0"
-INHERIT += "vex"
-```
-
-어떤 SPDX 버전을 만들 수 있는지는 릴리스마다 다릅니다.
-
-| 릴리스 | 기본 SPDX | `create-spdx-3.0` 사용 |
-|--------|-----------|------------------------|
-| 4.0 Kirkstone (LTS) | 2.2 | **불가** — 이 릴리스에는 해당 클래스가 없습니다 |
-| 5.0 Scarthgap (LTS) | 2.2 | 가능 |
-| 5.1 Styhead 이후 | 3.0 | 가능(기본값) |
-
-Kirkstone에서는 위 설정을 쓸 수 없습니다. 그 빌드는 SPDX 2.2를 만들고, 아래에 적은 방식으로 읽습니다.
-
-그다음 빌드 디렉터리를 그대로 스캔 대상으로 지정합니다. 빌드가 SBOM을 어디에 두었는지 알 필요가 없습니다.
-
-```bash
-./scripts/scan-sbom.sh --project my-image --version 1.0.0 \
-  --target ~/poky/build --generate-only
-```
-
-빌드 디렉터리로 인식하고, 빌드가 만든 이미지 SBOM인 `tmp/deploy/images/<machine>/<image>.rootfs.spdx.json`(OpenEmbedded 빌드는 `tmp-glibc/…`)을 분석합니다. 빌드 트리 자체는 훑지 않습니다. 디렉터리로 스캔하면 이미지에 들어가지 않는 sysroot와 빌드용 도구까지 결과에 섞이기 때문입니다.
-
-머신이나 이미지를 여럿 빌드해 SBOM이 여러 개면 가장 최근에 쓰인 것을 분석하고 후보 전체를 로그에 남깁니다. 다른 것을 고르려면 `--analyze <파일>`로 직접 지정합니다. `DEPLOY_DIR`를 옮겨 이미지를 완전히 다른 위치에 쓰는 빌드도 이 방법으로는 찾지 못하니 같은 방식으로 지정합니다. SBOM 파일 하나만 받은 경우에는 그 파일을 웹 UI에 올리거나 `--analyze`로 넘기면 됩니다.
-
-웹 UI도 같은 폴더를 읽습니다. 디렉터리 입력으로 그 폴더를 고르면 됩니다(`--ui --mount ~/poky/build`로 먼저 마운트하거나 데스크톱 앱의 폴더 추가 사용). 감지는 명령줄과 똑같이 동작합니다.
-
-### SPDX를 전혀 만들지 않은 빌드
-
-`create-spdx`를 켜는 것은 빌드 설정을 바꾸는 일이라, 완료된 빌드 디렉터리만 가진 사람은 그렇게 하지 못할 수 있습니다. 빌드는 SPDX가 없어도 무엇을 넣었는지 기록해 두므로, 그 기록을 대신 읽습니다.
-
-| 파일 | 위치 | 얻는 정보 |
-|------|------|-----------|
-| 이미지 패키지 매니페스트 | `tmp/deploy/images/<machine>/<image>.manifest` | 설치된 패키지와 버전 |
-| 라이선스 매니페스트 | `tmp/deploy/licenses/**/license.manifest` | 패키지별 라이선스와 출처 레시피 |
-| cve-check 보고서 | `tmp/log/cve/cve-summary.json` | CVE별로 레시피가 패치했는지, 해당 없다고 판정했는지, 남았는지 |
-
-세 가지 입력 중 가장 약한 경로이며, 이유를 알아 둘 만합니다. CPE가 없어 취약점 매칭이 패키지 이름과 버전에만 기댑니다. CVE 판정도 그 빌드가 실행한 `cve-check` 범위까지만 정확합니다(`cve-check`를 돌리지 않은 빌드는 판정이 없다고 보고하며, 없는 판정을 지어내지 않습니다). 적합성 보고서도 만들지 않습니다. 적합성은 누군가 보낸 문서를 제출 기준과 대조하는 것인데 여기에는 그 문서가 없기 때문입니다. 위의 `local.conf` 두 줄을 넣고 다시 빌드하는 편이 여전히 낫습니다.
-
-Yocto 빌드 디렉터리인데 SPDX 문서도 이미지 매니페스트도 없으면 디렉터리 스캔으로 넘어가지 않고 스캔을 멈춘 뒤 위 설정 두 줄을 안내합니다. 그대로 스캔하면 이미지 내용과 다른 결과가 나오기 때문입니다.
-
-일반 SBOM 스캔과 결과가 두 가지 면에서 다릅니다.
-
-구성 목록에는 이미지에 설치된 패키지만 담깁니다. Yocto 문서에는 빌드가 사용한 소스 압축 파일도 전부 기록되는데, 출처를 따질 때는 쓸모가 있지만 제품에 실제로 들어간 것과는 다릅니다. 그래서 목록에서 뺍니다.
-
-취약점은 빌드가 판정한 결과를 그대로 씁니다. Yocto는 빌드하면서 CVE 분석을 돌리고 항목마다 판정을 기록하므로 레시피가 패치를 적용했는지 압니다. 그 판정을 빌드에서 패치한 것, 해당 없다고 판정한 것, 아직 남은 것 세 가지로 나눠 보여주고 남은 것만 발견 항목으로 셉니다. 기준 이미지인 `core-image-minimal`에서는 이 차이가 취약점 12255건을 보고하느냐 한 건도 없다고 보고하느냐를 가릅니다. 전부 빌드에서 이미 닫혔기 때문입니다.
-
-시작하기 전에 알아 둘 한계가 두 가지 있습니다.
-
-SPDX 2.2도 읽지만 담기는 정보가 적습니다. Yocto 4.0 Kirkstone과 5.0 Scarthgap은 기본값이 SPDX 2.2인데, 이 형식은 문서 하나가 아닙니다. deploy 디렉터리에는 `<image>.spdx.tar.zst` 하나만 놓이고, 그 안에 이미지 문서와 설치 패키지별 문서, 레시피별 문서가 들어 있습니다. BomLens는 이 아카이브를 직접 읽습니다. 공개된 Yocto 5.0.14 `core-image-minimal`로 확인한 결과, 이미지 매니페스트가 나열한 36개 패키지를 라이선스와 CPE까지 그대로 얻었습니다.
-
-없는 것은 빌드의 CVE 판정입니다. 레시피가 어떤 CVE를 패치했는지는 SPDX 3.0에만 기록되므로, 취약점은 다른 SBOM과 마찬가지로 CPE로 매칭합니다. 그래서 빌드가 이미 패치한 CVE가 열린 것으로 보일 수 있습니다. 아카이브에서 이미지 문서만 꺼내 따로 올리면 결과가 거의 비는데, 이때는 깨끗한 스캔처럼 보이게 두지 않고 그 사실을 알려 줍니다. 빌드 디렉터리에 두 형식이 함께 있으면 2.2 쪽이 더 최근이더라도 SPDX 3.0 문서를 분석합니다. 적합성 보고서는 이 경우 만들지 않습니다. 아카이브는 제출된 문서가 아니라 문서 묶음이라, 제출 기준과 대조할 대상이 아니기 때문입니다.
-
-PURL에 기대는 적합성 항목은 실패합니다. Yocto는 패키지를 PURL이 아니라 CPE로 식별하므로 PURL 적용률과 거기서 파생되는 항목은 통과할 수 없습니다. 보고서에는 몇 개가 CPE로 식별됐는지 함께 적히고, 그 행 아래에 두 식별자를 모두 인정하는 기준(BSI TR-03183-2, 미국 SBOM 최소 요소)이 표시됩니다. 즉 이 판정은 기준이 아니라 제출 요구사항의 것입니다. 기본 취약점 매칭이 PURL을 키로 쓰기 때문에 여기서는 PURL을 요구합니다.
-
-필수 항목 하나가 더 실패하는데, 도구가 아니라 문서 쪽 사정입니다. 최상위 컴포넌트가 버전이 없어 실패합니다. bitbake가 이미지 패키지에 이름만 쓰고 `software_packageVersion`을 넣지 않습니다(기준 이미지 `core-image-minimal`에서 확인).
-
-업로드 크기는 100MB까지 받습니다. 참고로 기준 이미지인 `core-image-minimal` 문서는 설치 패키지 35개에 15.8MB입니다. `--target`으로 빌드 디렉터리를 스캔할 때는 디스크에서 파일을 읽으므로 이 제한이 적용되지 않습니다.
+Yocto SPDX 문서와 Yocto 빌드 디렉터리는 전용 파서로 읽습니다. [Yocto 빌드 SBOM 가이드](yocto.ko.md)를 참고하세요.
 
 ## 보완 요청하기
 
-검증과 분석이 끝나면 위험분석보고서(`_risk-report.html`)를 SBOM을 보낸 쪽에 전달하고 다음을 요청합니다.
+검증과 분석이 끝나면 오픈소스 위험 보고서(`_risk-report.html`)를 SBOM을 보낸 쪽에 전달하고 다음을 요청합니다.
 
 - 적합성 `fail` 항목 보완 후 SBOM 재전달.
 - Critical 취약점은 7일, High 취약점은 30일 이내에 대응 계획이나 위험 정당화 마련(권고 대응 기한).
+
+`--analyze`로 만든 적합성 보고서 끝에는 "공급사에 보낼 문장" 절이 있습니다. 실패한 항목마다(그리고 구성요소를 짚는 경고마다) 해당 구성요소 이름과 고치는 방법을 한 문장으로 적어 두므로, 요청문에 그대로 붙여 넣으면 됩니다. 실패한 항목은 보고서 안에 보완 방법도 따로 있고, 최상위 구성요소의 이름이나 버전이 없으면 그 사실을 문장으로 알립니다.
 
 대응 추적, 예외 승인, 이력 관리는 이 도구의 범위가 아니라 별도의 취약점·위험 관리 시스템의 몫입니다. 이 도구는 로컬에서 단일 SBOM을 검증하고 분석해 보고서를 만드는 데까지 담당합니다.
 
@@ -172,4 +149,4 @@ PURL에 기대는 적합성 항목은 실패합니다. Yocto는 패키지를 PUR
 
 ---
 
-> **관련 문서**: [시작하기](../start/first-scan.ko.md) | [시나리오 가이드](../guides/by-input.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md)
+> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [시나리오 가이드](../guides/by-input.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md) | [보고서 읽는 법](../concepts/reports-explained.ko.md) | [리눅스 장비 SBOM](linux-device.ko.md)

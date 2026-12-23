@@ -7,11 +7,16 @@ import type { ComponentItem } from "./api";
 import {
   componentConflict,
   conflictGroups,
+  conflictReasonGroups,
+  expressionVerdict,
   isCopyleft,
   licenseNeedsDecision,
+  hasOutboundLicenseField,
   licenseGroups,
+  sortLicenseGroups,
   licenseRiskSummary,
   licenseRiskTier,
+  worstLicense,
   parseLicenseExpression,
   reviewCount,
   reviewGroups,
@@ -61,6 +66,29 @@ describe("reviewGroups", () => {
       "non-commercial",
     ]);
     expect(groups[0].components.map((x) => x.name)).toEqual(["llama"]);
+  });
+
+  it("puts no-derivatives after non-commercial", () => {
+    const nd = c({ name: "nd-data", licenses: ["CC-BY-ND-4.0"], licenseReview: "no-derivatives" });
+    expect(reviewGroups([nd, ...COMPONENTS]).map((g) => g.flag)).toEqual([
+      "behavioral-use",
+      "non-commercial",
+      "no-derivatives",
+    ]);
+  });
+
+  it("puts proprietary last", () => {
+    const nd = c({ name: "nd-data", licenses: ["CC-BY-ND-4.0"], licenseReview: "no-derivatives" });
+    const pr = c({ name: "vendor-sdk", licenses: ["LicenseRef-Proprietary"], licenseReview: "proprietary" });
+    const groups = reviewGroups([pr, nd, ...COMPONENTS]);
+    expect(groups.map((g) => g.flag)).toEqual([
+      "behavioral-use",
+      "non-commercial",
+      "no-derivatives",
+      "proprietary",
+    ]);
+    expect(groups[3].components.map((x) => x.name)).toEqual(["vendor-sdk"]);
+    expect(reviewCount([pr, nd, ...COMPONENTS])).toBe(4);
   });
 
   it("is empty when nothing needs review", () => {
@@ -127,8 +155,35 @@ describe("licenseRiskTier", () => {
     // The core safety property: unknown is uncategorized, not safe.
     expect(licenseRiskTier("Foo-1.0")).toBe("uncategorized");
     expect(licenseRiskTier("Proprietary")).toBe("uncategorized");
-    expect(licenseRiskTier("MIT OR Apache-2.0")).toBe("uncategorized");
+    expect(licenseRiskTier("Foo-1.0 OR MIT")).toBe("uncategorized");
+    expect(licenseRiskTier("(MIT OR Foo-1.0) AND Apache-2.0")).toBe("uncategorized");
     expect(licenseRiskTier("")).toBe("uncategorized");
+  });
+});
+
+describe("licenseRiskTier of an SPDX expression", () => {
+  // Measured on a real Rust project: 77 of 98 crates declare an expression such as
+  // "MIT OR Apache-2.0" and were all counted as uncategorized.
+  it("takes the strength of the worst term", () => {
+    expect(licenseRiskTier("MIT OR Apache-2.0")).toBe("permissive");
+    expect(licenseRiskTier("Unlicense/MIT")).toBe("permissive");
+    expect(licenseRiskTier("(MIT OR Apache-2.0) AND Unicode-3.0")).toBe("permissive");
+    expect(licenseRiskTier("Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT")).toBe("permissive");
+    // The label is a warning, so a copyleft branch of an OR is not hidden.
+    expect(licenseRiskTier("GPL-3.0-only OR MIT")).toBe("strong-copyleft");
+    expect(licenseRiskTier("Apache-2.0 AND (MIT OR GPL-2.0-only)")).toBe("strong-copyleft");
+    expect(licenseRiskTier("MPL-2.0 OR MIT")).toBe("weak-copyleft");
+  });
+
+  it("reads a string that is not an expression as before", () => {
+    expect(licenseRiskTier("GNU General Public License v2 or later (GPLv2+)")).toBe("strong-copyleft");
+    expect(licenseRiskTier("BSD License")).toBe("uncategorized");
+    expect(licenseRiskTier("(MIT")).toBe("uncategorized");
+  });
+
+  it("calls an expression of permissive licenses permissive, so it needs no decision", () => {
+    expect(licenseNeedsDecision(["MIT OR Apache-2.0"])).toBe(false);
+    expect(licenseNeedsDecision(["Foo-1.0 OR MIT"])).toBe(true);
   });
 });
 
@@ -214,12 +269,60 @@ describe("parseLicenseExpression", () => {
     ]);
   });
 
-  it("refuses a parenthesised expression rather than guessing", () => {
-    expect(parseLicenseExpression("(A OR B) AND C")).toEqual([]);
+  it("distributes a parenthesised expression into alternatives of AND terms", () => {
+    expect(parseLicenseExpression("(A OR B) AND C")).toEqual([["A", "C"], ["B", "C"]]);
+    expect(parseLicenseExpression("(MIT OR Apache-2.0) AND Unicode-3.0")).toEqual([
+      ["MIT", "Unicode-3.0"],
+      ["Apache-2.0", "Unicode-3.0"],
+    ]);
+    expect(parseLicenseExpression("A AND (B OR (C AND D))")).toEqual([["A", "B"], ["A", "C", "D"]]);
+    expect(parseLicenseExpression("(MIT)")).toEqual([["MIT"]]);
+  });
+
+  it("keeps an exception clause with its license", () => {
+    expect(parseLicenseExpression("(Apache-2.0 WITH LLVM-exception OR MIT) AND Zlib")).toEqual([
+      ["Apache-2.0 WITH LLVM-exception", "Zlib"],
+      ["MIT", "Zlib"],
+    ]);
+  });
+
+  it("refuses what it cannot parse rather than guessing", () => {
+    // (A string with no parenthesis is the flat reader's, which is unchanged.)
+    for (const bad of ["(A OR B", "A OR B)", "(A OR)", "(OR A)", "(A AND)", "( )", "(A WITH)"]) {
+      expect(parseLicenseExpression(bad), bad).toEqual([]);
+    }
   });
 
   it("is empty for an empty string", () => {
     expect(parseLicenseExpression("")).toEqual([]);
+  });
+});
+
+describe("an SPDX expression with many ANDed OR groups", () => {
+  // MIRROR of the 40-group case in tests/test-postprocess.sh. 2^40 alternatives
+  // cannot be expanded, so the tier and the verdict come from the tree.
+  const groups = (n: number, f: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => f(i)).join(" AND ");
+  const same = groups(40, () => "(MIT OR Apache-2.0)");
+  const distinct = groups(40, (i) => `(LicenseRef-a${i} OR LicenseRef-b${i})`);
+  const bsd = groups(40, (i) => `(BSD-3-Clause OR LicenseRef-c${i}-${i})`);
+  const gpl = `${bsd} AND (GPL-2.0-only OR LGPL-2.1-only)`;
+
+  it("stops expanding above 64 alternatives and is unchanged up to that size", () => {
+    expect(parseLicenseExpression(distinct)).toEqual([]);
+    expect(parseLicenseExpression(groups(6, (i) => `(A${i} OR B${i})`))).toHaveLength(64);
+  });
+
+  it("gets the exact tier and verdict from the tree", () => {
+    expect([same, distinct, bsd, gpl].map(licenseRiskTier)).toEqual([
+      "permissive",
+      "uncategorized",
+      "uncategorized",
+      "strong-copyleft",
+    ]);
+    expect(
+      [same, distinct, bsd, gpl].map((e) => expressionVerdict(e, "MIT", RULES)?.verdict),
+    ).toEqual(["compatible", "unknown", "compatible", "conditional"]);
   });
 });
 
@@ -266,6 +369,39 @@ describe("componentConflict", () => {
 
   it("is unknown when the component declares no license", () => {
     expect(v([])).toBe("unknown");
+  });
+
+  const DEB = "pkg:deb/debian/libxxhash0@0.8.1-1?arch=amd64";
+  const deb = (licenses: string[], outbound = "Apache-2.0") =>
+    componentConflict(licenses, outbound, RULES, DEB).verdict;
+
+  it("reads a parenthesised expression with the same rules as a flat one", () => {
+    // AND applies every term (worst verdict), OR lets the consumer pick (best).
+    expect(v(["(MIT OR GPL-2.0-only) AND BSD-3-Clause"])).toBe("compatible");
+    expect(v(["GPL-3.0-only AND (MIT OR BSD-2-Clause)"])).toBe("incompatible");
+    expect(v(["(GPL-3.0-only AND MIT) OR Apache-2.0"])).toBe("compatible");
+    // One that cannot be parsed stays unknown.
+    expect(v(["(MIT OR"])).toBe("unknown");
+  });
+
+  it("reads a Debian package's license entries as all applying", () => {
+    expect(deb(["BSD-2-Clause", "GPL-2.0-only"])).toBe("incompatible");
+    expect(v(["BSD-2-Clause", "GPL-2.0-only"])).toBe("compatible");
+  });
+
+  it("never clears a Debian package past an entry it cannot parse", () => {
+    expect(deb(["MIT", "(MIT"])).toBe("unknown");
+    expect(deb(["(MIT", "GPL-2.0-only"])).toBe("incompatible");
+  });
+
+  it("classes Debian's MIT-X11 license as permissive", () => {
+    expect(deb(["MIT-X11", "X11", "BSD-3-Clause"])).toBe("compatible");
+    // purl types are case-insensitive, and a single OR expression on a deb
+    // package is a real choice stated in one entry.
+    expect(
+      componentConflict(["MIT", "GPL-2.0-only"], "Apache-2.0", RULES, "PKG:DEB/debian/x@1").verdict,
+    ).toBe("incompatible");
+    expect(deb(["GPL-2.0-only OR MIT"])).toBe("compatible");
   });
 });
 
@@ -337,5 +473,94 @@ describe("licenseNeedsDecision", () => {
 
   it("flags a component where only one of several licences is unplaceable", () => {
     expect(licenseNeedsDecision(["Apache-2.0", "BSD License"])).toBe(true);
+  });
+
+  it("does not flag a precise id restated as its own generic classifier", () => {
+    // babel/comm/nbclient's real shape: BSD-3-Clause plus the PyPI trove
+    // classifier for the same grant, not a second, different license.
+    expect(licenseNeedsDecision(["BSD-3-Clause", "BSD License"])).toBe(false);
+    expect(licenseNeedsDecision(["MIT", "MIT License"])).toBe(false);
+    // A genuinely different second license (not the classifier's family)
+    // still needs a decision, exactly as line 339 above.
+    expect(
+      licenseNeedsDecision(["Apache-2.0", "Other/Proprietary License"]),
+    ).toBe(true);
+    // python-dateutil verbatim: BSD License has no BSD sibling here, and
+    // Dual License is genuinely unidentified either way.
+    expect(
+      licenseNeedsDecision(["Apache-2.0", "BSD License", "Dual License"]),
+    ).toBe(true);
+  });
+});
+
+describe("worstTier via licenseRiskSummary (generic-classifier redundancy)", () => {
+  // MIRROR of the license-flags.jq fixture in tests/test-postprocess.sh
+  // ("Generic-classifier redundancy"), verified against a real SBOM
+  // (examples/python/cellpose_1.0.0).
+  it("does not drag a precise permissive id down because its own classifier is also listed", () => {
+    const s = licenseRiskSummary([
+      c({ licenses: ["BSD-3-Clause", "BSD License"] }),
+    ]);
+    expect(s.permissive).toBe(1);
+    expect(s.uncategorized).toBe(0);
+  });
+
+  it("still classifies the generic classifier alone as uncategorized", () => {
+    const s = licenseRiskSummary([c({ licenses: ["BSD License"] })]);
+    expect(s.uncategorized).toBe(1);
+    expect(s.permissive).toBe(0);
+  });
+
+  it("still pulls the class down for a genuinely different second license", () => {
+    const s = licenseRiskSummary([
+      c({ licenses: ["Apache-2.0", "Other/Proprietary License"] }),
+    ]);
+    expect(s.uncategorized).toBe(1);
+  });
+});
+
+describe("conflictReasonGroups", () => {
+  it("groups one verdict's components by their shared reason, first seen first", () => {
+    const g = conflictReasonGroups([
+      c({ name: "a", licenseConflictWhy: "R1" }),
+      c({ name: "b", licenseConflictWhy: "R2" }),
+      c({ name: "c", licenseConflictWhy: "R1 " }),
+      c({ name: "d" }),
+    ]);
+    expect(g.map((x) => [x.why, x.components.map((y) => y.name)])).toEqual([
+      ["R1", ["a", "c"]],
+      ["R2", ["b"]],
+      ["", ["d"]],
+    ]);
+  });
+});
+
+describe("worstLicense", () => {
+  it("picks the license of the most concerning tier, the first on a tie", () => {
+    expect(worstLicense(["MIT", "GPL-3.0-only", "Apache-2.0"])).toBe("GPL-3.0-only");
+    expect(worstLicense(["MIT", "Apache-2.0"])).toBe("MIT");
+    expect(worstLicense([])).toBe("");
+  });
+});
+
+describe("sortLicenseGroups", () => {
+  const groups = [
+    { name: "MIT", count: 5 },
+    { name: "Apache-2.0", count: 5 },
+    { name: "GPL-3.0-only", count: 9 },
+  ];
+  it("puts the busiest first and breaks a tie by name", () => {
+    expect(sortLicenseGroups(groups, "count").map((g) => g.name)).toEqual(["GPL-3.0-only", "Apache-2.0", "MIT"]);
+  });
+  it("orders by name when asked and leaves the input alone", () => {
+    expect(sortLicenseGroups(groups, "name").map((g) => g.name)).toEqual(["Apache-2.0", "GPL-3.0-only", "MIT"]);
+    expect(groups[0].name).toBe("MIT");
+  });
+});
+
+describe("hasOutboundLicenseField", () => {
+  it("is false for a submitted SBOM or an AI model, true otherwise", () => {
+    for (const s of ["sbom-upload", "ai-model", "model-upload", "ai-declare"]) expect(hasOutboundLicenseField(s)).toBe(false);
+    for (const s of ["current-dir", "git", "image", undefined]) expect(hasOutboundLicenseField(s)).toBe(true);
   });
 });

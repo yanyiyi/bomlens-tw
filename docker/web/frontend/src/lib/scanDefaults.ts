@@ -87,6 +87,7 @@ const FILE_SUFFIXES = [
   // infix is part of the filename rather than part of the project.
   ".rootfs",
   ".bin",
+  ".bix",
   ".bz2",
   ".chk",
   ".dlf",
@@ -221,4 +222,57 @@ export function parseSbomIdentity(jsonText: string): IdentitySuggestion | null {
     }
   }
   return null;
+}
+
+/** What the server says about a folder (GET /project-info), as far as the form
+ *  needs it. */
+export interface FolderInfo {
+  version: string;
+  hasManifest: boolean;
+  subProjects: string[];
+  /** Build files directly in the folder; absent when not known. */
+  buildTools?: { maven?: boolean; gradle?: boolean };
+  /** The container engine's memory in GB when it is below what a Maven or
+   *  Gradle build needs; absent when enough or not readable. */
+  engineMemoryLowGb?: number;
+  /** Another scan is running now. */
+  otherScanRunning?: boolean;
+}
+
+/** What to tell the user before a Maven or Gradle scan starts: the engine has
+ *  less memory than the build needs, or another scan is already running. Null
+ *  when the folder has no Maven or Gradle build or there is nothing to say. */
+export function buildAdvisory(
+  info: FolderInfo | null | undefined,
+): { lowMemoryGb?: number; otherScanRunning: boolean } | null {
+  if (!info || !(info.buildTools?.maven || info.buildTools?.gradle)) return null;
+  const lowMemoryGb =
+    typeof info.engineMemoryLowGb === "number" && info.engineMemoryLowGb > 0
+      ? info.engineMemoryLowGb
+      : undefined;
+  const otherScanRunning = info.otherScanRunning === true;
+  if (lowMemoryGb === undefined && !otherScanRunning) return null;
+  return { lowMemoryGb, otherScanRunning };
+}
+
+/** The version to prefill: one the source itself states (a docker tag, a
+ *  versioned file name), then the one the folder's manifest states, then the
+ *  placeholder once a project is identified. Empty while nothing is identified,
+ *  so a lone version never shows beside an empty name. */
+export function pickVersion(
+  suggested: IdentitySuggestion,
+  info: FolderInfo | null,
+): string {
+  if (suggested.version) return suggested.version;
+  if (!suggested.project) return "";
+  return info?.version || DEFAULT_VERSION;
+}
+
+/** The sub-projects scanning this folder would merge into one SBOM, or an empty
+ *  list: a folder with a manifest of its own is one project (a multi-module
+ *  build has sub-folders with manifests of their own), and fewer than two
+ *  sub-projects merge nothing. */
+export function mergedProjects(info: FolderInfo | null): string[] {
+  if (!info || info.hasManifest || info.subProjects.length < 2) return [];
+  return info.subProjects;
 }

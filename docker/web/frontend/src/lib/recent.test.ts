@@ -7,6 +7,9 @@ import type { RecentScan } from "./api";
 import {
   filterRecent,
   formatRelativeTime,
+  middleEllipsis,
+  pickComparedScan,
+  pickStartScans,
   presentTypes,
   scanComparison,
   scanType,
@@ -47,6 +50,13 @@ describe("summarizeRecent", () => {
 });
 
 describe("scanType / presentTypes", () => {
+  it("types a cancelled scan from what it was pointed at, since it wrote no SBOM", () => {
+    expect(scanType(scan({ cancelled: true, inputSource: "scan-target-src" }))).toBe("source");
+    expect(scanType(scan({ cancelled: true, inputSource: "docker-image" }))).toBe("container");
+    expect(scanType(scan({ cancelled: true, inputSource: "firmware-upload" }))).toBe("firmware");
+    expect(scanType(scan({ cancelled: true, inputSource: null }))).toBe("source");
+  });
+
   it("derives the scan kind from isAiScan then componentType", () => {
     expect(scanType(scan({ isAiScan: true }))).toBe("ai");
     expect(scanType(scan({ componentType: "firmware" }))).toBe("firmware");
@@ -190,6 +200,26 @@ describe("scanComparison", () => {
     expect(cmp?.severityDir).toBe("up"); // HIGH → CRITICAL
   });
 
+  it("leaves a run whose declaration was refused out of the comparison", () => {
+    const withRefused = [
+      scan({ id: "cur", components: 13, generatedAt: 300 }),
+      scan({ id: "ref", components: 0, generatedAt: 200, refused: true }),
+      scan({ id: "prev", components: 10, generatedAt: 100 }),
+    ];
+    expect(scanComparison(withRefused, "cur")?.prev.id).toBe("prev");
+    expect(scanComparison(withRefused, "ref")).toBeNull();
+  });
+
+  it("leaves a cancelled run out of the comparison", () => {
+    const withCancelled = [
+      scan({ id: "cur", components: 13, generatedAt: 300 }),
+      scan({ id: "can", components: 0, generatedAt: 200, cancelled: true }),
+      scan({ id: "prev", components: 10, generatedAt: 100 }),
+    ];
+    expect(scanComparison(withCancelled, "cur")?.prev.id).toBe("prev");
+    expect(scanComparison(withCancelled, "can")).toBeNull();
+  });
+
   it("reports a drop and an unchanged severity by rank", () => {
     expect(
       scanComparison(
@@ -258,5 +288,83 @@ describe("formatRelativeTime", () => {
     const nowSec = nowMs / 1000;
     expect(formatRelativeTime(nowSec - 7200, nowMs, "en")).toBe("2 hours ago");
     expect(formatRelativeTime(nowSec - 86_400, nowMs, "en")).toBe("yesterday");
+  });
+});
+
+describe("pickStartScans", () => {
+  const base = {
+    version: "1",
+    components: 1,
+    maxSeverity: null,
+    isAiScan: false,
+    inputSource: null,
+  } as const;
+  const mk = (id: string, componentType: string | null, generatedAt: number, extra = {}) =>
+    ({ ...base, id, project: id, componentType, generatedAt, ...extra }) as RecentScan;
+
+  it("picks the newest of source, container and AI, in that order", () => {
+    const scans = [
+      mk("old-src", "application", 1),
+      mk("fw", "firmware", 9),
+      mk("model", "machine-learning-model", 5, { isAiScan: true }),
+      mk("img", "container", 4),
+      mk("new-src", "application", 3),
+    ];
+    expect(pickStartScans(scans).map((s) => s.id)).toEqual(["new-src", "img", "model"]);
+  });
+
+  it("skips a missing type and returns nothing for an unrelated list", () => {
+    expect(pickStartScans([mk("img", "container", 4)]).map((s) => s.id)).toEqual(["img"]);
+    expect(pickStartScans([mk("fw", "firmware", 1)])).toEqual([]);
+    expect(pickStartScans([])).toEqual([]);
+  });
+
+  it("does not count an uploaded supplier SBOM as a source project", () => {
+    const up = mk("up", "application", 7, { inputSource: "sbom-upload" });
+    expect(pickStartScans([up])).toEqual([]);
+  });
+});
+
+describe("middleEllipsis", () => {
+  it("leaves a short name alone", () => {
+    expect(middleEllipsis("nginx", 20)).toBe("nginx");
+    expect(middleEllipsis("a".repeat(20), 20)).toBe("a".repeat(20));
+  });
+
+  it("keeps the start and the end and fits the limit", () => {
+    const out = middleEllipsis("2026-06-18-raspios-trixie-arm64-lite.img.xz", 24);
+    expect(Array.from(out)).toHaveLength(24);
+    expect(out.startsWith("2026-06-18-r")).toBe(true);
+    expect(out.endsWith("lite.img.xz")).toBe(true);
+    expect(out).toContain("…");
+  });
+
+  it("counts characters, not UTF-16 units", () => {
+    const out = middleEllipsis("가".repeat(30), 10);
+    expect(Array.from(out)).toHaveLength(10);
+  });
+
+  it("ignores a limit too small to be useful", () => {
+    expect(middleEllipsis("abcdef", 2)).toBe("abcdef");
+  });
+});
+
+describe("pickComparedScan", () => {
+  it("returns the newest scan of a project that was scanned twice", () => {
+    const scans = [
+      scan({ id: "a_1", project: "a", version: "1", generatedAt: 1 }),
+      scan({ id: "b_1", project: "b", version: "1", generatedAt: 2 }),
+      scan({ id: "a_2", project: "a", version: "2", generatedAt: 3 }),
+    ];
+    expect(pickComparedScan(scans)?.id).toBe("a_2");
+  });
+
+  it("returns null when every project was scanned once", () => {
+    expect(
+      pickComparedScan([
+        scan({ id: "a_1", project: "a", generatedAt: 1 }),
+        scan({ id: "b_1", project: "b", generatedAt: 2 }),
+      ]),
+    ).toBeNull();
   });
 });

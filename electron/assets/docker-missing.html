@@ -2,166 +2,234 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Docker required — BomLens</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BomLens</title>
+    <!-- Shared design tokens: see the note at the top of status.html. -->
+    <link rel="stylesheet" href="bomlens-tokens.css" />
+    <link rel="stylesheet" href="../../docker/shared/bomlens-tokens.css" />
     <style>
-      /* 색은 커스텀 프로퍼티로 모으고, OS가 라이트 모드면 아래 미디어 쿼리가 덮어쓴다. */
       :root {
         color-scheme: light dark;
-        --bg: #0a0a0c;
-        --fg: #e7e7ea;
-        --text: #c7c7cd;
-        --muted: #9a9aa2;
-        --dim: #6f6f77;
-        --link: #6ea8fe;
-        --code-bg: #1c1c21;
-        --border: #26262b;
-        --feedback: #f0a5b4;
+        /* Fallback palette, used only when the token CSS did not load. */
+        --s-bg: #f5f5f7;
+        --s-fg: #1c1c21;
+        --s-muted: #6b6b74;
+        --s-card: #ffffff;
+        --s-border: #d9d9de;
+        --s-code-bg: #ececf0;
+        --s-brand: #1d4ed8;
+        --s-brand-fg: #ffffff;
+        --s-ring: #1d4ed8;
+        --s-danger: #b91c1c;
+        --s-link: #1d4ed8;
+        --s-fs-title: 1.25rem;
+        --s-fs-body: 1rem;
+        --s-fs-sm: 0.875rem;
+        --s-fs-label: 0.75rem;
+        --s-fs-mono: 0.75rem;
       }
-      @media (prefers-color-scheme: light) {
-        :root {
-          --bg: #f5f5f7;
-          --fg: #1c1c21;
-          --text: #3c3c44;
-          --muted: #6b6b74;
-          --dim: #8a8a92;
-          --link: #1d4ed8;
-          --code-bg: #ececf0;
-          --border: #d9d9de;
-          --feedback: #b3103a;
-        }
+      :root.dark {
+        --s-bg: #0a0a0c;
+        --s-fg: #e7e7ea;
+        --s-muted: #9a9aa2;
+        --s-card: #131316;
+        --s-border: #26262b;
+        --s-code-bg: #1c1c21;
+        --s-ring: #60a5fa;
+        --s-danger: #fca5a5;
+        --s-link: #93c5fd;
+      }
+      :root.tokens {
+        --s-bg: hsl(var(--background));
+        --s-fg: hsl(var(--foreground));
+        --s-muted: hsl(var(--muted-foreground));
+        --s-card: hsl(var(--card));
+        --s-border: hsl(var(--border));
+        --s-code-bg: hsl(var(--muted));
+        --s-brand: hsl(var(--brand));
+        --s-brand-fg: hsl(var(--brand-foreground));
+        --s-ring: hsl(var(--ring));
+        --s-danger: rgb(var(--role-danger-fg));
+        --s-link: rgb(var(--role-info-fg));
+        --s-fs-title: var(--font-size-title);
+        --s-fs-body: var(--font-size-body);
+        --s-fs-sm: var(--font-size-body-sm);
+        --s-fs-label: var(--font-size-label);
+        --s-fs-mono: var(--font-size-mono);
+      }
+      * {
+        box-sizing: border-box;
       }
       body {
         margin: 0;
-        font-family: -apple-system, "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
-        background: var(--bg);
-        color: var(--fg);
         min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        font-family: -apple-system, "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+        font-size: var(--s-fs-body);
+        background: var(--s-bg);
+        color: var(--s-fg);
+      }
+      :focus-visible {
+        outline: 2px solid var(--s-ring);
+        outline-offset: 2px;
+      }
+      #lang-toggle {
+        position: fixed;
+        top: 16px;
+        right: 24px;
+        font-size: var(--s-fs-label);
+        color: var(--s-muted);
+        user-select: none;
+      }
+      #lang-toggle button {
+        padding: 4px 6px;
+        font: inherit;
+        font-weight: 600;
+        color: var(--s-muted);
+        background: none;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      #lang-toggle button:disabled {
+        color: var(--s-fg);
+        cursor: default;
       }
       main {
-        max-width: 560px;
-        padding: 32px;
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 40px 32px 72px;
+      }
+      .logo {
+        display: block;
+        height: 40px;
+        width: auto;
       }
       h1 {
-        font-size: 20px;
-        margin: 0 0 8px;
+        margin: 28px 0 8px;
+        font-size: var(--s-fs-title);
+        font-weight: 600;
       }
       p {
-        font-size: 14px;
+        font-size: var(--s-fs-sm);
         line-height: 1.7;
-        color: var(--text);
+        color: var(--s-fg);
       }
       ul {
-        font-size: 14px;
-        line-height: 1.8;
-        color: var(--text);
         padding-left: 18px;
+        font-size: var(--s-fs-sm);
+        line-height: 1.8;
+        color: var(--s-fg);
       }
       a {
-        color: var(--link);
+        color: var(--s-link);
       }
       code {
         font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-        font-size: 12.5px;
-        background: var(--code-bg);
-        border: 1px solid var(--border);
+        font-size: var(--s-fs-mono);
+        background: var(--s-code-bg);
+        border: 1px solid var(--s-border);
         border-radius: 4px;
         padding: 1px 5px;
       }
       .hint {
         margin-top: 20px;
-        font-size: 13px;
-        color: var(--muted);
+        color: var(--s-muted);
       }
-      #check-again {
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
         margin-top: 12px;
-        padding: 8px 18px;
-        font-size: 13px;
+      }
+      .btn {
+        padding: 8px 16px;
+        font: inherit;
+        font-size: var(--s-fs-sm);
         font-weight: 600;
-        color: #ffffff;
-        background: #ea002c;
-        border: none;
+        color: var(--s-fg);
+        background: var(--s-card);
+        border: 1px solid var(--s-border);
         border-radius: 6px;
         cursor: pointer;
       }
-      #check-again:disabled {
+      /* The brand blue is reserved for the one primary action, the logo and the focus ring. */
+      .btn.primary {
+        color: var(--s-brand-fg);
+        background: var(--s-brand);
+        border-color: transparent;
+      }
+      .btn:disabled {
         opacity: 0.5;
         cursor: default;
-      }
-      /* 보조 동작: 진단정보를 건네줄 통로이므로 항상 보이되 약하게. */
-      #open-logs {
-        margin-top: 12px;
-        margin-left: 8px;
-        padding: 8px 18px;
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--fg);
-        background: none;
-        border: 1px solid var(--border);
-        border-radius: 6px;
-        cursor: pointer;
       }
       #feedback {
         min-height: 1.4em;
         margin: 10px 0 0;
-        font-size: 13px;
-        color: var(--feedback);
+        font-size: var(--s-fs-sm);
+        color: var(--s-danger);
         visibility: hidden;
       }
-      #version {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        margin: 0;
-        padding: 0 32px 14px;
-        font-size: 11.5px;
-        color: var(--dim);
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+        margin-top: 28px;
+        font-size: var(--s-fs-label);
+        color: var(--s-muted);
       }
-      #lang-toggle {
-        position: fixed;
-        top: 20px;
-        right: 24px;
-        font-size: 12px;
-        color: var(--dim);
-        user-select: none;
+      footer a {
+        color: var(--s-muted);
       }
-      #lang-toggle button {
-        padding: 2px 4px;
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--muted);
-        background: none;
-        border: none;
-        cursor: pointer;
-      }
-      #lang-toggle button:disabled {
-        color: var(--fg);
-        cursor: default;
+      footer a:hover {
+        color: var(--s-fg);
       }
     </style>
+    <script>
+      // Runs after the token links have loaded: detect the tokens, follow the OS theme.
+      (function () {
+        var root = document.documentElement;
+        if (getComputedStyle(root).getPropertyValue("--background").trim()) {
+          root.classList.add("tokens");
+        }
+        var mq = window.matchMedia("(prefers-color-scheme: dark)");
+        function apply() {
+          root.classList.toggle("dark", mq.matches);
+        }
+        apply();
+        if (mq.addEventListener) mq.addEventListener("change", apply);
+      })();
+    </script>
   </head>
   <body>
     <nav id="lang-toggle" aria-label="Language">
-      <button type="button" data-lang="ko">KO</button>|<button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="ko">KO</button>|<button type="button" data-lang="en">EN</button>|<button type="button" data-lang="zh-TW">TW</button>
     </nav>
     <main>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="logo-dark.svg" />
+        <img class="logo" src="logo.svg" alt="BomLens" />
+      </picture>
       <h1 id="title"></h1>
       <p id="lead"></p>
+      <p id="engine-note"></p>
       <p id="intro"></p>
       <ul id="options"></ul>
       <p class="hint" id="hint"></p>
-      <button id="check-again" type="button"></button>
-      <button id="open-logs" type="button"></button>
+      <div class="actions">
+        <button id="check-again" class="btn primary" type="button"></button>
+        <button id="open-logs" class="btn" type="button"></button>
+      </div>
       <p id="feedback" role="status"></p>
+      <footer>
+        <span id="version"></span>
+        <a id="report" target="_blank" rel="noreferrer noopener" href="https://github.com/sktelecom/bomlens/issues/new?template=bug_report.yml"></a>
+      </footer>
     </main>
-    <footer id="version"></footer>
     <script>
       // 언어는 main.mjs가 ?lang= 쿼리로, OS는 ?platform=(process.platform 값)으로 넘긴다.
       const params = new URLSearchParams(location.search);
-      const lang = params.get("lang") === "ko" ? "ko" : "en";
+      const lang = ["ko", "zh-TW"].includes(params.get("lang")) ? params.get("lang") : "en";
       const reason = params.get("reason");
       // 알 수 없는 platform은 win32 안내로 폴백한다(주 배포 대상이 Windows).
       const rawPlatform = params.get("platform");
@@ -190,33 +258,63 @@
         ko: {
           title: "Docker가 필요합니다",
           titleNotRunning: "Docker 엔진을 켜 주세요",
-          titleWsl2Only: "이 앱은 WSL2의 Docker를 못 씁니다",
+          titleWsl2Only: "이 앱은 WSL2의 Docker를 사용할 수 없습니다",
           leadNotRunning:
-            "Docker는 설치되어 있지만 엔진이 실행 중이 아닙니다. Rancher Desktop 또는 Docker Desktop을 켜고 아이콘이 안정될 때까지 기다린 뒤 이 앱을 다시 실행하세요.",
+            "Docker는 설치되어 있지만 엔진이 실행 중이 아닙니다. Rancher Desktop 또는 Docker Desktop을 켜고 아이콘이 안정될 때까지 기다린 뒤 다시 확인을 눌러 주세요.",
           leadNotRunningLinux:
-            "Docker는 설치되어 있지만 엔진이 실행 중이 아닙니다. sudo systemctl start docker로 엔진을 켠 뒤 이 앱을 다시 실행하세요.",
+            "Docker는 설치되어 있지만 엔진이 실행 중이 아닙니다. sudo systemctl start docker로 엔진을 켠 뒤 다시 확인을 눌러 주세요.",
+          engineNote:
+            "Rancher Desktop을 쓴다면 Preferences > Container Engine이 containerd가 아니라 dockerd (moby)로 되어 있어야 합니다.",
           leadNotInstalled: "Docker가 설치되어 있지 않거나 PATH에서 찾을 수 없습니다.",
           leadWsl2Only:
-            "WSL2 안에 Docker가 떠 있는 게 확인됐지만, 이 데스크톱 앱은 WSL2 쪽 Docker에 연결하는 방법을 아직 지원하지 않습니다. 대신 WSL2 터미널 안에서 CLI로 실행하세요.",
-          wsl2Cli: "wsl 실행 후, 저장소 폴더에서:",
+            "WSL2 안에서 Docker가 실행 중인 것은 확인했지만, 이 데스크톱 앱은 WSL2의 Docker에 연결하는 방법을 아직 지원하지 않습니다. 대신 WSL2 터미널에서 CLI로 실행해 주세요.",
+          wsl2Cli: "wsl을 실행한 뒤 저장소 폴더에서:",
           intro: {
             win32: "BomLens는 스캐너를 Docker 컨테이너로 실행합니다. Windows에서 쓸 수 있는 무료 옵션:",
             darwin: "BomLens는 스캐너를 Docker 컨테이너로 실행합니다. macOS에서 쓸 수 있는 옵션:",
             linux: "BomLens는 스캐너를 Docker 컨테이너로 실행합니다. Linux에서는 Docker Engine을 설치하면 됩니다:",
           },
-          hint: "설치하고 엔진을 켠 뒤 이 앱을 다시 실행하세요.",
+          report: "문제 신고",
+          hint: "설치하고 엔진을 켠 뒤 다시 확인을 눌러 주세요.",
           checkAgain: "다시 확인",
           openLogs: "로그 폴더 열기",
-          stillMissing: "아직 Docker를 찾을 수 없어요. 엔진이 켜졌는지 확인해 주세요.",
+          stillMissing: "아직 Docker를 찾을 수 없습니다. 엔진이 켜져 있는지 확인해 주세요.",
+        },
+        "zh-TW": {
+          title: "需要 Docker",
+          titleNotRunning: "請啟動 Docker 引擎",
+          titleWsl2Only: "這個應用程式無法使用 WSL2 中的 Docker",
+          leadNotRunning:
+            "Docker 已安裝，但引擎沒有執行。請啟動 Rancher Desktop 或 Docker Desktop，等圖示穩定後再按「重新確認」。",
+          leadNotRunningLinux:
+            "Docker 已安裝，但引擎沒有執行。請以 sudo systemctl start docker 啟動，然後按「重新確認」。",
+          engineNote:
+            "若使用 Rancher Desktop，Preferences > Container Engine 必須是 dockerd (moby)，而不是 containerd。",
+          leadNotInstalled: "Docker 尚未安裝，或無法在 PATH 中找到。",
+          leadWsl2Only:
+            "已確認 Docker 正在 WSL2 中執行，但這個桌面程式尚未支援連線到 WSL2 的 Docker。請改在 WSL2 終端機以 CLI 執行 BomLens。",
+          wsl2Cli: "開啟 wsl，然後在儲存庫資料夾中執行：",
+          intro: {
+            win32: "BomLens 以 Docker 容器執行掃描器。Windows 上可用的免費選項：",
+            darwin: "BomLens 以 Docker 容器執行掃描器。macOS 上可用的選項：",
+            linux: "BomLens 以 Docker 容器執行掃描器。在 Linux 上請安裝 Docker Engine：",
+          },
+          report: "回報問題",
+          hint: "安裝並啟動引擎後，請按「重新確認」。",
+          checkAgain: "重新確認",
+          openLogs: "開啟日誌資料夾",
+          stillMissing: "仍然找不到 Docker。請確認引擎正在執行。",
         },
         en: {
           title: "Docker is required",
           titleNotRunning: "Please start the Docker engine",
           titleWsl2Only: "This app can't use Docker inside WSL2",
           leadNotRunning:
-            "Docker is installed but the engine isn't running. Start Rancher Desktop or Docker Desktop, wait until the icon settles, then relaunch this app.",
+            "Docker is installed but the engine isn't running. Start Rancher Desktop or Docker Desktop, wait until the icon settles, then press Check again.",
           leadNotRunningLinux:
-            "Docker is installed but the engine isn't running. Start it with sudo systemctl start docker, then relaunch this app.",
+            "Docker is installed but the engine isn't running. Start it with sudo systemctl start docker, then press Check again.",
+          engineNote:
+            "If you use Rancher Desktop, Preferences > Container Engine must be dockerd (moby), not containerd.",
           leadNotInstalled: "Docker isn't installed or can't be found on your PATH.",
           leadWsl2Only:
             "Docker is running inside WSL2, but this desktop app doesn't yet know how to reach it. Run BomLens from the CLI inside WSL2 instead.",
@@ -226,7 +324,8 @@
             darwin: "BomLens runs the scanner as a Docker container. Options on macOS:",
             linux: "BomLens runs the scanner as a Docker container. On Linux, install Docker Engine:",
           },
-          hint: "Install it, start the engine, then relaunch this app.",
+          report: "Report a problem",
+          hint: "Install it, start the engine, then press Check again.",
           checkAgain: "Check again",
           openLogs: "Open log folder",
           stillMissing: "Still can't find Docker. Make sure the engine is running.",
@@ -240,17 +339,18 @@
             url: "https://rancherdesktop.io/",
             name: "Rancher Desktop",
             desc: {
-              ko: "GUI, 이 앱과 바로 동작(권장)",
+              ko: "GUI, 이 앱에서 바로 사용 가능(권장)",
               en: "GUI, works with this app out of the box (recommended)",
+              "zh-TW": "圖形介面，可直接搭配這個應用程式使用（建議）",
             },
           },
           {
             url: "https://docs.docker.com/engine/install/",
             name: "WSL2 + docker-ce",
             desc: {
-              ko: "완전 무료 — CLI 전용, 이 데스크톱 앱에서는 안 됨",
-              en: "completely free — CLI only, does not work with this desktop app",
-              "zh-TW": "完全免費 — 僅限 CLI，這個桌面程式不能使用",
+              ko: "완전 무료. CLI 전용이라 이 데스크톱 앱에서는 사용할 수 없음",
+              en: "completely free, CLI only, does not work with this desktop app",
+              "zh-TW": "完全免費，僅限 CLI，無法用於這個桌面程式",
             },
           },
           {
@@ -259,6 +359,7 @@
             desc: {
               ko: "규모가 큰 조직은 유료 라이선스 필요",
               en: "larger organizations need a paid license",
+              "zh-TW": "規模較大的組織需要付費授權",
             },
           },
         ],
@@ -269,14 +370,21 @@
             desc: {
               ko: "가장 간단한 설치, 규모가 큰 조직은 유료 라이선스 필요",
               en: "the simplest setup; larger organizations need a paid license",
+              "zh-TW": "安裝最簡單；規模較大的組織需要付費授權",
             },
           },
           {
             url: "https://github.com/abiosoft/colima",
             name: "Colima",
             desc: {
-              ko: "완전 무료 — brew install colima docker 후 colima start",
-              en: "completely free — brew install colima docker, then colima start",
+              ko: ["완전 무료. 설치: ", { code: "brew install colima docker" }, ", 실행: ", { code: "colima start" }],
+              en: [
+                "completely free. Install: ",
+                { code: "brew install colima docker" },
+                ", then run: ",
+                { code: "colima start" },
+              ],
+              "zh-TW": ["完全免費。安裝：", { code: "brew install colima docker" }, "，執行：", { code: "colima start" }],
             },
           },
         ],
@@ -287,25 +395,28 @@
             desc: {
               ko: "배포판별 설치 안내(docs.docker.com/engine/install)",
               en: "per-distribution install guide (docs.docker.com/engine/install)",
+              "zh-TW": "各發行版的安裝說明（docs.docker.com/engine/install）",
             },
           },
           {
             name: "sudo systemctl start docker",
             code: true,
-            desc: { ko: "설치 후 엔진 시작", en: "start the engine after installing" },
+            desc: { ko: "설치 후 엔진 시작", en: "start the engine after installing", "zh-TW": "安裝後啟動引擎" },
           },
           {
             name: "sudo usermod -aG docker $USER",
             code: true,
             desc: {
-              ko: "다시 로그인하면 sudo 없이 쓸 수 있어요",
+              ko: "다시 로그인하면 sudo 없이 사용할 수 있습니다",
               en: "log out and back in to use Docker without sudo",
+              "zh-TW": "重新登入後即可不加 sudo 使用 Docker",
             },
           },
         ],
       };
 
       const s = STR[lang];
+      document.getElementById("report").textContent = s.report;
 
       document.getElementById("title").textContent =
         reason === "not-running" ? s.titleNotRunning : reason === "wsl2-only" ? s.titleWsl2Only : s.title;
@@ -317,6 +428,11 @@
           : reason === "wsl2-only"
             ? s.leadWsl2Only
             : s.leadNotInstalled;
+      // The docker CLI is there but reaches no engine: on Rancher Desktop that is also
+      // what the containerd engine looks like, so name the setting that fixes it.
+      const engineNote = document.getElementById("engine-note");
+      engineNote.textContent = reason === "not-running" && platform !== "linux" ? s.engineNote : "";
+      engineNote.hidden = !engineNote.textContent;
 
       // wsl2-only: 설치 옵션 목록(이 앱에는 안 맞는 항목들 포함)을 보여주는 대신 CLI 명령
       // 한 줄만 안내한다 — 이 경우엔 "무엇을 설치할지"가 아니라 "어떻게 실행할지"가 문제다.
@@ -325,7 +441,7 @@
         const list = document.getElementById("options");
         const li = document.createElement("li");
         const code = document.createElement("code");
-        code.textContent = "./scripts/scan-sbom.sh --ui";
+        code.textContent = "./scripts/bomlens.sh --ui";
         li.appendChild(code);
         list.appendChild(li);
         document.getElementById("hint").textContent = "";
@@ -333,7 +449,9 @@
         document.getElementById("intro").textContent = s.intro[platform];
         document.getElementById("hint").textContent = s.hint;
 
-        // 옵션 목록 렌더: 링크가 있으면 <a>, 명령어면 <code>, 설명은 " — "로 잇는다.
+        // 옵션 목록 렌더: 링크가 있으면 <a>, 명령어면 <code>, 설명은 ": "로 잇는다. desc는
+        // 보통 문자열이지만, 문장 중간에 <code>로 감싸야 할 명령이 있으면 문자열과
+        // {code: "..."} 조각을 섞은 배열이다(Colima의 설치/실행 명령 참고).
         const list = document.getElementById("options");
         for (const opt of OPTIONS[platform]) {
           const li = document.createElement("li");
@@ -347,7 +465,17 @@
             label.textContent = opt.name;
           }
           li.appendChild(label);
-          li.appendChild(document.createTextNode(` — ${opt.desc[lang]}`));
+          li.appendChild(document.createTextNode(": "));
+          const descParts = Array.isArray(opt.desc[lang]) ? opt.desc[lang] : [opt.desc[lang]];
+          for (const part of descParts) {
+            if (typeof part === "object" && part.code) {
+              const code = document.createElement("code");
+              code.textContent = part.code;
+              li.appendChild(code);
+            } else {
+              li.appendChild(document.createTextNode(part));
+            }
+          }
           list.appendChild(li);
         }
       }

@@ -19,7 +19,7 @@
 #SBOM_LANG=en
 
 # --- Web UI port / 웹 UI 포트 ----------------------------------------------
-# Default 8080. If it is busy or reserved, sbom-ui.bat moves to the next free
+# Default 8080. If it is busy or reserved, bomlens-ui.bat moves to the next free
 # port automatically, so set this only when you need a fixed one.
 # 기본값 8080. 사용 중이면 자동으로 다음 빈 포트로 옮기므로, 고정이 필요할 때만 지정하세요.
 #UI_PORT=8080
@@ -49,10 +49,38 @@
 
 # --- Download behaviour / 다운로드 동작 -------------------------------------
 # missing (default) = download only when the image is absent
-# always            = re-check the registry every run (picks up a newer :latest)
+# always            = pull again every run (only a moving tag such as :latest
+#                     changes; a release tag stays the same)
 # never             = never touch the network; fail instead (air-gapped rooms)
-# missing(기본) = 없을 때만 받음 / always = 매번 최신 확인 / never = 네트워크 사용 안 함
+# missing(기본) = 없을 때만 받음 / always = 매번 다시 받음(릴리스 태그는 바뀌지 않음) / never = 네트워크 사용 안 함
 #SBOM_PULL=missing
+
+# --- Proxy CA certificate / 프록시 CA 인증서 --------------------------------
+# A network proxy that inspects HTTPS re-signs it with its own CA, and the scans
+# then fail with "certificate signed by unknown authority" or "PKIX path
+# building failed". Point this at that CA bundle in PEM form (ask your IT team
+# for it). Use a path without & ^ | < > characters.
+# HTTPS를 검사하는 사내 프록시는 자체 CA로 다시 서명하므로, 그 CA를 신뢰하지 않으면 스캔이
+# "certificate signed by unknown authority"나 "PKIX path building failed"로 실패합니다.
+# IT 담당 부서에서 받은 CA 번들(PEM 형식) 파일 경로를 지정하세요.
+#SBOM_EXTRA_CA_CERTS=C:\Users\me\proxy-ca.pem
+
+# --- Proxy / 프록시 ---------------------------------------------------------
+# The proxy the scans use to reach package registries and vulnerability
+# databases. The image itself is downloaded by Docker, so set the proxy in
+# Docker Desktop or Rancher Desktop as well. A proxy at 127.0.0.1 or localhost
+# is not passed on (inside the container that address is the container).
+# 스캔이 패키지 저장소와 취약점 데이터베이스에 접속할 때 쓰는 프록시입니다. 이미지는
+# Docker가 내려받으므로 Docker Desktop이나 Rancher Desktop에도 프록시를 설정하세요.
+# 127.0.0.1이나 localhost 프록시는 컨테이너 안에서 컨테이너 자신을 가리키므로 넘기지 않습니다.
+#HTTP_PROXY=http://proxy.example.com:8080
+#HTTPS_PROXY=http://proxy.example.com:8080
+#NO_PROXY=localhost,127.0.0.1,.example.com
+
+# --- Source match review / 소스 일치 검토 -----------------------------------
+# Set false to stop the web UI from downloading matched open source files.
+# false로 두면 웹 UI가 일치한 오픈소스 원본 파일을 내려받지 않습니다.
+#BOMLENS_FETCH_ORIGINALS=false
 
 # --- Offline install / 오프라인 설치 ----------------------------------------
 # Path to an image tar produced by:  docker save -o bomlens-image.tar <image>

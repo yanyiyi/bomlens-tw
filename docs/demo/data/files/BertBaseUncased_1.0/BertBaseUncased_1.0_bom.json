@@ -87,6 +87,14 @@
           "value": "original"
         },
         {
+          "name": "bomlens:dataset:depth",
+          "value": "0"
+        },
+        {
+          "name": "bomlens:dataset:canonicalId",
+          "value": "bookcorpus/bookcorpus"
+        },
+        {
           "name": "bomlens:licenseClass",
           "value": "uncategorized"
         },
@@ -476,16 +484,24 @@
           "value": "original"
         },
         {
+          "name": "bomlens:dataset:depth",
+          "value": "0"
+        },
+        {
+          "name": "bomlens:dataset:canonicalId",
+          "value": "legacy-datasets/wikipedia"
+        },
+        {
           "name": "bomlens:licenseClass",
-          "value": "uncategorized"
+          "value": "weak-copyleft"
         },
         {
           "name": "bomlens:licenseConflict",
-          "value": "unknown"
+          "value": "conditional"
         },
         {
           "name": "bomlens:licenseConflict:why",
-          "value": "The dependency's license was not recognised."
+          "value": "File- or library-level reciprocity: changes to the dependency stay under its license, and static linking adds obligations. Distributing your own code under the permissive license is still fine."
         },
         {
           "name": "bomlens:assessment:axes",
@@ -536,6 +552,11 @@
     }
   ],
   "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.16.0"
+      }
+    ],
     "component": {
       "authors": [
         {
@@ -698,12 +719,32 @@
           "value": "2"
         },
         {
-          "name": "cdx:ai:provider",
-          "value": "huggingface"
+          "name": "bomlens:weights:file",
+          "value": "c0c9f4914b4f0053785e96b8583cd59cda63c2f1b6e95a03970d772bf097e289  coreml/fill-mask/float32_model.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
         },
         {
-          "name": "cdx:ai:source",
-          "value": "huggingface-api"
+          "name": "bomlens:weights:file",
+          "value": "ea201fabe466ef7182f1f687fb5be4b62a73d3a78883f11264ff7f682cdb54bf  flax_model.msgpack"
+        },
+        {
+          "name": "bomlens:weights:file",
+          "value": "44d7a2896d341c51fb1eba89aea3a590e6af0ce33e25481136f7eeecb62e5f7f  model.onnx"
+        },
+        {
+          "name": "bomlens:weights:file",
+          "value": "68d45e234eb4a928074dfd868cead0219ab85354cc53d20e772753c6bb9169d3  model.safetensors"
+        },
+        {
+          "name": "bomlens:weights:file",
+          "value": "097417381d6c7230bd9e3557456d726de6e83245ec8b24f529f60198a67b203a  pytorch_model.bin"
+        },
+        {
+          "name": "bomlens:weights:file",
+          "value": "a7a17d6d844b5de815ccab5f42cad6d24496db3850a2a43d8258221018ce87d2  tf_model.h5"
+        },
+        {
+          "name": "bomlens:hf:revisionTime",
+          "value": "2024-02-19T11:06:12+00:00"
         },
         {
           "name": "cdx:ai:kind",
@@ -714,56 +755,64 @@
           "value": "fill-mask"
         },
         {
-          "name": "cdx:huggingface:downloads",
-          "value": "58675189"
+          "name": "cdx:ai:parameterCount",
+          "value": "110106428"
         },
         {
-          "name": "cdx:huggingface:downloadsAllTime",
-          "value": "3211798095"
+          "name": "cdx:ai:provider",
+          "value": "huggingface"
         },
         {
-          "name": "cdx:huggingface:likes",
-          "value": "2951"
-        },
-        {
-          "name": "cdx:huggingface:gated",
-          "value": "false"
-        },
-        {
-          "name": "cdx:huggingface:private",
-          "value": "false"
-        },
-        {
-          "name": "cdx:huggingface:disabled",
-          "value": "false"
+          "name": "cdx:ai:source",
+          "value": "huggingface-api"
         },
         {
           "name": "cdx:huggingface:createdAt",
           "value": "2022-03-02T23:29:04.000Z"
         },
         {
-          "name": "cdx:huggingface:lastModified",
-          "value": "2024-02-19T11:06:12.000Z"
+          "name": "cdx:huggingface:disabled",
+          "value": "false"
+        },
+        {
+          "name": "cdx:huggingface:downloads",
+          "value": "27306648"
+        },
+        {
+          "name": "cdx:huggingface:downloadsAllTime",
+          "value": "3333767211"
         },
         {
           "name": "cdx:huggingface:fileCount",
           "value": "16"
         },
         {
-          "name": "cdx:huggingface:libraryName",
-          "value": "transformers"
-        },
-        {
-          "name": "cdx:huggingface:spaceCount",
-          "value": "100"
+          "name": "cdx:huggingface:gated",
+          "value": "false"
         },
         {
           "name": "cdx:huggingface:inferenceProviderCount",
           "value": "1"
         },
         {
-          "name": "cdx:ai:parameterCount",
-          "value": "110106428"
+          "name": "cdx:huggingface:lastModified",
+          "value": "2024-02-19T11:06:12.000Z"
+        },
+        {
+          "name": "cdx:huggingface:libraryName",
+          "value": "transformers"
+        },
+        {
+          "name": "cdx:huggingface:likes",
+          "value": "2854"
+        },
+        {
+          "name": "cdx:huggingface:private",
+          "value": "false"
+        },
+        {
+          "name": "cdx:huggingface:spaceCount",
+          "value": "100"
         },
         {
           "name": "bomlens:assessment:axes",
@@ -810,9 +859,13 @@
       {
         "name": "bomlens:undeclared-fields",
         "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
       }
     ],
-    "timestamp": "2026-09-05T03:24:39+00:00",
+    "timestamp": "2026-12-21T23:38:39+00:00",
     "tools": {
       "components": [
         {
@@ -828,12 +881,22 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.11.7"
+          "version": "1.16.0"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:4787424d-f05d-432b-898b-585f8adbc606",
+  "serialNumber": "urn:uuid:d153322f-cbb7-4937-9b3f-6fa7a253922a",
   "specVersion": "1.7",
-  "version": 1
+  "version": 1,
+  "compositions": [
+    {
+      "aggregate": "unknown",
+      "dependencies": [
+        "dataset:huggingface/bookcorpus",
+        "dataset:huggingface/wikipedia",
+        "pkg:huggingface/google-bert/bert-base-uncased@86b5e093"
+      ]
+    }
+  ]
 }

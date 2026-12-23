@@ -58,7 +58,7 @@ msgstr "本次評估以「%s」用途為基準，未適用於該用途的條件�
 #, c-format
 msgctxt "aiprofile.close_intro"
 msgid "These G7 elements have an automated source but are absent from the SBOM. The conformance report (\\`%s_conformance.md\\`) carries the CycloneDX fragment that would satisfy each one."
-msgstr "以下 G7 要素有自動化來源，但 SBOM 中並未載明。符合性報告 (`%s_conformance.md`) 附有可滿足各要素的 CycloneDX 片段。"
+msgstr "以下 G7 要素有自動化來源，但 SBOM 中並未載明。符合性檢查報告 (`%s_conformance.md`) 附有可滿足各要素的 CycloneDX 片段。"
 
 #. [aiprofile.crosswalk_full]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -67,7 +67,7 @@ msgstr "以下 G7 要素有自動化來源，但 SBOM 中並未載明。符合�
 #, c-format
 msgctxt "aiprofile.crosswalk_full"
 msgid "The full element-by-element mapping is in the conformance report (\\`%s_conformance.*\\`)."
-msgstr "逐一要素的完整對應在符合性報告 (`%s_conformance.*`) 中。"
+msgstr "逐一要素的完整對應在符合性檢查報告 (`%s_conformance.*`) 中。"
 
 #. [aiprofile.flag_behavioral]
 #: generate-ai-profile.sh:193
@@ -136,13 +136,13 @@ msgstr "_…另有 %s 項（詳見 JSON 概況檔）。_"
 #: generate-ai-profile.sh:238
 msgctxt "aiprofile.lic_none"
 msgid "_No components carry an AI behavioral-use or non-commercial license flag._"
-msgstr "_沒有元件帶有 AI 行為限制或非商業授權標記。_"
+msgstr "_沒有元件帶有 AI 行為限制、非商業、禁止衍生物或專有授權標記。_"
 
 #. [aiprofile.lic_none_html]
 #: validate-sbom.sh:939
 msgctxt "aiprofile.lic_none_html"
 msgid "No components carry an AI behavioral-use or non-commercial license flag."
-msgstr "沒有元件帶有 AI 行為限制或非商業授權標記。"
+msgstr "沒有元件帶有 AI 行為限制、非商業、禁止衍生物或專有授權標記。"
 
 #. [aiprofile.md_generated]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -157,7 +157,7 @@ msgstr "- 產生時間：%s"
 #: generate-ai-profile.sh:230
 msgctxt "aiprofile.md_intro"
 msgid "- This profile re-aggregates the conformance and SBOM artifacts already produced."
-msgstr "- 本概況彙整先前已產生的符合性報告與 SBOM 產出物。"
+msgstr "- 本概況彙整先前已產生的符合性檢查報告與 SBOM 產出物。"
 
 #. [aiprofile.md_title]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -200,15 +200,6 @@ msgstr "- 基本符合性結果：**%s**（整體通過／未通過取決於必�
 msgctxt "aiprofile.sum_g7"
 msgid "- G7 minimum elements: **%s / %s present** (of the automatically checkable), %s gap, %s need human review."
 msgstr "- G7 最低要素：**%s / %s 已具備**（自動可檢查的項目中），缺漏 %s 項，需人工檢視 %s 項。"
-
-#. [aiprofile.sum_lic]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-ai-profile.sh:233
-#, c-format
-msgctxt "aiprofile.sum_lic"
-msgid "- Licenses flagged for review: **%s** (%s behavioral-use, %s non-commercial)."
-msgstr "- 標記待檢視的授權條款：**%s** 項（行為限制 %s 項、非商業 %s 項）。"
 
 #. [aiprofile.th_cluster]
 #: generate-ai-profile.sh:240
@@ -586,7 +577,7 @@ msgstr "出自 G7「Software Bill of Materials for AI — Minimum Elements」的
 #: validate-sbom.sh:948
 msgctxt "conformance.h1"
 msgid "SBOM Conformance Report"
-msgstr "SBOM 符合性報告"
+msgstr "符合性檢查報告"
 
 #. [conformance.h2_crosswalk]
 #: validate-sbom.sh:943
@@ -631,13 +622,7 @@ msgstr "SBOM 格式要求"
 #, c-format
 msgctxt "conformance.html_title"
 msgid "SBOM Conformance — %s"
-msgstr "SBOM 符合性 — %s"
-
-#. [conformance.kind]
-#: validate-sbom.sh:948
-msgctxt "conformance.kind"
-msgid "Conformance"
-msgstr "符合性"
+msgstr "SBOM 符合性檢查 — %s"
 
 #. [conformance.label.artifact_uri]
 #. Substituted by jq gsub(). The %x% placeholders are named, so order is
@@ -939,7 +924,7 @@ msgstr "- 結果：**%s**（必要項未通過 %s 項、警告 %s 項、需人�
 #, c-format
 msgctxt "conformance.md_title"
 msgid "SBOM Conformance — %s"
-msgstr "SBOM 符合性 — %s"
+msgstr "SBOM 符合性檢查 — %s"
 
 #. [conformance.md_untraceable]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -955,18 +940,6 @@ msgstr "- 無法追溯的元件（pkg:generic／自訂 PURL）：%s 個 — 屬�
 msgctxt "conformance.meta_format"
 msgid "Format"
 msgstr "格式"
-
-#. [conformance.meta_generated]
-#: validate-sbom.sh (jq)
-msgctxt "conformance.meta_generated"
-msgid "Generated"
-msgstr "產生時間"
-
-#. [conformance.meta_project]
-#: validate-sbom.sh (jq)
-msgctxt "conformance.meta_project"
-msgid "Project"
-msgstr "專案"
 
 #. [conformance.pill_failures]
 #: validate-sbom.sh:951
@@ -1085,19 +1058,19 @@ msgstr "各模型的判定理由與條件詳見 `%s_ai-profile.md`。"
 #: generate-risk-report.sh:247
 msgctxt "risk.conf_fail_b"
 msgid "Unmet format-validation items"
-msgstr "未滿足的格式驗證項目"
+msgstr "未滿足的符合性檢查項目"
 
 #. [risk.conf_fail_txt]
 #: generate-risk-report.sh:248
 msgctxt "risk.conf_fail_txt"
 msgid " — the required items below are missing. We recommend fixing them and re-validating."
-msgstr " — 下列必要項目缺漏。建議補齊後重新驗證。"
+msgstr " — 下列必要項目缺漏。建議補齊後重新檢查。"
 
 #. [risk.conf_result_label]
 #: generate-risk-report.sh:246
 msgctxt "risk.conf_result_label"
 msgid "Validation result:"
-msgstr "驗證結果："
+msgstr "檢查結果："
 
 #. [risk.copyleft_drivers]
 #: generate-risk-report.sh:267
@@ -1186,23 +1159,11 @@ msgctxt "risk.deadline_policy"
 msgid "Per policy"
 msgstr "依政策而定"
 
-#. [risk.h1_self]
-#: generate-risk-report.sh:238
-msgctxt "risk.h1_self"
-msgid "Open-source risk analysis report"
-msgstr "開放原始碼風險分析報告"
-
-#. [risk.h1_supplier]
-#: generate-risk-report.sh:236
-msgctxt "risk.h1_supplier"
-msgid "Supplier SBOM risk report"
-msgstr "供應者 SBOM 風險報告"
-
 #. [risk.h2_conf]
 #: generate-risk-report.sh:242
 msgctxt "risk.h2_conf"
 msgid "Requirements met (format validation)"
-msgstr "已滿足的要求（格式驗證）"
+msgstr "已滿足的要求（符合性檢查）"
 
 #. [risk.h2_lic]
 #: generate-risk-report.sh:260
@@ -1250,7 +1211,7 @@ msgstr "已知惡意套件"
 #: generate-risk-report.sh:288
 msgctxt "risk.kind"
 msgid "Risk Report"
-msgstr "風險報告"
+msgstr "開放原始碼風險報告"
 
 #. [risk.lic_html_post]
 #: generate-risk-report.sh:263
@@ -1324,7 +1285,7 @@ msgstr "與內建 OSV 快照比對後確認的套件："
 #: generate-risk-report.sh:245
 msgctxt "risk.md_conf_fail"
 msgid "> ⚠️ **Unmet format-validation items** — the required items below are missing. We recommend fixing them and re-validating."
-msgstr "> ⚠️ **未滿足的格式驗證項目** — 下列必要項目缺漏。建議補齊後重新驗證。"
+msgstr "> ⚠️ **未滿足的符合性檢查項目** — 下列必要項目缺漏。建議補齊後重新檢查。"
 
 #. [risk.md_conf_format]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -1342,7 +1303,7 @@ msgstr "- 輸入格式：%s"
 #, c-format
 msgctxt "risk.md_conf_result"
 msgid "- Validation result: **%s**"
-msgstr "- 驗證結果：**%s**"
+msgstr "- 檢查結果：**%s**"
 
 #. [risk.md_generated]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -1368,41 +1329,11 @@ msgctxt "risk.md_lic_count"
 msgid "- Distinct licenses identified: %s (see \\`%s_NOTICE.{txt,html}\\` for details)"
 msgstr "- 識別出的不同授權條款：%s 種（詳見 `%s_NOTICE.{txt,html}`）"
 
-#. [risk.md_title_self]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-risk-report.sh:238
-#, c-format
-msgctxt "risk.md_title_self"
-msgid "Open-source risk analysis report — %s"
-msgstr "開放原始碼風險分析報告 — %s"
-
-#. [risk.md_title_supplier]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-risk-report.sh:236
-#, c-format
-msgctxt "risk.md_title_supplier"
-msgid "Supplier SBOM risk report — %s"
-msgstr "供應者 SBOM 風險報告 — %s"
-
 #. [risk.meta_format]
 #: generate-risk-report.sh:289
 msgctxt "risk.meta_format"
 msgid "Input format:"
 msgstr "輸入格式："
-
-#. [risk.meta_generated]
-#: generate-risk-report.sh:289
-msgctxt "risk.meta_generated"
-msgid "Generated:"
-msgstr "產生時間："
-
-#. [risk.meta_project]
-#: generate-risk-report.sh:289
-msgctxt "risk.meta_project"
-msgid "Project:"
-msgstr "專案："
 
 #. [risk.next1_bold]
 #: generate-risk-report.sh:284
@@ -1426,7 +1357,7 @@ msgstr "請於上述建議期限內備妥"
 #: generate-risk-report.sh:285
 msgctxt "risk.next2_conf"
 msgid "If format validation failed, fill the missing items and regenerate the SBOM."
-msgstr "若格式驗證未通過，請補齊缺漏項目並重新產生 SBOM。"
+msgstr "若符合性檢查未通過，請補齊缺漏項目並重新產生 SBOM。"
 
 #. [risk.next2_self_html]
 #: generate-risk-report.sh:287
@@ -1451,7 +1382,7 @@ msgstr "請將開放原始碼授權聲明 (`%s_NOTICE.{txt,html}`) 與 SBOM (`%s
 #: generate-risk-report.sh:259
 msgctxt "risk.presence_only_html"
 msgid "<b>%s component(s)</b> were proved present but no version could be recovered. With no version there is nothing to ask a vulnerability database about, so the counts above do not cover them. The licence obligations still apply."
-msgstr "有 <b>%s 個元件</b>已證明存在，但無法取得版本。沒有版本就無法在弱點資料庫中查詢，因此上方統計並未涵蓋這 %s 個元件。授權義務仍然適用。"
+msgstr "有 <b>%s 個元件</b>已證明存在，但無法取得版本。沒有版本就無法在弱點資料庫中查詢，因此下方統計並未涵蓋這 %s 個元件。授權義務仍然適用。"
 
 #. [risk.presence_only_md]
 #. Consumed by printf via tfmt(). bash printf has NO positional parameters,
@@ -1486,3 +1417,12 @@ msgstr "沒有已知弱點，或未產生安全報告產出物。"
 msgctxt "risk.vuln_none_md"
 msgid "_No known vulnerabilities, or no security artifact was produced._"
 msgstr "_沒有已知弱點，或未產生安全報告產出物。_"
+
+#. [aiprofile.sum_lic]
+#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
+#. so %s placeholders must stay in this exact order.
+#: generate-ai-profile.sh:242
+#, c-format
+msgctxt "aiprofile.sum_lic"
+msgid "- Licenses flagged for review: **%s** (%s behavioral-use, %s non-commercial, %s no-derivatives, %s proprietary)."
+msgstr "- 標記待檢視的授權條款：**%s** 項（行為限制 %s 項、非商業 %s 項、禁止衍生物 %s 項、專有 %s 項）。"

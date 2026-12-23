@@ -10,6 +10,11 @@ on:
         description: 'Release version (e.g., v1.0.0)'
         required: true
         type: string
+      runner_post:
+        description: 'Only publish the engine runner again as VERSION.postN (give N, e.g. 1) from the release tag, with the images of that release. Nothing else runs'
+        required: false
+        type: string
+        default: ''
   # Callable from another repository so the release can be assembled on that
   # repository's runners while the artefacts land here and keep this
   # repository's signing identity: Sigstore builds the certificate subject from
@@ -38,7 +43,7 @@ on:
         required: false
 
 # Default to read-only; jobs that create or edit the release elevate to
-# contents: write themselves. Nothing in this workflow pushes packages.
+# contents: write themselves. Only publish-runner pushes a package (PyPI).
 permissions:
   contents: read
 
@@ -46,22 +51,45 @@ env:
   PUBLISH_REPO: ${{ inputs.target_repository || github.repository }}
   PUBLISH_OWNER: ${{ inputs.owner || github.repository_owner }}
 
+# Keyed by PUBLISH_REPO (the actual release target), not by which repository
+# is running the job -- those differ for exactly the case this needs to
+# handle. A rehearsal tag push on the fork and a release-upstream.yml dispatch
+# for the same version are BOTH runs of this workflow on the fork's runners,
+# but they target different releases: the tag push's PUBLISH_REPO defaults to
+# github.repository (the fork itself), while the dispatch explicitly sets
+# target_repository to sktelecom/bomlens. Keying on ref/version alone would
+# put them in the same group and make the real release's release-gate queue
+# behind a rehearsal that publishes nowhere near it -- and that exact
+# sequence (rehearsal tag push, then release-upstream dispatch) is this
+# project's own documented release procedure. No cancel-in-progress: the rare
+# case that DOES collide (two dispatches for the same target and version)
+# queues rather than cancelling release-gate partway through signing the
+# checksum file.
+concurrency:
+  # Same expression PUBLISH_REPO uses below -- the `env` context is not
+  # available in a top-level `concurrency:` block, so it is repeated here
+  # rather than referenced.
+  group: release-${{ inputs.target_repository || github.repository }}-${{ inputs.version || github.ref_name }}
+
 jobs:
   create-release:
     name: Create Release
+    if: ${{ inputs.runner_post == '' }}
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 15
     permissions:
       contents: write
 
     outputs:
       version: ${{ steps.version.outputs.version }}
       upload_url: ${{ steps.create_release.outputs.upload_url }}
-    
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       
       - name: Extract version
         id: version
@@ -113,10 +141,11 @@ jobs:
             Download `BomLens-Setup.exe` (Windows) or `BomLens-Setup.dmg` (macOS) from the assets below. Unsigned for now; if Windows SmartScreen warns, choose "More info", then "Run anyway".
 
             #### Scripts (CLI)
-            Download `bomlens-cli-linux.tar.gz` (Linux/macOS) or `bomlens-cli-windows.zip` (Windows) from the assets below and extract it — the archive carries `scan-sbom.sh` together with the host-side files it needs (a single raw download of `scan-sbom.sh` will not run on its own).
+            Download `bomlens-cli.tar.gz` (Linux/macOS, the same file as `bomlens-cli-linux.tar.gz`) or `bomlens-cli-windows.zip` (Windows) from the assets below and extract it. The archive carries `bomlens.sh` together with the host-side files it needs (a single raw download of `bomlens.sh` will not run on its own).
             ```bash
-            tar -xzf bomlens-cli-linux.tar.gz
-            ./scripts/scan-sbom.sh --help
+            tar -xzf bomlens-cli.tar.gz
+            ./scripts/check-setup.sh
+            ./scripts/bomlens.sh --help
             ```
             
             #### Docker Image
@@ -141,50 +170,38 @@ jobs:
     name: Upload Release Assets
     needs: create-release
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 20
     permissions:
       contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      
+        with:
+          persist-credentials: false
+
       - name: Prepare release assets
         run: |
           mkdir -p release-assets
           
-          # Scripts. The CLI bundles must carry the host-side lib files
-          # scan-sbom.sh needs: source-detect.sh is sourced unconditionally on
-          # the host (line ~60, under set -e), and build-prep.sh is mounted into
-          # the container for source scans. Paths are preserved so the
-          # scan-sbom(.bat) -> scan-sbom.sh -> REPO_DIR/docker/lib resolution
-          # works after extraction. Omitting source-detect.sh makes even
-          # `scan-sbom.sh --help` exit 1 before any scan.
-          # Every bundle carries the same three license documents. Apache-2.0
-          # section 4 asks a redistributor for a copy of the License and the
-          # NOTICE contents, and whoever downloads a bundle becomes one;
-          # THIRD_PARTY_LICENSES.md travels with them because it is where the
-          # NOTICE points for the bundled tools and the GPL source offer.
+          # The CLI bundles (bomlens-cli-linux.tar.gz, the same file as
+          # bomlens-cli.tar.gz, and bomlens-cli-windows.zip). The script copies
+          # the files to a staging folder and writes the release version into
+          # the copies there: check-setup's version, and the default image tag
+          # of bomlens.sh and bomlens-ui.bat. The checkout is not changed.
+          VERSION="${{ needs.create-release.outputs.version }}"
+          bash scripts/build-cli-bundles.sh build "$VERSION" release-assets
+
+          # The three license documents every bundle carries (see
+          # scripts/build-cli-bundles.sh for why).
           LICENSE_FILES="LICENSE NOTICE THIRD_PARTY_LICENSES.md"
 
-          cp scripts/scan-sbom.sh release-assets/
-          chmod +x release-assets/scan-sbom.sh
-          # shellcheck disable=SC2086  # word splitting is how the file list expands
-          tar -czf release-assets/bomlens-cli-linux.tar.gz \
-            scripts/scan-sbom.sh docker/lib/source-detect.sh docker/lib/build-prep.sh \
-            $LICENSE_FILES
+          # check-setup in the complete package compares the image it finds
+          # with the version it ships in; write that version in before packing.
+          sed -i "s/@BOMLENS_VERSION@/${VERSION#v}/" scripts/check-setup.sh scripts/check-setup.bat
 
-          # Windows runtime bundle: both launchers, the orchestration script,
-          # and the host-side lib files above. sbom-ui.bat is self-contained
-          # (double-click web UI). check-setup.bat must ship too: the launchers'
-          # own error messages tell users to double-click it, and the settings
-          # example is how a non-CLI user reaches UI_PORT / SBOM_IMAGE_TAR (env
-          # vars die on a double-click).
-          # shellcheck disable=SC2086
-          zip -r release-assets/bomlens-cli-windows.zip \
-            scripts/scan-sbom.sh scripts/scan-sbom.bat scripts/sbom-ui.bat \
-            scripts/check-setup.bat scripts/bomlens.settings.example.txt \
-            docker/lib/source-detect.sh docker/lib/build-prep.sh \
-            $LICENSE_FILES
+          cp scripts/bomlens.sh release-assets/
+          chmod +x release-assets/bomlens.sh
 
           # Examples
           # shellcheck disable=SC2086
@@ -220,7 +237,7 @@ jobs:
           # as this project's own dependencies.
           syft scan dir:. \
             --exclude './examples/**' --exclude './electron/node_modules/**' \
-            --exclude './release-assets/**' \
+            --exclude './release-assets/**' --exclude './tests/**' \
             --source-name bomlens --source-version "$VERSION" \
             -o "cyclonedx-json=release-assets/bomlens-source-${VERSION}.cdx.json"
 
@@ -238,6 +255,7 @@ jobs:
           # release gate appends the installer lines later and signs the result.
           ( cd release-assets && sha256sum \
             bomlens-cli-linux.tar.gz \
+            bomlens-cli.tar.gz \
             bomlens-cli-windows.zip \
             "bomlens-examples-${VERSION}.tar.gz" \
             "bomlens-${VERSION}.tar.gz" \
@@ -245,34 +263,14 @@ jobs:
             > SHA256SUMS.txt )
 
       - name: Verify the CLI bundles are self-sufficient
-        # The CLI zip/tar must carry every host-side file scan-sbom.sh sources
-        # or the extracted bundle dies before any scan (source-detect.sh was
-        # missing once and no test caught it — it is not in the container).
-        # Extract each into a clean dir and prove `scan-sbom.sh --help` runs.
-        run: |
-          set -e
-          for pkg in \
-            "tar:release-assets/bomlens-cli-linux.tar.gz" \
-            "zip:release-assets/bomlens-cli-windows.zip"; do
-            kind="${pkg%%:*}"; file="${pkg#*:}"
-            dir="$(mktemp -d)"
-            case "$kind" in
-              tar) tar -xzf "$file" -C "$dir" ;;
-              zip) unzip -q "$file" -d "$dir" ;;
-            esac
-            if ! bash "$dir/scripts/scan-sbom.sh" --help >/dev/null 2>"$dir/err"; then
-              echo "FAIL: $file — extracted scan-sbom.sh --help exited non-zero:"; cat "$dir/err"; exit 1
-            fi
-            # The extracted bundle must also state its own terms. Checking the
-            # unpacked tree (not the tar/zip argument list) is what catches a
-            # file that was named but never actually packed.
-            for name in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do
-              if [ ! -s "$dir/$name" ]; then
-                echo "FAIL: $file — extracted bundle has no $name"; exit 1
-              fi
-            done
-            echo "OK: $file is self-sufficient and carries its license files"
-          done
+        # Unpacks each CLI bundle into a clean folder and checks that
+        # bomlens.sh --help runs, the license files and the paths the README's
+        # first commands use (scripts/check-setup.sh, examples/nodejs) are
+        # there, the zip has its README.txt, and every default image tag in
+        # the unpacked scripts is this release's version.
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: bash scripts/build-cli-bundles.sh verify "$VERSION" release-assets
 
       - name: Upload release assets
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -286,6 +284,7 @@ jobs:
           draft: true
           files: |
             release-assets/bomlens-cli-linux.tar.gz
+            release-assets/bomlens-cli.tar.gz
             release-assets/bomlens-cli-windows.zip
             release-assets/bomlens-examples-${{ needs.create-release.outputs.version }}.tar.gz
             release-assets/bomlens-${{ needs.create-release.outputs.version }}.tar.gz
@@ -299,6 +298,7 @@ jobs:
   # with upload-assets, so it adds little wall-clock time.
   docs-walkthrough:
     name: Docs Walkthrough (release gate)
+    if: ${{ inputs.runner_post == '' }}
     uses: ./.github/workflows/heavy-e2e.yml
     with:
       suites: docs-walkthrough
@@ -307,6 +307,26 @@ jobs:
     name: Release Gate (verify entry points, then publish)
     needs: [create-release, upload-assets, docs-walkthrough]
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    # verify-release.sh runs five separate polling/verification steps, each
+    # with its own worst-case ceiling: installers (VERIFY_TIMEOUT, 35 min
+    # default), the main image (another 35 min, plus however long its one
+    # final pull attempt past the deadline takes -- the deadline check only
+    # runs BETWEEN attempts, not during one), the docs walkthrough against
+    # the published image (~40-45 min observed, in between the two so the
+    # opt-in images below get more time to build first -- see its own
+    # comment), the three opt-in images checked against ONE shared deadline
+    # (VERIFY_SECONDARY_TIMEOUT, 90 min default -- sized for aibom's own
+    # ~86-minute build, the slowest of the three -- plus one final pull past
+    # that deadline too, aibom's own ~3.8 GB), and the checksum/cosign/
+    # publish steps after it (a few min, with their own small retries).
+    # Summed worst case is around 210-220 min for the script alone, plus
+    # this job's own non-script steps around it (checkout, buildx setup,
+    # installer checksums, cosign install, gh release download/sign-blob/
+    # upload/edit -- another ~5-10 min): call it 230 min. This bounds a
+    # genuine hang, not the normal slow-but-succeeding poll, so it needs
+    # real margin above that sum, not a number equal to it or below --
+    # hence 260, not 230.
+    timeout-minutes: 260
     permissions:
       contents: write
       packages: read
@@ -314,6 +334,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -386,18 +408,153 @@ jobs:
           gh release edit "${{ needs.create-release.outputs.version }}" \
             --repo "${{ env.PUBLISH_REPO }}" --draft=false --latest
 
+  # The engine runner (runner/) goes to PyPI as bomlens-runner, with this
+  # release's version and the digests of the images release-gate just checked.
+  # PyPI trusts this repository, this workflow file and the pypi environment
+  # (trusted publishing), so only a run of this file in this repository
+  # publishes: a call from another workflow or repository carries the
+  # caller's identity. Only a final version (MAJOR.MINOR.PATCH) is published.
+  publish-runner:
+    name: Publish the engine runner to PyPI
+    needs: [create-release, release-gate]
+    # A release run needs both jobs to have succeeded. A runner_post run skips
+    # every other job, so it needs them skipped.
+    if: >-
+      !cancelled()
+      && (
+        (inputs.runner_post == '' && needs.create-release.result == 'success' && needs.release-gate.result == 'success')
+        || (inputs.runner_post != '' && needs.release-gate.result == 'skipped')
+      )
+      && github.repository == 'sktelecom/bomlens'
+      && startsWith(github.workflow_ref, 'sktelecom/bomlens/.github/workflows/release.yml@')
+      && (inputs.target_repository || github.repository) == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: pypi
+      url: https://pypi.org/p/bomlens-runner
+    permissions:
+      contents: write   # the release notes
+      id-token: write   # trusted publishing
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The release's own runner, also when dispatched from a later main.
+          ref: refs/tags/${{ needs.create-release.outputs.version || inputs.version }}
+          persist-credentials: false
+
+      # A tag made before post releases existed carries a version check that
+      # rejects MAJOR.MINOR.PATCH.postN, so that one file comes from the
+      # commit this run was dispatched from. The runner itself stays the tag's.
+      - name: Take the version tool from the dispatched commit
+        if: ${{ inputs.runner_post != '' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: dispatched
+          sparse-checkout: runner/tools/stamp_release.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Use that version tool
+        if: ${{ inputs.runner_post != '' }}
+        run: cp dispatched/runner/tools/stamp_release.py runner/tools/stamp_release.py
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the release images
+        id: images
+        env:
+          TAG: ${{ needs.create-release.outputs.version || inputs.version }}
+          OWNER: ${{ env.PUBLISH_OWNER }}
+          POST: ${{ inputs.runner_post }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::notice::$TAG is not a final release, so the runner is not published"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pinned() {
+            local ref="ghcr.io/${OWNER}/$1:${version}" digest
+            digest="$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')"
+            printf '%s@%s' "$ref" "$digest"
+          }
+          package_version="$version"
+          if [ -n "$POST" ]; then
+            if ! printf '%s' "$POST" | grep -Eq '^[1-9][0-9]*$'; then
+              echo "::error::runner_post must be a number such as 1"
+              exit 1
+            fi
+            package_version="$version.post$POST"
+          fi
+          {
+            echo "version=$package_version"
+            echo "engine=$(pinned bomlens)"
+            echo "deep_license=$(pinned bomlens-deep-license)"
+            echo "deep_cve=$(pinned bomlens-deep-cve)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the package
+        if: steps.images.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.images.outputs.version }}
+          ENGINE: ${{ steps.images.outputs.engine }}
+          DEEP_LICENSE: ${{ steps.images.outputs.deep_license }}
+          DEEP_CVE: ${{ steps.images.outputs.deep_cve }}
+        run: bash runner/tools/build.sh "$VERSION" "$ENGINE" "$DEEP_LICENSE" "$DEEP_CVE"
+
+      # PyPI keeps the first upload of a version, so a re-run after the images
+      # were pushed again must not publish notes that name other images.
+      - name: Check a version already on PyPI
+        if: steps.images.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.images.outputs.version }}
+          ENGINE: ${{ steps.images.outputs.engine }}
+          DEEP_LICENSE: ${{ steps.images.outputs.deep_license }}
+          DEEP_CVE: ${{ steps.images.outputs.deep_cve }}
+        run: python runner/tools/release_notes.py check "$VERSION" "$ENGINE" "$DEEP_LICENSE" "$DEEP_CVE"
+
+      - name: Publish to PyPI
+        if: steps.images.outputs.skip != 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: runner/dist
+          # A re-run after a successful upload leaves the published files as
+          # they are; the notes read their hashes and images from PyPI.
+          skip-existing: true
+
+      - name: Add the package to the release notes
+        if: steps.images.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PUBLISH_TOKEN || github.token }}
+          TAG: ${{ needs.create-release.outputs.version || inputs.version }}
+          VERSION: ${{ steps.images.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="$(mktemp)"
+          gh release view "$TAG" --repo "${{ env.PUBLISH_REPO }}" --json body --jq .body > "$notes"
+          python runner/tools/release_notes.py notes "$VERSION" --dist runner/dist --body "$notes"
+          gh release edit "$TAG" --repo "${{ env.PUBLISH_REPO }}" --notes-file "$notes"
+
   summary:
     name: Release Summary
     needs: [create-release, upload-assets, docs-walkthrough, release-gate]
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
-    
+    timeout-minutes: 5
+
     steps:
       - name: Generate summary
         run: |
           echo "## 🎉 Release ${{ needs.create-release.outputs.version }} Complete!" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Downloads" >> $GITHUB_STEP_SUMMARY
-          echo "- [Linux/macOS Script](https://github.com/${{ env.PUBLISH_REPO }}/releases/download/${{ needs.create-release.outputs.version }}/bomlens-cli-linux.tar.gz)" >> $GITHUB_STEP_SUMMARY
+          echo "- [Linux/macOS Script](https://github.com/${{ env.PUBLISH_REPO }}/releases/download/${{ needs.create-release.outputs.version }}/bomlens-cli.tar.gz)" >> $GITHUB_STEP_SUMMARY
           echo "- [Windows Script](https://github.com/${{ env.PUBLISH_REPO }}/releases/download/${{ needs.create-release.outputs.version }}/bomlens-cli-windows.zip)" >> $GITHUB_STEP_SUMMARY
           echo "- [Examples](https://github.com/${{ env.PUBLISH_REPO }}/releases/download/${{ needs.create-release.outputs.version }}/bomlens-examples-${{ needs.create-release.outputs.version }}.tar.gz)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

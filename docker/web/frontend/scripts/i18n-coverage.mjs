@@ -7,10 +7,14 @@
  * reference. Every locale under src/locales must carry exactly the keys en
  * has (DoD: en ≡ every locale, missing keys 0). Run in CI so a new string
  * can't ship in one language only.
+ * Also fails on forbidden variants of the glossary terms (see forbidden-terms.mjs
+ * and src/locales/GLOSSARY.md).
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { findForbidden } from "./forbidden-terms.mjs";
 
 const LOCALES = join(
   fileURLToPath(new URL(".", import.meta.url)),
@@ -65,4 +69,15 @@ for (const lng of others) {
   }
 }
 if (failed) process.exit(1);
+const forbidden = locales.flatMap((lng) =>
+  findForbidden(JSON.parse(readFileSync(join(LOCALES, lng, "common.json"), "utf8")), lng).map(
+    (h) => ({ lng, ...h }),
+  ),
+);
+if (forbidden.length) {
+  console.error("i18n terminology check failed - forbidden terms (see src/locales/GLOSSARY.md):\n");
+  for (const h of forbidden)
+    console.error(`  ${h.lng}/common.json  ${h.key}: "${h.found}" -> use "${h.prefer}"`);
+  process.exit(1);
+}
 console.log(`i18n coverage passed — en ≡ ${others.join(" ≡ ")} (${en.size} keys).`);

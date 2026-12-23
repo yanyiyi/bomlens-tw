@@ -6,7 +6,7 @@
 //
 // onot의 main.mjs를 본떴으나, 파이썬 사이드카 대신 Docker 컨테이너를 띄운다(lib/container.mjs).
 // 백엔드와 React SPA가 이미 스캐너 이미지 안에 있으므로 BrowserWindow는 localhost를 로드한다.
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,8 @@ import {
   BACKGROUND_REFRESH_STALL_MS,
   cleanupOrphans,
   DEFAULT_IMAGE,
+  defaultAndroidBuildDir,
+  prepareAndroidBuildDir,
   dockerStatus,
   findFreePort,
   imagePresent,
@@ -23,9 +25,10 @@ import {
   UiContainer,
 } from "./lib/container.mjs";
 import { BOOT, canRetry, isBusy } from "./lib/boot.mjs";
-import { classifyPullFailure, createPullProgress } from "./lib/pullprogress.mjs";
-import { addScanMounts, parseScanMounts, removeScanMount } from "./lib/scanmounts.mjs";
+import { classifyPullFailure, createPullProgress, pullPayload } from "./lib/pullprogress.mjs";
+import { MAX_SCAN_MOUNTS, parseScanMounts, planScanMounts, removeScanMount } from "./lib/scanmounts.mjs";
 import { createHealthMonitor } from "./lib/health.mjs";
+import { buildMenuTemplate, ISSUE_FORM_URL } from "./lib/helpmenu.mjs";
 import { createStartupLogger } from "./lib/log.mjs";
 import { parseWindowState, sanitizeBounds } from "./lib/winstate.mjs";
 import { mainMessages, resolveLang } from "./lib/i18n.mjs";
@@ -55,10 +58,17 @@ function status(line) {
   startupLogger?.line(line);
 }
 
-// pull 진행 요약: 로그 창(status)과 달리 한 줄을 제자리에서 갱신한다. 로그는 흐르지만
-// 요약은 "지금 어디쯤인지"를 고정된 자리에서 보여줘야 멈춘 것처럼 보이지 않는다.
-function statusProgress(line) {
-  send("status-progress", line);
+// pull progress: unlike the log (status), this is a structured payload the start screen
+// renders in place ({complete, total, secs, update}, see pullPayload). The log scrolls, but
+// the progress bar and elapsed time must stay put or the screen looks frozen.
+function statusProgress(payload) {
+  send("status-progress", payload);
+}
+
+// Query string shared by every load of the start screen. `platform` lets the screen link to
+// the Docker guide with the right OS section (a window cannot read process.platform).
+function statusQuery() {
+  return { lang, platform: process.platform, v: app.getVersion() };
 }
 
 // 예외를 사용자 언어 문구로. container.mjs는 번역 가능한 code를 실어 던지므로(ContainerError)
@@ -147,7 +157,7 @@ async function restartForScanMounts() {
   await current?.stop();
   if (!mainWindow || mainWindow.isDestroyed() || shutdownPromise) return;
   await mainWindow.loadFile(path.join(here, "assets", "status.html"), {
-    query: { lang, v: app.getVersion() },
+    query: statusQuery(),
   });
   setBootState(BOOT.IDLE);
   startup().catch((err) => status(t.startFailed(describeErr(err))));
@@ -190,9 +200,10 @@ async function createWindow() {
   const { bounds, maximized } = restoreWindowState();
   mainWindow = new BrowserWindow({
     ...bounds,
-    // 첫 페인트 배경을 OS 테마에 맞춰 흰/검 플래시를 막는다. 시작 화면의 CSS
-    // (prefers-color-scheme)와 같은 색이어야 한다.
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0c" : "#f5f5f7",
+    // First-paint background in the OS theme so there is no white/black flash. These are the
+    // computed values of the shared tokens' --background (hsl(0 0% 100%) light, hsl(216 28% 7%)
+    // dark), which is what the start screen paints once its CSS loads.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0d1117" : "#ffffff",
     title: "BomLens",
     // Windows/Linux에서 메뉴바를 숨긴다(Alt로 꺼낼 수 있고 Edit 단축키는 유지된다).
     // Menu.setApplicationMenu(null)은 단축키까지 없애므로 쓰지 않는다.
@@ -207,7 +218,7 @@ async function createWindow() {
   if (maximized) mainWindow.maximize();
   mainWindow.on("close", saveWindowState);
   await mainWindow.loadFile(path.join(here, "assets", "status.html"), {
-    query: { lang, v: app.getVersion() },
+    query: statusQuery(),
   });
 }
 
@@ -221,11 +232,7 @@ async function refreshImageInBackground() {
   let tally = { total: 0, complete: 0 };
   let downloading = false;
   const heartbeat = setInterval(() => {
-    if (downloading) {
-      statusProgress(
-        t.pullProgress(tally.complete, tally.total, Math.round((Date.now() - startedAt) / 1000)),
-      );
-    }
+    if (downloading) statusProgress(pullPayload(tally, startedAt, Date.now(), true));
   }, 1000);
 
   let pull;
@@ -291,10 +298,7 @@ async function startup() {
     const progress = createPullProgress();
     const startedAt = Date.now();
     let tally = { total: 0, complete: 0 };
-    const render = () =>
-      statusProgress(
-        t.pullProgress(tally.complete, tally.total, Math.round((Date.now() - startedAt) / 1000)),
-      );
+    const render = () => statusProgress(pullPayload(tally, startedAt, Date.now()));
     const heartbeat = setInterval(render, 1000);
     render();
 
@@ -332,6 +336,10 @@ async function startup() {
       image: DEFAULT_IMAGE,
       hostPort: port,
       scanMounts: mountableScanMounts(),
+      androidBuildDir: prepareAndroidBuildDir({
+        source: defaultAndroidBuildDir({ packaged: app.isPackaged }),
+        destRoot: app.getPath("userData"),
+      }),
     });
     await container.start({ timeoutMs: 90000 });
 
@@ -369,7 +377,7 @@ async function handleContainerDown() {
   await current?.stop();
   if (!mainWindow || mainWindow.isDestroyed() || shutdownPromise) return;
   await mainWindow.loadFile(path.join(here, "assets", "status.html"), {
-    query: { lang, v: app.getVersion() },
+    query: statusQuery(),
   });
   setBootState(BOOT.FAILED_DIED);
   status(t.containerDied);
@@ -440,7 +448,10 @@ function registerApp() {
     if (!canRetry(bootState)) return { ok: false };
     if (shutdownPromise) return { ok: false };
 
-    if (bootState === BOOT.FAILED_DOCKER) {
+    // The Docker guide is also reachable from a later failed step (the start screen links to
+    // it), so a recheck from that page takes the same path as a failed Docker check.
+    const fromDockerGuide = event.senderFrame.url.includes("docker-missing.html");
+    if (bootState === BOOT.FAILED_DOCKER || fromDockerGuide) {
       // Docker 안내 화면에서의 재확인: 여전히 불가면 화면 전환 없이 사유만 돌려준다.
       // 캐시된 docker 경로를 버리고 다시 찾는다 — 앱을 켜 둔 채 Docker를 설치한 경우
       // (데모에서 흔하다) 재확인만으로 복구되어야 한다.
@@ -451,8 +462,12 @@ function registerApp() {
         return { ok: false, reason };
       }
       // Docker가 살아났다: 상태 화면으로 돌아가 부팅을 재개한다(응답은 즉시 반환).
+      healthMonitor?.stop();
+      healthMonitor = null;
+      await container?.stop();
+      container = null;
       await mainWindow.loadFile(path.join(here, "assets", "status.html"), {
-        query: { lang, v: app.getVersion() },
+        query: statusQuery(),
       });
       startup().catch((err) => status(t.startFailed(describeErr(err))));
       return { ok: true };
@@ -487,10 +502,21 @@ function registerApp() {
       properties: ["openDirectory", "multiSelections"],
     });
     if (canceled || filePaths.length === 0) return { ok: false, reason: "canceled" };
-    const next = addScanMounts(savedScanMounts(), filePaths);
-    saveScanMounts(next);
+    const plan = planScanMounts(savedScanMounts(), filePaths);
+    // 상한을 넘어 받지 못한 폴더가 있으면 선택 직후에 알린다. 새로 들어간 것이 없으면
+    // 재시작 없이 끝낸다(목록이 그대로이므로 스캐너를 끊을 이유가 없다).
+    if (plan.dropped.length > 0) {
+      await dialog.showMessageBox(mainWindow, {
+        type: "info",
+        title: t.scanMountLimitTitle,
+        message: t.scanMountLimit(MAX_SCAN_MOUNTS, plan.dropped.length, plan.added.length),
+        buttons: ["OK"],
+      });
+    }
+    if (plan.added.length === 0) return { ok: false, reason: plan.dropped.length > 0 ? "limit" : "unchanged" };
+    saveScanMounts(plan.next);
     await restartForScanMounts();
-    return { ok: true, mounts: next };
+    return { ok: true, mounts: plan.next };
   });
 
   ipcMain.handle("scan-mounts:remove", async (event, hostPath) => {
@@ -510,6 +536,19 @@ function registerApp() {
     t = mainMessages(lang);
     // 시작 로그 파일: 실행마다 새로 쓴다. UI 전환 후 사라진 진행 내역을 문제 보고에 쓴다.
     startupLogger = createStartupLogger(startupLogPath());
+    // 앱 메뉴에 도움말 > "문제 신고"를 더한다. 기본 메뉴 인스턴스는 고칠 수 없어 같은 구성을
+    // 새로 만든다(lib/helpmenu.mjs). Windows/Linux에서는 메뉴바가 숨겨져(Alt로 표시) 있으므로
+    // 시작 화면에도 같은 링크를 둔다(assets/status.html).
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate(
+        buildMenuTemplate({
+          platform: process.platform,
+          reportLabel: t.reportProblem,
+          helpLabel: t.helpMenu,
+          onReport: () => shell.openExternal(ISSUE_FORM_URL),
+        }),
+      ),
+    );
     // macOS About 패널에 앱 이름과 버전을 표기한다(다른 OS에서는 효과가 없고 무해).
     app.setAboutPanelOptions({ applicationName: "BomLens", applicationVersion: app.getVersion() });
     app.on("web-contents-created", (_e, contents) => hardenWebContents(contents));
@@ -535,6 +574,16 @@ function registerApp() {
         await mainWindow.loadFile(path.join(here, "assets", "docker-missing.html"), {
           query: { reason: "not-installed", lang, platform: process.platform, v: app.getVersion() },
         });
+        return;
+      }
+      // Seed: SBOM_SMOKE_SCREEN=pulling shows the image step mid-download with fixed numbers,
+      // so the docs capture and the screen tests are deterministic (a real pull is not).
+      if (process.env.SBOM_SMOKE_SCREEN === "pulling") {
+        setBootState(BOOT.PULLING);
+        status(t.dockerChecking);
+        status(t.firstPull);
+        status(t.image(DEFAULT_IMAGE));
+        statusProgress({ complete: 3, total: 7, secs: 94, update: false });
         return;
       }
       // 화면 시드: SBOM_SMOKE_SCREEN=failed-pull:<사유>로 pull 실패 화면을 직접 띄운다.

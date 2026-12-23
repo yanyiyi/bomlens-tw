@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ResultFile } from "./api";
-import { formatLabel, groupArtifacts } from "./artifacts";
+import { formatLabel, groupArtifacts, isSpdx3Check } from "./artifacts";
 
 const file = (name: string, size = 100): ResultFile => ({ name, size });
 
@@ -28,6 +28,15 @@ const RESULTS: ResultFile[] = [
 ];
 
 describe("groupArtifacts", () => {
+  it("keeps the software SPDX 3.0.1 export on the SBOM card, apart from the AI document", () => {
+    const groups = groupArtifacts([file(`${PREFIX}_bom.json`), file(`${PREFIX}_bom.spdx-3.0.json`)]);
+    expect(groups.map((g) => g.key)).toEqual(["sbom"]);
+    expect(groups[0].formats.map((f) => f.ext)).toEqual(["json", "spdx30"]);
+    expect(groups[0].spdx3Exportable).toBe(false);
+    expect(groups[0].spdxExportable).toBe(true);
+    expect(formatLabel("spdx30")).toBe("SPDX 3.0.1");
+  });
+
   it("groups files into logical artifacts ordered by rank", () => {
     const groups = groupArtifacts(RESULTS);
     expect(groups.map((g) => g.key)).toEqual([
@@ -55,9 +64,71 @@ describe("groupArtifacts", () => {
     expect(profile.formats.every((f) => f.viewable)).toBe(true);
   });
 
-  it("flags the risk report as the single primary deliverable", () => {
-    const groups = groupArtifacts(RESULTS);
-    expect(groups.filter((g) => g.primary).map((g) => g.key)).toEqual(["riskReport"]);
+  it("gives the SPDX 3.0.1 AI document and the AI declaration cards of their own", () => {
+    const groups = groupArtifacts([
+      file(`${PREFIX}_bom.json`),
+      file(`${PREFIX}_bom.json.sig`),
+      file(`${PREFIX}_bom.spdx3.json`),
+      file(`${PREFIX}_bom.spdx3.json.sig`),
+      file(`${PREFIX}_spdx3-check.md`),
+      file(`${PREFIX}_spdx3-check.json`),
+      file(`${PREFIX}_ai-declaration.template.json`),
+      file(`${PREFIX}_ai-declaration.json`),
+    ]);
+    expect(groups.map((g) => g.key)).toEqual(["sbom", "spdx3", "aiDeclaration"]);
+    const sbom = groups[0];
+    // The SBOM card holds only the CycloneDX file, not the SPDX 3.0.1 one.
+    expect(sbom.formats.map((f) => f.name)).toEqual([`${PREFIX}_bom.json`]);
+    expect(sbom.signature?.name).toBe(`${PREFIX}_bom.json.sig`);
+    const spdx3 = groups[1];
+    expect(spdx3.formats.map((f) => f.ext)).toEqual(["spdx3", "md", "json"]);
+    expect(spdx3.signature?.name).toBe(`${PREFIX}_bom.spdx3.json.sig`);
+    expect(groups[2].formats.map((f) => f.ext)).toEqual(["json", "template"]);
+    expect(groups[2].formats.every((f) => f.viewable)).toBe(true);
+  });
+
+  it("gives the component-versions template a viewable CSV card", () => {
+    const groups = groupArtifacts([file(`${PREFIX}_bom.json`), file(`${PREFIX}_component-versions.template.csv`)]);
+    expect(groups.map((g) => g.key)).toEqual(["sbom", "componentVersions"]);
+    const cv = groups[1];
+    expect(cv.titleKey).toBe("result.kind.componentVersions.title");
+    expect(cv.formats.map((f) => [f.ext, f.viewable])).toEqual([["csv", true]]);
+  });
+
+  it("gives the completeness file a viewable JSON card instead of leaving it unlisted", () => {
+    const groups = groupArtifacts([file(`${PREFIX}_bom.json`), file(`${PREFIX}_completeness.json`)]);
+    expect(groups.map((g) => g.key)).toEqual(["sbom", "completeness"]);
+    expect(groups[1].titleKey).toBe("result.kind.completeness.title");
+    expect(groups[1].formats.map((f) => [f.ext, f.viewable])).toEqual([["json", true]]);
+  });
+
+  it("gives the SBOM kept after a refused declaration its own viewable card, not the SBOM card", () => {
+    const groups = groupArtifacts([file(`${PREFIX}_bom.refused.json`)]);
+    expect(groups.map((g) => g.key)).toEqual(["refusedSbom"]);
+    expect(groups[0].titleKey).toBe("result.kind.refusedSbom.title");
+    expect(groups[0].formats.map((f) => [f.ext, f.viewable])).toEqual([["json", true]]);
+  });
+
+  it("never puts the SPDX 3.0.1 signature on the SBOM card", () => {
+    const groups = groupArtifacts([file(`${PREFIX}_bom.json`), file(`${PREFIX}_bom.spdx3.json`), file(`${PREFIX}_bom.spdx3.json.sig`)]);
+    expect(groups.find((g) => g.key === "sbom")?.signature).toBeUndefined();
+  });
+
+  it("groups the recorded judgements and their VEX export on one card, apart from the Yocto file", () => {
+    const groups = groupArtifacts([
+      file(`${PREFIX}_bom.json`),
+      file(`${PREFIX}_vex.json`),
+      file(`${PREFIX}_vex.cdx.json`),
+      file(`${PREFIX}_vex_imported.json`),
+      file(`${PREFIX}_yocto_vex.json`),
+    ]);
+    expect(groups.map((g) => g.key)).toEqual(["sbom", "vex"]);
+    const vex = groups.find((g) => g.key === "vex")!;
+    // The export gets its own chip label instead of a second "JSON".
+    expect(vex.formats.map((f) => f.ext).sort()).toEqual(["cdx", "json", "json"]);
+    expect(vex.formats.some((f) => f.name.endsWith("_vex_imported.json"))).toBe(true);
+    expect(vex.formats.every((f) => f.viewable)).toBe(true);
+    expect(vex.formats.some((f) => f.name.includes("_yocto_vex"))).toBe(false);
   });
 
   it("collects every format of a report under one card, richest first", () => {
@@ -156,6 +227,20 @@ describe("formatLabel", () => {
     expect(formatLabel("json")).toBe("JSON");
     expect(formatLabel("sig")).toBe("SIG");
     expect(formatLabel("spdx")).toBe("SPDX");
+    expect(formatLabel("spdx3")).toBe("SPDX 3.0.1");
     expect(formatLabel("")).toBe("");
   });
+});
+
+describe("isSpdx3Check", () => {
+  it("tells the check files from the SPDX 3.0.1 document itself", () => {
+    expect(isSpdx3Check("m_1.0_spdx3-check.json")).toBe(true);
+    expect(isSpdx3Check("m_1.0_spdx3-check.md")).toBe(true);
+    expect(isSpdx3Check("m_1.0_bom.spdx3.json")).toBe(false);
+  });
+});
+
+it("keeps the reviewed SBOM on its own card", () => {
+  const out = groupArtifacts([{ name: "p_1_bom.json" }, { name: "p_1_bom.reviewed.json" }] as never);
+  expect(out.map((a) => a.key)).toEqual(["sbom", "reviewedSbom"]);
 });

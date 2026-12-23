@@ -6,7 +6,7 @@
 # opens a tracking issue.
 #
 # Scope: cdxgen (pulled at runtime via CDXGEN_TAG / CDXGEN_ALLINONE, so it can
-# drift even on the moving v12 tag). syft/trivy are baked into the image by ARG;
+# drift even on the moving v13 tag). syft/trivy are baked into the image by ARG;
 # their drift surfaces on the Renovate bump PR, which runs the full CI (example
 # scans + output snapshots).
 name: Upstream compatibility
@@ -16,6 +16,10 @@ on:
     - cron: "0 6 * * 1" # weekly Monday 06:00 UTC, after Renovate
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   issues: write
@@ -24,13 +28,16 @@ jobs:
   compat:
     name: Latest cdxgen vs examples
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       # Preview the newest cdxgen instead of the pinned tag.
       CDXGEN_TAG: latest
-      CDXGEN_ALLINONE: ghcr.io/cyclonedx/cdxgen:latest
+      CDXGEN_ALLINONE: ghcr.io/cdxgen/cdxgen:latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -57,11 +64,13 @@ jobs:
           failed=0
           for ex in $EXAMPLES; do
             echo "::group::$ex"
-            ( cd "examples/$ex" && ../../scripts/scan-sbom.sh \
-                --project "${ex}-compat" --version "1.0.0" --generate-only ) || {
-              report="${report}- ❌ ${ex}: scan-sbom.sh failed (latest cdxgen)\n"
+            # --detection build: an example with a lock file is otherwise read
+            # statically, without cdxgen.
+            ( cd "examples/$ex" && ../../scripts/bomlens.sh \
+                --project "${ex}-compat" --version "1.0.0" --generate-only --detection build ) || {
+              report="${report}- ❌ ${ex}: bomlens.sh failed (latest cdxgen)\n"
               failed=1; echo "::endgroup::"; continue; }
-            # scan-sbom.sh writes into a <project>_<version>/ subfolder, so
+            # bomlens.sh writes into a <project>_<version>/ subfolder, so
             # search recursively rather than only the example root.
             sbom=$(find "examples/$ex" -name '*_bom.json' 2>/dev/null | head -1)
             if [ -z "$sbom" ] || ! jq empty "$sbom" 2>/dev/null; then

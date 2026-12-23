@@ -7,14 +7,26 @@
 # "no transitive support" — so Android source (pre-build) cannot be delegated
 # to cdxgen. This image adds an Android SDK platform on top of cdxgen's java
 # image (which already has java21 + gradle + cdxgen), one compileSdk per image
-# for lightness. scan-sbom.sh detects compileSdk and picks the matching tag.
+# for lightness. bomlens.sh detects compileSdk and picks the matching tag.
 #
 # Build:  docker build --build-arg ANDROID_API=35 \
 #           -t ghcr.io/sktelecom/sbom-scanner-android-sdk35 docker/android
 # ========================================================
 
 ARG ANDROID_API=35
-FROM ghcr.io/cyclonedx/cdxgen-temurin-java21:v12@sha256:45e98bc91f66d717dff445e31d1d4285d00ca8dec89eff6e24b3f06cfce2e94f
+# On a network that reaches only a registry mirror, pass
+# --build-arg CDXGEN_IMAGE_PREFIX=<mirror path>/ (see CDXGEN_IMAGE_PREFIX).
+ARG CDXGEN_IMAGE_PREFIX=ghcr.io/cdxgen/
+# The base is the Java 21 image. A project whose Gradle wrapper is older than 8.5
+# does not run on Java 21; to build the SDK image on an older JDK, pass a full
+# image reference of the same cdxgen release, for example
+#   --build-arg BASE_JDK_IMAGE=ghcr.io/cdxgen/cdxgen-java17:13.8.0@sha256:<digest>
+# (digests: docker/lib/cdxgen-images.json) and tag the result with another
+# ANDROID_IMAGE_PREFIX name, then scan with that ANDROID_IMAGE_PREFIX. The
+# published recipe and the app's automatic build keep the Java 21 base.
+ARG BASE_JDK_IMAGE=
+FROM ${CDXGEN_IMAGE_PREFIX}cdxgen-temurin-java21:13.8.0@sha256:a060d6e913255c3aa0959d217dc705e1ed6712f6408e50ed56d2f4156831581b AS base-java21
+FROM ${BASE_JDK_IMAGE:-base-java21}
 
 ARG ANDROID_API=35
 ARG ANDROID_BUILD_TOOLS=${ANDROID_API}.0.0
@@ -48,10 +60,19 @@ RUN mkdir -p "$ANDROID_HOME/cmdline-tools" \
     && rm /tmp/cmd.zip
 ENV PATH="${PATH}:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools"
 
+# The build-tools version is a guess (<API>.0.0) and may not exist, so that step may
+# fall back to the platform alone. The platform is what dependency resolution needs:
+# if it is not installed (network, proxy, disk), the build fails here instead of
+# producing an image that cannot resolve anything.
 RUN yes | sdkmanager --licenses >/dev/null 2>&1 || true; \
     sdkmanager "platform-tools" "platforms;android-${ANDROID_API}" "build-tools;${ANDROID_BUILD_TOOLS}" >/dev/null 2>&1 \
       || sdkmanager "platform-tools" "platforms;android-${ANDROID_API}" >/dev/null 2>&1 \
-      || echo "[build] WARN: sdkmanager could not install all packages for API ${ANDROID_API}"
+      || true; \
+    if [ ! -d "${ANDROID_HOME}/platforms/android-${ANDROID_API}" ]; then \
+      echo "[build] ERROR: sdk-install: Android platform ${ANDROID_API} was not installed (sdkmanager failed)"; \
+      sdkmanager "platforms;android-${ANDROID_API}" 2>&1 | tail -n 5; \
+      exit 1; \
+    fi
 
-# cdxgen + gradle come from the base image; scan-sbom.sh mounts build-prep.sh
+# cdxgen + gradle come from the base image; bomlens.sh mounts build-prep.sh
 WORKDIR /app

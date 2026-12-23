@@ -3,7 +3,7 @@
 
 /**
  * License grouping and restriction review for the Licenses section. The review
- * classes (behavioral-use / non-commercial) come from the component's
+ * classes (behavioral-use / non-commercial / no-derivatives / proprietary) come from the component's
  * bomlens:licenseReview property (set by normalize-sbom.sh via the shared
  * license-flags.jq), so the badge and the NOTICE's review section never
  * disagree. Pure and unit tested.
@@ -41,6 +41,26 @@ export function licenseGroups(components: ComponentItem[]): {
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   return { groups, unlicensed };
+}
+
+export type LicenseSortKey = "count" | "name";
+
+/** The distribution in the order asked for: busiest first, or by license id. */
+export function sortLicenseGroups(groups: LicenseGroup[], key: LicenseSortKey): LicenseGroup[] {
+  return [...groups].sort(
+    key === "name"
+      ? (a, b) => a.name.localeCompare(b.name)
+      : (a, b) => b.count - a.count || a.name.localeCompare(b.name),
+  );
+}
+
+/**
+ * Whether the New scan form has an outbound-license field for a scan of this
+ * kind. A submitted SBOM or an AI model is somebody else's document, so there
+ * is no license of ours to compare it against and re-scanning cannot add one.
+ */
+export function hasOutboundLicenseField(source: string | undefined): boolean {
+  return source !== "sbom-upload" && source !== "ai-model" && source !== "model-upload" && source !== "ai-declare";
 }
 
 /**
@@ -91,6 +111,7 @@ const PERMISSIVE = new Set([
   "0BSD",
   "BSD-2-CLAUSE",
   "BSD-3-CLAUSE",
+  "BSD-3-CLAUSE-LBNL",
   "APACHE-2.0",
   "APACHE-1.1",
   "ZLIB",
@@ -102,7 +123,131 @@ const PERMISSIVE = new Set([
   "WTFPL",
   "NCSA",
   "X11",
+  "MIT-X11",
+  "UNICODE-3.0",
+  "UNICODE-DFS-2016",
 ]);
+
+/** A parsed SPDX expression: a term, or an operator over its operands. */
+export type SpdxTree = string | { op: "and" | "or"; a: SpdxTree[] };
+
+/** The most alternatives {@link parseSpdxExpression} expands to. */
+export const SPDX_DNF_CAP = 64;
+
+/**
+ * Strict SPDX expression parser: parentheses, AND over OR, WITH.
+ *
+ * MIRROR of spdx_tree in docker/lib/license-flags.jq. A term is ONE token (an
+ * id, optionally `<id> WITH <exception>`), so prose that merely contains the
+ * word "or" ("GNU General Public License v2 or later") does not parse and the
+ * callers fall back to what they did before. Linear in the length of the
+ * expression; a stray parenthesis or a misplaced operator gives `null`.
+ */
+export function parseSpdxTree(s: string): SpdxTree | null {
+  const t = (s ?? "")
+    .replace(/\(/g, " ( ")
+    .replace(/\)/g, " ) ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (t.length === 0) return null;
+  const isOp = (x: string | undefined, op: string) => (x ?? "").toUpperCase() === op;
+  const fail = (): never => {
+    throw new Error("syntax");
+  };
+  let i = 0;
+  const parseOr = (): SpdxTree => {
+    const a = [parseAnd()];
+    while (isOp(t[i], "OR")) {
+      i += 1;
+      a.push(parseAnd());
+    }
+    return a.length === 1 ? a[0] : { op: "or", a };
+  };
+  const parseAnd = (): SpdxTree => {
+    const a = [parsePrim()];
+    while (isOp(t[i], "AND")) {
+      i += 1;
+      a.push(parsePrim());
+    }
+    return a.length === 1 ? a[0] : { op: "and", a };
+  };
+  const parsePrim = (): SpdxTree => {
+    const x = t[i];
+    if (x === "(") {
+      i += 1;
+      const inner = parseOr();
+      if (t[i] !== ")") fail();
+      i += 1;
+      return inner;
+    }
+    if (x === undefined || /^(and|or|\))$/i.test(x)) fail();
+    if (isOp(t[i + 1], "WITH")) {
+      const e = t[i + 2];
+      if (e === undefined || /^(and|or|[()])$/i.test(e)) fail();
+      i += 3;
+      return `${x} WITH ${e}`;
+    }
+    i += 1;
+    return x;
+  };
+  try {
+    const tree = parseOr();
+    return i === t.length ? tree : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every term of a tree, in order (duplicates kept). */
+export function spdxTreeLeaves(tree: SpdxTree): string[] {
+  return typeof tree === "string" ? [tree] : tree.a.flatMap(spdxTreeLeaves);
+}
+
+class TooManyAlternatives extends Error {}
+
+function treeDnf(tree: SpdxTree): string[][] {
+  if (typeof tree === "string") return [[tree]];
+  if (tree.op === "or") {
+    let alts: string[][] = [];
+    for (const child of tree.a) {
+      const r = treeDnf(child);
+      if (alts.length + r.length > SPDX_DNF_CAP) throw new TooManyAlternatives();
+      alts = alts.concat(r);
+    }
+    return alts;
+  }
+  let alts: string[][] = [[]];
+  for (const child of tree.a) {
+    const r = treeDnf(child);
+    if (alts.length * r.length > SPDX_DNF_CAP) throw new TooManyAlternatives();
+    alts = alts.flatMap((x) => r.map((y) => x.concat(y)));
+  }
+  return alts;
+}
+
+/**
+ * An SPDX expression in disjunctive normal form, the shape
+ * parseLicenseExpression returns: OR alternatives, each a list of AND terms.
+ *
+ * MIRROR of spdx_dnf in docker/lib/license-flags.jq. Distributing AND over OR is
+ * exact for the two combinators used on it (best of the alternatives, worst of
+ * the terms). The expansion grows exponentially with the number of ANDed OR
+ * groups, so it stops as soon as it would pass {@link SPDX_DNF_CAP}
+ * alternatives and gives `[]`, as it does for a stray parenthesis or a misplaced
+ * operator. Every step only grows the list, so stopping early gives the same
+ * answer as expanding fully. Callers that need an answer above that size read
+ * the tree from {@link parseSpdxTree} instead.
+ */
+export function parseSpdxExpression(s: string): string[][] {
+  const tree = parseSpdxTree(s);
+  if (tree === null) return [];
+  try {
+    return treeDnf(tree);
+  } catch (e) {
+    if (e instanceof TooManyAlternatives) return [];
+    throw e;
+  }
+}
 
 /**
  * Classify a single license id by copyleft strength. Order matters: AGPL and
@@ -117,13 +262,29 @@ const PERMISSIVE = new Set([
  * CC-BY-NC, CC-BY-ND) impose attribution or a field-of-use limit but never
  * propagate the license, so they land on permissive for THIS axis — a
  * non-commercial restriction is a real limitation, but flagging it is
- * license_flag's job (bomlens:licenseReview), not this one's; CC-BY-NC is
- * already caught there. CC-BY-ND is not, and neither axis currently says so.
+ * license_flag's job (bomlens:licenseReview), not this one's; CC-BY-NC and
+ * CC-BY-ND are caught there.
  */
 export function licenseRiskTier(license: string): LicenseRiskTier {
   const id = license.trim();
   if (!id) return "uncategorized";
+  // An SPDX expression takes the strength of its worst term: the label is a
+  // warning, so it never takes the most permissive branch of an OR (the conflict
+  // verdict does that). A string that does not parse as one is read whole, as before.
+  const x = slashIsOr(id) ? id.replace(/\s*\/\s*/, " OR ") : id;
+  if (/\s(and|or)\s|[()]/i.test(x)) {
+    const tree = parseSpdxTree(x);
+    const terms = [...new Set(tree === null ? [] : spdxTreeLeaves(tree))];
+    if (terms.length > 1 || (terms.length === 1 && terms[0] !== id)) {
+      return terms
+        .map((term) => licenseRiskTier(term))
+        .reduce((w, t) => (TIER_RANK[t] > TIER_RANK[w] ? t : w), "permissive" as LicenseRiskTier);
+    }
+  }
   if (PERMISSIVE.has(id.toUpperCase())) return "permissive";
+  // A permissive license with an exception clause stays permissive.
+  if (/^\S+\s+WITH\s+\S+$/i.test(id) && PERMISSIVE.has(id.replace(/\s+WITH\s+.*$/i, "").toUpperCase()))
+    return "permissive";
   if (/\bAGPL/i.test(id)) return "network-copyleft";
   if (/\bLGPL/i.test(id)) return "weak-copyleft";
   if (/\b(MPL|EPL|CDDL|CPL|OSL|EUPL|CeCILL|Sleepycat)\b/i.test(id))
@@ -140,11 +301,56 @@ export function licenseRiskTier(license: string): LicenseRiskTier {
   return "uncategorized";
 }
 
+// ---------------------------------------------------------------------------
+// Generic-classifier redundancy, MIRRORED in license-flags.jq
+// (drop_redundant_generic_synonyms). A component can carry the same license
+// twice: a precise SPDX id (from a lockfile or wheel metadata) and a PyPI
+// trove-classifier string ("License :: OSI Approved :: BSD License") for the
+// same grant. The classifier alone is genuinely ambiguous (which BSD?) and
+// stays uncategorized on its own — that headline rule is unchanged. But
+// worst-of was treating the SAME license stated twice as if the second
+// statement were an unrelated, unidentified second license, which pulled real
+// python packages (babel, python-dateutil's own BSD entry, every Jupyter
+// package pinning "BSD License" alongside "BSD-3-Clause") down to
+// Uncategorized despite an exact, known-permissive id sitting right next to it
+// in the same array. Only drop the generic string when a specific id from its
+// OWN family is also present on the SAME component — a genuinely different
+// second license (nvidia-nvtx's Apache-2.0 + Other/Proprietary License,
+// python-dateutil's + Dual License) still pulls the class down, since neither
+// is this classifier's family.
+const GENERIC_LICENSE_SYNONYM_FAMILY: Record<string, string> = {
+  "BSD LICENSE": "BSD",
+  "APACHE SOFTWARE LICENSE": "APACHE",
+  "APACHE LICENSE 2.0": "APACHE",
+  "APACHE LICENSE, VERSION 2.0": "APACHE",
+  "MIT LICENSE": "MIT",
+  "PYTHON SOFTWARE FOUNDATION LICENSE": "PYTHON",
+};
+
+const LICENSE_FAMILY_IDS: Record<string, string[]> = {
+  BSD: ["BSD-2-CLAUSE", "BSD-3-CLAUSE"],
+  APACHE: ["APACHE-1.1", "APACHE-2.0"],
+  MIT: ["MIT", "MIT-0"],
+  PYTHON: ["PSF-2.0", "PYTHON-2.0"],
+};
+
+/** Drop a generic classifier string when the same list also carries a precise
+ *  id from its family; every other string (including a genuinely unidentified
+ *  one) passes through untouched. */
+function dropRedundantGenericSynonyms(licenses: string[]): string[] {
+  const upper = licenses.map((l) => l.toUpperCase());
+  return licenses.filter((l) => {
+    const family = GENERIC_LICENSE_SYNONYM_FAMILY[l.toUpperCase()];
+    if (!family) return true;
+    return !upper.some((u) => LICENSE_FAMILY_IDS[family].includes(u));
+  });
+}
+
 /** The most concerning tier across a component's (non-empty) license list. */
 function worstTier(licenses: string[]): LicenseRiskTier {
   let tier: LicenseRiskTier = "permissive";
   let rank = -1;
-  for (const l of licenses) {
+  for (const l of dropRedundantGenericSynonyms(licenses)) {
     const t = licenseRiskTier(l);
     if (TIER_RANK[t] > rank) {
       rank = TIER_RANK[t];
@@ -154,6 +360,20 @@ function worstTier(licenses: string[]): LicenseRiskTier {
   return tier;
 }
 
+/** The license of a list that carries the most concerning tier (the first one on a tie). */
+export function worstLicense(licenses: string[]): string {
+  let best = licenses[0] ?? "";
+  let rank = -1;
+  for (const l of licenses) {
+    const r = TIER_RANK[licenseRiskTier(l)];
+    if (r > rank) {
+      rank = r;
+      best = l;
+    }
+  }
+  return best;
+}
+
 /**
  * Whether a component's licence has to be resolved by a person: nothing declared
  * at all, or a name that is not an identifier we can place (`BSD License`,
@@ -161,11 +381,15 @@ function worstTier(licenses: string[]): LicenseRiskTier {
  *
  * This is the set the "needs a licence decision" filter narrows to. Measured on
  * real trees: 3 of 39 components in a small example, 57 of 113 in a research
- * project — which is why finding them by eye is not the answer.
+ * project — which is why finding them by eye is not the answer. Redundant
+ * generic synonyms are dropped first (see dropRedundantGenericSynonyms) so this
+ * agrees with worstTier: a component the risk tier calls permissive never also
+ * shows up here as needing a decision.
  */
 export function licenseNeedsDecision(licenses: string[]): boolean {
-  if (licenses.length === 0) return true;
-  return licenses.some((l) => licenseRiskTier(l) === "uncategorized");
+  const kept = dropRedundantGenericSynonyms(licenses);
+  if (kept.length === 0) return true;
+  return kept.some((l) => licenseRiskTier(l) === "uncategorized");
 }
 
 /** True for copyleft/reciprocal license ids worth a closer look. */
@@ -212,7 +436,7 @@ export function licenseRiskSummary(
 }
 
 // Most-restrictive first.
-const REVIEW_ORDER: LicenseReview[] = ["behavioral-use", "non-commercial"];
+const REVIEW_ORDER: LicenseReview[] = ["behavioral-use", "non-commercial", "no-derivatives", "proprietary"];
 
 /** Components grouped by their restriction class — empty when none need review. */
 export function reviewGroups(components: ComponentItem[]): ReviewGroup[] {
@@ -247,9 +471,10 @@ export function reviewCount(components: ComponentItem[]): number {
 // consumer pick one, AND applies every term — so licenseRiskTier's worst-of
 // rule, right for a strength label, is wrong here.
 //
-// Flat expressions only: a parenthesised expression yields no terms and the
-// caller reports "unknown" rather than guessing. AND binds tighter than OR, as
-// in the SPDX spec.
+// A flat expression is split on OR and then on AND (AND binds tighter, as in the
+// SPDX spec). A parenthesised one goes through parseSpdxExpression, which parses
+// the nesting strictly and returns the same shape; one it cannot parse yields no
+// terms and the caller reports "unknown" rather than guessing.
 // ---------------------------------------------------------------------------
 
 /** A slash is the other OR spelling in the wild ("MIT/X11") — only when there
@@ -261,7 +486,8 @@ function slashIsOr(s: string): boolean {
 /** OR alternatives, each a list of AND terms. `[]` when nothing is parseable. */
 export function parseLicenseExpression(s: string): string[][] {
   const e = (s ?? "").trim();
-  if (!e || /[()]/.test(e)) return [];
+  if (!e) return [];
+  if (/[()]/.test(e)) return parseSpdxExpression(e);
   const flat = slashIsOr(e) ? e.replace(/\s*\/\s*/, " OR ") : e;
   return flat
     .split(/\s+OR\s+/i)
@@ -345,6 +571,16 @@ export function termVerdict(
   return result;
 }
 
+/** Verdict for a parsed expression tree. Mirrors tree_verdict in
+ *  docker/lib/license-flags.jq. */
+function treeVerdict(tree: SpdxTree, outbound: string, rules: CompatRules): ConflictResult {
+  if (typeof tree === "string") return termVerdict(tree, outbound, rules);
+  const vs = tree.a.map((child) => treeVerdict(child, outbound, rules));
+  return tree.op === "and"
+    ? vs.reduce((worst, v) => (CONFLICT_RANK[v.verdict] > CONFLICT_RANK[worst.verdict] ? v : worst))
+    : vs.reduce((best, v) => (CONFLICT_RANK[v.verdict] < CONFLICT_RANK[best.verdict] ? v : best));
+}
+
 /** Verdict for one license string, which may be an SPDX expression. `null`
  *  when nothing parseable came out of it. */
 export function expressionVerdict(
@@ -353,7 +589,13 @@ export function expressionVerdict(
   rules: CompatRules,
 ): ConflictResult | null {
   const groups = parseLicenseExpression(s);
-  if (groups.length === 0) return null;
+  if (groups.length === 0) {
+    // Too large to expand (see parseSpdxExpression): evaluate the tree with the
+    // same rules, AND the worst of its operands and OR the best. On a total
+    // order that gives the same verdict as the expanded form.
+    const tree = /[()]/.test(s ?? "") ? parseSpdxTree(s) : null;
+    return tree === null ? null : treeVerdict(tree, outbound, rules);
+  }
   const perGroup = groups.map((terms) =>
     terms
       .map((t) => termVerdict(t, outbound, rules))
@@ -366,15 +608,36 @@ export function expressionVerdict(
   );
 }
 
-/** Verdict for a whole component. Several license entries are alternatives
- *  (the consumer may pick one), so the best verdict across them wins. */
+/** Verdict for a whole component. CycloneDX does not say how several
+ *  `licenses[]` entries combine, so the meaning comes from where they were read:
+ *  - a Debian package (`pkg:deb/`): the entries are the licenses of its
+ *    copyright file (os-licenses.sh), which name the licenses of different
+ *    files, so all of them apply and the worst verdict wins, the same rule as
+ *    AND. An entry that cannot be parsed counts as "unknown" rather than being
+ *    left out, so the rest cannot clear the package on their own.
+ *  - anything else: the entries are alternatives (a Maven POM listing several
+ *    licenses offers a choice), so the best verdict wins, the same rule as OR.
+ *  Mirrors `component_license_conflict` in docker/lib/license-flags.jq. */
 export function componentConflict(
   licenses: string[],
   outbound: string,
   rules: CompatRules,
+  purl?: string,
 ): ConflictResult {
   if (licenses.length === 0)
     return { verdict: "unknown", why: "The component declares no license." };
+  if (purl?.toLowerCase().startsWith("pkg:deb/"))
+    return licenses
+      .map(
+        (l): ConflictResult =>
+          expressionVerdict(l, outbound, rules) ?? {
+            verdict: "unknown",
+            why: `The license "${l}" could not be parsed as an SPDX expression.`,
+          },
+      )
+      .reduce((worst, v) =>
+        CONFLICT_RANK[v.verdict] > CONFLICT_RANK[worst.verdict] ? v : worst,
+      );
   const verdicts = licenses
     .map((l) => expressionVerdict(l, outbound, rules))
     .filter((v): v is ConflictResult => v !== null);
@@ -409,4 +672,23 @@ export function conflictGroups(components: ComponentItem[]): ConflictGroup[] {
     verdict,
     components: byVerdict.get(verdict)!,
   }));
+}
+
+export interface ConflictReasonGroup {
+  /** The shared reason, verbatim from the SBOM; "" when none was recorded. */
+  why: string;
+  components: ComponentItem[];
+}
+
+/** One verdict's components split by their recorded reason, in first-seen
+ *  order, so a reason shared by many rows is shown once above them. */
+export function conflictReasonGroups(components: ComponentItem[]): ConflictReasonGroup[] {
+  const byWhy = new Map<string, ComponentItem[]>();
+  for (const c of components) {
+    const why = (c.licenseConflictWhy ?? "").trim();
+    const list = byWhy.get(why) ?? [];
+    list.push(c);
+    byWhy.set(why, list);
+  }
+  return [...byWhy].map(([why, list]) => ({ why, components: list }));
 }

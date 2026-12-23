@@ -12,82 +12,137 @@ Firmware is a single file that packs and seals an operating system and dozens of
 
 1. Unpack the firmware (unblob, falling back to `unsquashfs`, `7z`, then `binwalk`) to extract the rootfs.
 2. Use `syft` to identify components installed by a package manager (opkg, dpkg, apk, rpm).
-   An image can carry more than one filesystem, and a tree sitting beside the rootfs rather
-   than inside it is cataloged too. Three kinds are recognized, each by the record of what is
-   installed in it rather than by its directory name: a container image store, identified by
-   the image index Docker keeps (the usual layout on a switch OS, where most of what runs is in
-   a container); a second filesystem carrying its own package database; and an interpreter's
-   installed library set, such as a Python `site-packages`. Set `FW_EXTRA_ROOTS=false` to read
-   only the rootfs. Components from a container store record the image they belong to in
-   `bomlens:container:image`, and the images themselves appear as `container`
-   components. A package installed by `dpkg` inside a container is identified by the
-   distribution the container runs, read from the `os-release` in its own layers, so that
-   the vulnerability step has something to match it against; those carry
-   `bomlens:purlSource`. An SPDX export keeps this: the images and the
-   distribution are packages there, and the membership is a `CONTAINS`
-   relationship.
-3. Use `cve-bin-tool` to find the versions and vulnerabilities of stripped static binaries (busybox, openssl, dropbear, and so on).
-4. Merge the two results into one SBOM, then run the same post-processing as a normal scan (licenses, CVEs, signing).
+   A container image store, a second filesystem with its own package database, and an interpreter's library set such as a Python `site-packages` are cataloged too ([how](../concepts/pipeline-by-input.md#extra-filesystems-in-an-image)). With `--binary-kb`, the knowledge base also reads the rest of the extraction ([details](../concepts/pipeline-by-input.md#binary-knowledge-base)). Set `FW_EXTRA_ROOTS=false` to read only the rootfs in both.
+3. Use the signature checkers of `cve-bin-tool` to identify stripped static binaries (busybox, openssl, dropbear, and so on) and give them a CPE.
+   This step needs no network: the data the checkers read, such as the SQLite release list, is in the image as of the image build, so a scan with no network or behind a proxy identifies the same binaries. A SQLite release made after the image was built is not in that list, so its version can be reported as the SQLite source ID (a date and a hash) instead of a release number.
+4. Merge the two results into one SBOM, then run the same post-processing as a normal scan (licenses, CVEs, signing). CVEs of components with no package PURL come from the NVD CPE index in the image (see [How CVEs are matched](#how-cves-are-matched)).
 
 ## Preparing the firmware image
 
 Firmware analysis needs a separate image that bundles the unpacking and binary-identification tools (unblob, cve-bin-tool, and so on). These are GPL-family tools, so they are kept out of the lightweight base image and split into an opt-in firmware image.
 
-```bash
-docker pull ghcr.io/sktelecom/bomlens-firmware:latest
-```
+On the CLI, the first `--firmware` scan pulls it, with the same release tag as the scanner image. A root filesystem with no package database uses this image only when it is already here; otherwise the scan prints the `docker pull` command to run.
 
-This image is the default, so adding `--firmware` pulls it without any extra setting. To use a different tag, set the environment variable `SBOM_FIRMWARE_IMAGE`.
+In the desktop app and the web UI, the firmware input shows a **Download now** button with the download size and the layer progress.
 
-In the web UI and the desktop app you do not have to run that command: the firmware input offers a Download now button with the download size, and shows how many layers are done while it runs. Without it the image is still pulled on the first firmware scan, so the only difference is whether the wait happens before the scan or inside it.
+To use a different tag or an internal mirror registry, set `SBOM_FIRMWARE_IMAGE`. It takes effect only as a real environment variable; the settings file `bomlens.settings.txt` that a double-clicked `.bat` reads does not support this key.
 
 ## Running it
 
-Firmware analysis needs the firmware image (above), whether you use the web UI or the CLI.
+### From the desktop app or the web UI
 
-### From the web UI
-
-Launch the web UI as usual — you do not need to point it at this image yourself. As long as the Docker engine is running, the base UI image launches this firmware image as a sibling container over the Docker socket, and the firmware upload tile appears automatically.
-
-```bash
-./scripts/scan-sbom.sh --ui
-#   Windows: just double-click sbom-ui.bat
-```
-
-Set `SBOM_FIRMWARE_IMAGE` only if you want a different tag or an internal mirror registry. It takes effect only as a real environment variable — the settings file `bomlens.settings.txt` that a double-clicked `.bat` reads does not support this key.
-
-```bash
-SBOM_FIRMWARE_IMAGE=<your-mirror>:<tag> ./scripts/scan-sbom.sh --ui
-```
-
-Enter a project name and version, choose the firmware upload tile, upload the file, and run. While the CVE database downloads on a first online run, the UI shows a download progress bar.
+Open the desktop app or the web UI (setup is in [First scan](../start/first-scan.md)). Enter a project name and version, choose the firmware upload tile, upload the file, and run.
 
 ### From the CLI
 
 Pass the firmware file you received to `--target` and add `--firmware`:
 
 ```bash
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware \
   --all --generate-only
 ```
 
-- Recognized extensions (`.bin`, `.img`, `.squashfs`, `.ubi`, `.ubifs`, `.trx`, `.chk`, `.fw`, `.rom`) are auto-detected even without `--firmware`, but being explicit is recommended.
+- Recognized extensions (`.bin`, `.img`, `.squashfs`, `.sqsh`, `.ubi`, `.ubifs`, `.trx`, `.chk`, `.fw`, `.rom`, `.dlf`, `.bix`) are auto-detected even without `--firmware`, but being explicit is recommended.
 - The outputs are the same three as a normal scan: the notice (`_NOTICE`), the SBOM (`_bom.json`), and the risk report (`_risk-report`).
+- A release folder can be passed as it is. When `--target` is a folder with no manifest or build file at its top level that directly holds one firmware image or one extracted root filesystem (for example `images/` with `rootfs/`, `install/`, a kernel and an image file), that image or root filesystem is scanned and the scan prints which one. A file counts as a firmware image by its firmware or filesystem signature, or by an extension used for firmware (`.bix`, `.trx`, `.chk`, `.dlf`, `.ubi`, `.ubifs`, `.squashfs`, `.sqsh`, `.rom`, `.fw`, `.jffs2`, `.cramfs`); a `.bin` or `.img` needs the signature. A folder with executables, shared libraries, `.asar`, `node_modules`, model weights or tokenizer files at its top level, or with more than 20 top-level files, is scanned as source, so an unpacked desktop app, a model snapshot or a build output staging folder keeps its source scan. When there are several, the scan stops and lists the `--target` for each. When the root filesystem it picked has no package database and the firmware image is not present, the warning also lists the larger files beside it (over 1 MiB, at most five) as `--target "<file>" --firmware` commands to try. `--as-source` scans the folder itself as source instead.
+- A root filesystem folder from the build can be passed instead of the firmware file. When the folder has no package database (apk, dpkg or rpm) and the firmware image is present, its binaries are identified the same way as after unpacking a firmware file, and the result and the version template are the same. Without the firmware image the scan reads the folder as a root filesystem and says which image to pull. `--firmware` with a folder does the same for any folder holding an unpacked image. The folder is copied for the scan and mounted read-only, so nothing in it is changed. A Yocto build directory is refused with `--firmware`, since the scan reads what the build recorded.
 
-## CVE matching, online and offline
+## Reading the results
 
-CVE matching for static binaries uses cve-bin-tool with its own vulnerability database. The firmware image ships in a hybrid arrangement, so the same image works both air-gapped and online.
+The output is the same NOTICE, SBOM and risk report as any other scan (see [What the reports mean](../concepts/reports-explained.md) and the [artifacts reference](../reference/artifacts.md) for the general shape), but a firmware SBOM has one thing worth knowing before you read it: some components carry no version at all. When a binary's version string did not survive the build, BomLens still records that the library is linked in — read from the ELF's SONAME and NEEDED entries, structure rather than a string match — and tags that component `bomlens:evidenceGrade = presence-only`. A missing version there is not a gap in the scan; it means the binary itself carries no version to read, and the component is real regardless. For a license obligation this is enough (the library is present whether or not anything says which release), but it means version-based CVE matching has nothing to key on for that component.
 
-- When the image is built with the database bundled, firmware scans match CVEs offline at scan time. This is the fast, air-gap-friendly path.
-- When the bundled database is absent but the network is reachable, cve-bin-tool downloads the database from NVD at runtime. The first run is slow; the web UI shows a download progress bar while it runs.
-- When neither a bundled database nor a network is available, the scan degrades to component-only identification (no CVEs) and logs the reason rather than silently dropping the CVE stage.
+The unpacker also reports how much of the image it could open, and BomLens records that beside the result. The totals go on the firmware component as `bomlens:firmware:*` properties (`input-bytes`, `recognized-regions`, `unknown-regions`, `unknown-bytes`, `unknown-top-level-percent`, `nested-unknown-regions`, `encrypted-regions`, `extraction-failed`, `extraction-failed-formats`, `missing-extractors`), and the risk report adds a "Firmware analysis scope" section when any part of the image went unopened. Read it as the scope of the scan: components inside a region that was not recognized, was encrypted, or needed an extraction tool the scanner image does not include are not in the SBOM, so a clean vulnerability table describes only what could be opened. The unrecognized share and byte count are measured at the top level of the image; unrecognized regions inside extracted content are counted apart. The section is written only for a scan BomLens ran itself, not for an SBOM you submit for review. Only totals are kept; the unpacker's full report is not written to the output folder.
 
-`CVE_BIN_TOOL_MODE` selects the behavior: `auto` (default; bundled database first, otherwise download if online), `offline`, `online`, or `components-only`.
+If the syft package-identification pass fails, the scan does not stop: syft's own error goes into the scan log, and the SBOM records which pass failed as `bomlens:pipeline-step-failed` (`firmware-packages` for the main rootfs; `firmware-extra-roots` for a secondary package source unpacking finds alongside it, such as a nested container image store or a filesystem with its own package database). A component count lower than expected is worth checking the scan log for this before assuming the firmware genuinely holds that few packages.
 
-The database is aggregated from several sources (NVD, PURL2CPE, and others), not from NVD alone. cve-bin-tool prints the notice "This product uses the NVD API but is not endorsed or certified by the NVD."
+## Upstream repository purl
 
-OSV (Open Source Vulnerabilities) advisories are not bundled, to keep the redistributed image free of share-alike data. The web UI offers an opt-in toggle, "Include OSV advisories," that fetches OSV from osv.dev for that single scan, so the data is downloaded directly on your machine rather than shipped in the image.
+A component read out of a binary or a firmware package database has no purl, a `pkg:generic` one, or a `pkg:opkg` one. None of these names a project, so a tool that looks components up by purl cannot identify it even when the name and version are right. A component read from a Yocto build's own records has the same gap. For firmware, root filesystem and binary scans, and for an SBOM read from a Yocto build's records (a Yocto build directory as `--target`, or its SPDX or manifests under `--analyze`), BomLens sets the purl of the project's upstream source repository at its release tag, for example `pkg:github/mirror/busybox@1_22_1`, `pkg:github/gregkh/linux@v3.10.18`, `pkg:sourceforge/boa@0.94.13` or `pkg:gnu/readline@5.2`.
+
+Only projects in a closed table whose repository and tag spelling were checked are converted, so a component not in it keeps the identifier it had. The version, the CPE and the evidence are not changed, so the CVEs found from them stay in the report. The new purl is marked `bomlens:purlSource = upstream-map`, and a purl it replaced is kept in `bomlens:originalPurl`. Set `ENRICH_UPSTREAM_PURL=false` to turn it off. The projects covered and the matching rules are in [Pipeline by input type](../concepts/pipeline-by-input.md#upstream-repository-purl).
+
+## Supplying the versions the scan could not read
+
+A component tagged `presence-only` has no version, so neither a CVE lookup nor a purl lookup can use it. Every firmware, root filesystem and binary scan lists those components on the console and writes them to `<Project>_<Version>_component-versions.template.csv` in the run's `<Project>_<Version>/` subfolder. Write the version shipped in the product after each name and pass the file back:
+
+```bash
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
+  --target "./device.bin" --firmware \
+  --component-versions device-fw_1.0.0/device-fw_1.0.0_component-versions.template.csv --generate-only
+```
+
+The file is CSV with the columns `name,version,reason`; the third column is optional, so a two-column `name,version` file is read as before. Lines starting with `#` and rows with neither a version nor a reason are skipped. The template can be filled in where it is: when the file passed is that template, the scan leaves it as you wrote it and only lists what is still missing. A filled version is marked `bomlens:versionSource = supplier-declared` and gets the upstream purl above. When the scan read a version from the delivered files, that version is kept and a warning shows both, because a source tree can hold several releases of one project and the binary shows which one shipped. A name the scan did not find is added as a component marked `bomlens:identifiedBy = supplier-declared`. A file over 256 KiB, a row that is not two or three fields, a name or version with characters outside letters, digits and `. _ + ~ -`, or one name given two versions is refused with the line number: the SBOM and the other files are written without the file's versions, and the scan exits 1. A component whose version reads `UNKNOWN` (a kernel module with no version in its metadata) counts as having none, so it is in the template. A component whose name holds other characters, such as a space, is listed on the console instead of in the template.
+
+When a component has no version to give, leave the version empty and write a reason instead. The reason is one of `own-code` (the manufacturer's own code), `not-open-source` (only the name matches an open source project) or `version-unknown` (open source, but the shipped version cannot be confirmed); case is ignored, and any other value, or one name given two different reasons, refuses the file with the line number. The component stays in the SBOM without a version and carries `bomlens:versionReason` with the reason. A row with both a version and a reason applies the version and ignores the reason with a warning, and a reason given for a component the scan read a version for, or for a name the scan did not find, is ignored with a warning. A `version-unknown` component is still listed in the security report under the components that could not be checked.
+
+```text
+name,version,reason
+busybox,1.36.1,
+libvendor,,own-code
+telnetd,,not-open-source
+libfoo,,version-unknown
+```
+
+The template has the header `name,version,reason` and comment lines that explain the three reasons, and it leaves out components that already carry a reason.
+
+## Identifying components with a binary knowledge base
+
+Signature checkers read a version out of a string the build left behind. A library linked into a program, or a daemon whose banner was compiled out, leaves none, so the component is missing from the SBOM or has no version. A binary knowledge base fills that gap from the other side: it is built from the release sources of the components you want to find, and a binary is matched against the string literals and the large constant tables those releases contain.
+
+It is opt-in and local. Nothing is downloaded and no database is shipped in the image; you build the base once from sources you trust and pass it to a scan.
+
+```bash
+# kb.csv: one line per release, component,version,path-to-tarball[,url[,purl]]. List every
+# release of a component: a version missing from the list comes back as the nearest release
+# that is there. The optional url is where the tarball was published, and the optional purl
+# (without a version, for example pkg:generic/busybox) goes on the component's result; the
+# merge keeps it only when no other pass gave the component a purl.
+python3 docker/lib/binarykb.py build --kb kb.csv --bg ./background-tarballs \
+  --release my-kb-2026-11 --out kb/kb.sqlite3
+
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
+  --target "./device.bin" --firmware --binary-kb ./kb --generate-only
+```
+
+When the sources do not fit on the disk at once, run `binarykb.py extract --cache DIR --jobs N --kb part.csv` on each part, delete its tarballs, and build with `--cache DIR`. Write the tarball field as `sha256:<hex>:<path>`: a file with another hash is not read, and once it is deleted the cache entry is used, so the same `kb.csv` serves both steps. The top of the file gives the forms of the background and reference lists. The names of the `--bg` directories or lists, not the order of the arguments, set the order of the background groups and are part of the input, so number them (`01.list`, `02.list`).
+
+Put the tarballs of packages you do not want reported in the `--bg` folder, above all the neighbours of what you scan (the C library, the shell utilities, the router's own daemons); a base without them reports components that merely share code with them. A component gets a `version` only when exactly one release in the base fits. Otherwise the candidates are listed, no vulnerability is matched, and the component goes into the component-versions template above. The build options, the detection thresholds and every field a result carries are in [Pipeline by input type](../concepts/pipeline-by-input.md#binary-knowledge-base).
+
+A review page turns the results into a queue to decide. It is one HTML file that loads nothing from the network:
+
+```bash
+python3 docker/lib/binary-kb-review.py device-fw_1.0.0/device-fw_1.0.0_bom.json --lang en > kb-review.html
+```
+
+The components that need a decision come first: no single release fits, the version may be newer than the base knows, or only constant tables matched. The ones whose evidence is clear are listed but folded. Each result shows its score, the files it was found in, the longest strings that matched and the hash of the evidence file. Press `1` to confirm, `2` to exclude, `3` to correct the version (both ask for a reason), `4` to decide later, `j` and `k` to move and `u` to undo. **Download decisions** writes the file below; what you decided stays in the browser while the tab is open.
+
+A person can record a decision about a result in a JSON file and pass it with `--kb-decisions`:
+
+```json
+[{"component": "busybox", "decision": "version", "version": "1.36.1",
+  "reason": "banner read in /bin/busybox", "reviewer": "name", "evidence_sha256": "<sha256 of the file>"}]
+```
+
+`exclude` drops the component, `version` replaces the version and `confirm` marks the result reviewed; each is recorded as `bomlens:review`. An entry without a reason is ignored. With `evidence_sha256` the entry applies only while the file the result was found in has that hash, so a file that changed goes back to review.
+
+Limits: a component the base does not contain is not found; a program that links only a small part of a library may keep too few strings and tables to reach the thresholds; and a vendor that applies a security fix without changing the version string looks like the old release, here as in every version-based check.
+
+## How CVEs are matched
+
+Trivy matches components by their package PURL, with a database it downloads at scan time as in any other scan. A component with no package PURL (none, `pkg:generic`, `pkg:opkg`, or a source repository PURL such as `pkg:github`) is matched by its CPE against the NVD CPE index built into the image (`cpe_match.sqlite`), and its CVEs go into the same security report. This match runs with `--security` in firmware, root filesystem and binary scans and for a Yocto SPDX 2.2 archive (`<image>.spdx.tar.zst`), once, after every step that adds CPEs. A component identified by name and version through BomLens's name list (`cpe-name-map.json`), OpenSSH or BusyBox for example, is matched as well as one the signature checkers gave a CPE. The details for a Yocto build, and the switches that turn the match off, are in [Pipeline by input type](../concepts/pipeline-by-input.md#cve-matching-by-cpe).
+
+The index is distilled from the NVD data when the image is built, so the match needs no network and no NVD API key, and its data is as recent as the image. A newer release brings a newer index.
+
+A component with no version, or with no package PURL and no CPE the index was asked about, is listed in the security report under "Components that could not be checked" (`UncheckedComponents` in `_security.json`). A short vulnerability table therefore covers only the components that were checked.
+
+The scan prints "This product uses NVD data but is not endorsed or certified by the NVD.", and the image carries the data attribution in `/opt/cve-bin-tool-home/CVE-DATA-NOTICE.txt`. OSV (Open Source Vulnerabilities) advisories are not bundled, to keep share-alike data out of the redistributed image.
+
+A kernel image's banner (`Linux version ...`) counts only when it names the compiler that built the kernel; a boot log quoted in a document has no such part. When a kernel image's banner names the running release and modules of that release are present, a module built for another release with no `lib/modules` directory of its own is listed as `linux_kernel` with `bomlens:kernelMatch=other-build` and is not matched. Without a kernel image, or when the banner and the modules disagree, every release is matched. A release that only modules name carries `bomlens:kernelInferredFrom=module`. `FW_KERNEL_MAX_VERSIONS` (default 2) caps the releases reported.
+
+A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem and no other kind of evidence beside it (an error message, a configuration name, the engine's symbols), carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
+
+Language runtimes are read from the files that state their release: the Java `release` file, Python's `patchlevel.h` or build string, `node_version.h`, Perl's library directory and `php_version.h`. The packages a wheel or package carries under `_vendor` are read from its `vendor.txt`, or else from their dist-info metadata or version constants.
 
 ## License note
 
@@ -102,4 +157,4 @@ The firmware image contains GPL tools (cve-bin-tool, sasquatch, and some extract
 
 ---
 
-> **Related**: [Getting started](../start/first-scan.md) | [Scenarios guide](../guides/by-input.md) | [CLI reference](../reference/cli.md) | [Notice and security guide](../guides/reports.md)
+> **Related**: [First scan](../start/first-scan.md) | [Scenarios guide](../guides/by-input.md) | [CLI reference](../reference/cli.md) | [Notice and security guide](../guides/reports.md) | [Linux device SBOM](linux-device.md)

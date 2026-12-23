@@ -27,7 +27,7 @@ Source scanning is a two-stage design that routes to per-language official cdxge
 
 ```bash
 # img_for_lang() example — add a new language entry
-newlang) echo "ghcr.io/cyclonedx/cdxgen-debian-newlang:$CDXGEN_TAG" ;;
+newlang) echo "${p}cdxgen-debian-newlang:$CDXGEN_TAG" ;;
 ```
 
 ### 2. Update build-prep.sh if dependency preparation is needed
@@ -77,7 +77,7 @@ Submit a PR following the [contributing guide](https://github.com/sktelecom/boml
 
 ## Example: adding Kotlin support
 
-Kotlin uses the Gradle build system and runs on the JVM, so it reuses the `java` branch of `detect_lang()` (which detects `*.gradle.kts`) and the `cdxgen-temurin-java21` image as is.
+Kotlin uses the Gradle build system and runs on the JVM, so it reuses the `java` branch of `detect_lang()` (which detects `*.gradle.kts`) and the Java image choice as is (by `jvmToolchain(N)` and the wrapper version, see [Java (Gradle)](../reference/ecosystems.md#java-gradle)).
 
 ### How to generate a Gradle lock file
 
@@ -118,7 +118,7 @@ Confirm every item before submitting a PR that adds a new language.
 
 - [ ] Detection rules and image routing are added to `docker/lib/source-detect.sh`.
 - [ ] If transitive dependency preparation is needed, it is reflected in `docker/lib/build-prep.sh`.
-- [ ] An example project exists under `examples/{언어}/`.
+- [ ] An example project exists under `examples/{language}/`.
 - [ ] The example project includes a lock file.
 - [ ] A test block is added to `tests/test-scan.sh` (or a standalone `tests/test-<name>.sh` if the case doesn't fit the source-scan pattern).
 - [ ] The full `./tests/test-scan.sh` run passes.

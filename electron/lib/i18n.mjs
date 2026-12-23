@@ -40,11 +40,6 @@ const MAIN = {
     network: "프로젝트를 처음 스캔할 때 언어별 이미지(0.6~1.7GB)를 한 번 더 내려받습니다...",
     // 화면에는 "다시 시도" 버튼이 있다. 문구가 "앱을 다시 실행"이라고 하면 서로 어긋난다.
     pullFailed: "이미지 다운로드에 실패했습니다. 아래 안내를 확인한 뒤 다시 시도를 눌러 주세요.",
-    // non-TTY docker pull에는 바이트/퍼센트가 없어 레이어 개수로만 셀 수 있다(pullprogress.mjs).
-    pullProgress: (complete, total, secs) =>
-      total === 0
-        ? `레지스트리에 접속하는 중... (${secs}초 경과)`
-        : `이미지 레이어 내려받는 중: ${total}개 중 ${complete}개 완료 (${secs}초 경과)`,
     // 이미지가 이미 있어도 조용히 최신 여부를 확인하다가 실제로 새 버전을 받기 시작했을 때만 뜬다.
     updateFound: "새 버전의 스캐너 이미지를 내려받는 중입니다...",
     cleanedOrphans: (n) => `이전 실행에서 남은 컨테이너 ${n}개를 정리했습니다.`,
@@ -57,6 +52,8 @@ const MAIN = {
       if (code === "run-failed")
         return `Docker가 스캐너 컨테이너를 시작하지 못했습니다.${detail ? ` 원인: ${detail}` : ""}`;
       if (code === "exited-early") return "스캐너 컨테이너가 기동 도중 종료되었습니다.";
+      if (code === "extra-ca-invalid")
+        return `SBOM_EXTRA_CA_CERTS가 가리키는 파일을 읽을 수 없거나, PEM 인증서(-----BEGIN CERTIFICATE-----)가 없거나, 경로에 쉼표나 큰따옴표가 있습니다: ${detail}. 프록시의 CA 번들(PEM)을 지정하거나 이 변수를 지우세요.`;
       if (code === "not-ready")
         return `스캐너가 ${secs(detail)}초 안에 준비되지 않았습니다. 다시 시도를 눌러 주세요.`;
       return String(code);
@@ -68,6 +65,13 @@ const MAIN = {
     updateDownload: "다운로드 페이지 열기",
     updateLater: "나중에",
     scanMountChooseTitle: "스캔할 폴더 선택",
+    scanMountLimitTitle: "추가할 수 있는 폴더 수를 넘었습니다",
+    scanMountLimit: (max, dropped, added) =>
+      (added > 0 ? `폴더 ${added}개를 추가했습니다. ` : "") +
+      `스캔 폴더는 최대 ${max}개까지 추가할 수 있어서 ${dropped}개는 추가하지 못했습니다. ` +
+      "더 이상 쓰지 않는 폴더를 목록에서 제거한 뒤 다시 추가하세요.",
+    helpMenu: "도움말",
+    reportProblem: "문제 신고",
   },
   "zh-TW": {
     dockerChecking: "正在確認 Docker 狀態…",
@@ -76,11 +80,6 @@ const MAIN = {
     network: "初次掃描專案時，會再下載一次語言專用映像檔（0.6-1.7 GB）…",
     // 畫面上的按鈕是「重試」，文案若寫成「重新啟動應用程式」就會對不上。
     pullFailed: "映像檔下載失敗。請先看下方的說明，然後按「重試」。",
-    // non-TTY 的 docker pull 沒有位元組與百分比，只能數圖層（pullprogress.mjs）。
-    pullProgress: (complete, total, secs) =>
-      total === 0
-        ? `正在連線到登錄伺服器…（已經過 ${secs} 秒）`
-        : `正在下載映像檔圖層：${total} 個中已完成 ${complete} 個（已經過 ${secs} 秒）`,
     // 映像檔已存在時只會靜靜確認是否為最新，真的開始下載新版本才顯示。
     updateFound: "正在下載新版的掃描器映像檔…",
     cleanedOrphans: (n) => `已清理前次執行殘留的 ${n} 個容器。`,
@@ -93,6 +92,8 @@ const MAIN = {
       if (code === "run-failed")
         return `Docker 無法啟動掃描器容器。${detail ? ` 原因：${detail}` : ""}`;
       if (code === "exited-early") return "掃描器容器在啟動過程中結束了。";
+      if (code === "extra-ca-invalid")
+        return `SBOM_EXTRA_CA_CERTS 指定的檔案無法讀取、不含 PEM 憑證（-----BEGIN CERTIFICATE-----），或路徑中有逗號或雙引號：${detail}。請指向代理伺服器的 CA 憑證組合檔（PEM），或取消設定這個變數。`;
       if (code === "not-ready")
         return `掃描器在 ${secs(detail)} 秒內沒有完成啟動。請按「重試」。`;
       return String(code);
@@ -104,6 +105,13 @@ const MAIN = {
     updateDownload: "開啟下載頁面",
     updateLater: "稍後再說",
     scanMountChooseTitle: "選擇要掃描的資料夾",
+    scanMountLimitTitle: "已達資料夾數量上限",
+    scanMountLimit: (max, dropped, added) =>
+      (added > 0 ? `已新增 ${added} 個資料夾。` : "") +
+      `最多只能新增 ${max} 個掃描資料夾，因此有 ${dropped} 個沒有新增。` +
+      "請先從清單移除不再使用的資料夾，再重新新增。",
+    helpMenu: "說明",
+    reportProblem: "回報問題",
   },
   en: {
     dockerChecking: "Checking Docker status...",
@@ -111,10 +119,6 @@ const MAIN = {
     image: (img) => `Image: ${img}`,
     network: "The first scan of a project also fetches a language image (0.6-1.7 GB)...",
     pullFailed: "Image download failed. Check the guidance below, then press Try again.",
-    pullProgress: (complete, total, secs) =>
-      total === 0
-        ? `Contacting the registry... (${secs}s elapsed)`
-        : `Downloading image layers: ${complete}/${total} done (${secs}s elapsed)`,
     updateFound: "Downloading a newer scanner image...",
     cleanedOrphans: (n) =>
       n === 1
@@ -127,6 +131,8 @@ const MAIN = {
       if (code === "run-failed")
         return `Docker could not start the scanner container.${detail ? ` Details: ${detail}` : ""}`;
       if (code === "exited-early") return "The scanner container stopped while starting up.";
+      if (code === "extra-ca-invalid")
+        return `SBOM_EXTRA_CA_CERTS names a file that cannot be read, holds no PEM certificate (-----BEGIN CERTIFICATE-----), or has a comma or double quote in its path: ${detail}. Point it at your proxy's CA bundle in PEM form, or unset it.`;
       if (code === "not-ready")
         return `The scanner did not finish starting within ${secs(detail)} seconds. Press Try again.`;
       return String(code);
@@ -138,6 +144,13 @@ const MAIN = {
     updateDownload: "Open download page",
     updateLater: "Later",
     scanMountChooseTitle: "Choose folders to scan",
+    scanMountLimitTitle: "Folder limit reached",
+    scanMountLimit: (max, dropped, added) =>
+      (added > 0 ? `${added} folder${added === 1 ? "" : "s"} added. ` : "") +
+      `At most ${max} scan folders can be added, so ${dropped} ${dropped === 1 ? "was" : "were"} not added. ` +
+      "Remove a folder you no longer use from the list, then add it again.",
+    helpMenu: "Help",
+    reportProblem: "Report a problem",
   },
 };
 

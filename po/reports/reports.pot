@@ -187,15 +187,6 @@ msgctxt "aiprofile.sum_g7"
 msgid "- G7 minimum elements: **%s / %s present** (of the automatically checkable), %s gap, %s need human review."
 msgstr ""
 
-#. [aiprofile.sum_lic]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-ai-profile.sh:233
-#, c-format
-msgctxt "aiprofile.sum_lic"
-msgid "- Licenses flagged for review: **%s** (%s behavioral-use, %s non-commercial)."
-msgstr ""
-
 #. [aiprofile.th_cluster]
 #: generate-ai-profile.sh:240
 msgctxt "aiprofile.th_cluster"
@@ -619,12 +610,6 @@ msgctxt "conformance.html_title"
 msgid "SBOM Conformance — %s"
 msgstr ""
 
-#. [conformance.kind]
-#: validate-sbom.sh:948
-msgctxt "conformance.kind"
-msgid "Conformance"
-msgstr ""
-
 #. [conformance.label.artifact_uri]
 #. Substituted by jq gsub(). The %x% placeholders are named, so order is
 #. free, but every one present here must appear in the translation. A bare
@@ -942,18 +927,6 @@ msgctxt "conformance.meta_format"
 msgid "Format"
 msgstr ""
 
-#. [conformance.meta_generated]
-#: validate-sbom.sh (jq)
-msgctxt "conformance.meta_generated"
-msgid "Generated"
-msgstr ""
-
-#. [conformance.meta_project]
-#: validate-sbom.sh (jq)
-msgctxt "conformance.meta_project"
-msgid "Project"
-msgstr ""
-
 #. [conformance.pill_failures]
 #: validate-sbom.sh:951
 msgctxt "conformance.pill_failures"
@@ -1172,18 +1145,6 @@ msgctxt "risk.deadline_policy"
 msgid "Per policy"
 msgstr ""
 
-#. [risk.h1_self]
-#: generate-risk-report.sh:238
-msgctxt "risk.h1_self"
-msgid "Open-source risk analysis report"
-msgstr ""
-
-#. [risk.h1_supplier]
-#: generate-risk-report.sh:236
-msgctxt "risk.h1_supplier"
-msgid "Supplier SBOM risk report"
-msgstr ""
-
 #. [risk.h2_conf]
 #: generate-risk-report.sh:242
 msgctxt "risk.h2_conf"
@@ -1352,40 +1313,10 @@ msgctxt "risk.md_lic_count"
 msgid "- Distinct licenses identified: %s (see \\`%s_NOTICE.{txt,html}\\` for details)"
 msgstr ""
 
-#. [risk.md_title_self]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-risk-report.sh:238
-#, c-format
-msgctxt "risk.md_title_self"
-msgid "Open-source risk analysis report — %s"
-msgstr ""
-
-#. [risk.md_title_supplier]
-#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
-#. so %s placeholders must stay in this exact order.
-#: generate-risk-report.sh:236
-#, c-format
-msgctxt "risk.md_title_supplier"
-msgid "Supplier SBOM risk report — %s"
-msgstr ""
-
 #. [risk.meta_format]
 #: generate-risk-report.sh:289
 msgctxt "risk.meta_format"
 msgid "Input format:"
-msgstr ""
-
-#. [risk.meta_generated]
-#: generate-risk-report.sh:289
-msgctxt "risk.meta_generated"
-msgid "Generated:"
-msgstr ""
-
-#. [risk.meta_project]
-#: generate-risk-report.sh:289
-msgctxt "risk.meta_project"
-msgid "Project:"
 msgstr ""
 
 #. [risk.next1_bold]
@@ -1469,4 +1400,13 @@ msgstr ""
 #: generate-risk-report.sh:257
 msgctxt "risk.vuln_none_md"
 msgid "_No known vulnerabilities, or no security artifact was produced._"
+msgstr ""
+
+#. [aiprofile.sum_lic]
+#. Consumed by printf via tfmt(). bash printf has NO positional parameters,
+#. so %s placeholders must stay in this exact order.
+#: generate-ai-profile.sh:242
+#, c-format
+msgctxt "aiprofile.sum_lic"
+msgid "- Licenses flagged for review: **%s** (%s behavioral-use, %s non-commercial, %s no-derivatives, %s proprietary)."
 msgstr ""

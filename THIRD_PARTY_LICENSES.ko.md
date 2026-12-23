@@ -10,7 +10,7 @@ BomLens(Apache-2.0)는 자체 코드를 셸 스크립트로 두고, SBOM 생성�
 - 다만 도구 바이너리를 이미지로 재배포하므로, 라이선스 전문과 (GPL 도구의) 대응 소스 접근 경로를 제공합니다. SPDX 라이선스 전문(Apache-2.0, MIT, GPL-2.0, GPL-3.0 등)은 이미지 안 `/usr/local/lib/sbom/licenses/`에 동봉되며, 각 도구의 소스는 아래 표의 Source URL에서 받습니다.
 - BomLens 자신의 이용 조건도 배포물에 함께 나갑니다. 이미지에서는 `/usr/local/lib/sbom/notices/`에 `LICENSE`와 `NOTICE`, 이 문서가 들어 있고, 릴리스 번들에서는 압축을 풀면 최상위에, 데스크톱 설치본에서는 앱 리소스 폴더에 있습니다. 이미지나 번들을 다시 배포하실 때 이 파일들을 함께 전달하시면 Apache-2.0 §4의 요구가 충족됩니다.
 - AGPL 라이선스 도구는 포함하지 않습니다. 따라서 웹 UI(`--ui`)를 써도 AGPL §13 네트워크 조항은 트리거되지 않습니다.
-- GPL 라이선스 분석 도구는 별도 opt-in 이미지(`bomlens-firmware`)에만 들어갑니다. 기본 이미지(`bomlens`)와 다른 opt-in 이미지(`bomlens-aibom`, `bomlens-deep-cve`)에 BomLens가 설치하는 도구는 permissive 라이선스입니다.
+- GPL 라이선스 분석 도구는 별도 opt-in 이미지(`bomlens-firmware`)에만 들어갑니다. 기본 이미지(`bomlens`)와 opt-in 이미지 `bomlens-aibom`, `bomlens-deep-cve`에 BomLens가 설치하는 도구는 permissive 라이선스입니다. opt-in 이미지 `bomlens-deep-license`에는 LGPL 구성요소(linux/amd64의 7-Zip, intbitset, chardet)가 더 들어가며, 그 소스는 이미지 안에 있습니다. [해당 절](#deep-license-이미지-ghcriosktelecombomlens-deep-license-lgpl-포함-opt-in)을 보세요.
 - 기본 이미지를 포함한 모든 이미지는 `python:3.12-slim` 위에 빌드되므로, GPL과 LGPL을 비롯한 여러 라이선스의 Debian 시스템 패키지도 함께 들어 있습니다. 리눅스 기반 이미지라면 어디나 해당하는 성질이고 GPL이 없는 베이스 이미지는 없습니다. 무엇이 들어 있고 소스는 어디서 받는지는 아래 [모든 이미지의 Debian 패키지](#모든-이미지의-debian-패키지)를 보세요.
 
 ## 기본 이미지 — `ghcr.io/sktelecom/bomlens` (BomLens가 설치하는 도구, Debian 베이스는 아래 참조)
@@ -22,25 +22,52 @@ BomLens(Apache-2.0)는 자체 코드를 셸 스크립트로 두고, SBOM 생성�
 | Trivy | 보안 취약점 스캔 | Apache-2.0 | https://github.com/aquasecurity/trivy |
 | trivy-db | 취약점 DB | Apache-2.0 | https://github.com/aquasecurity/trivy-db |
 | cosign | SBOM 서명 | Apache-2.0 | https://github.com/sigstore/cosign |
-| scancode-toolkit | 정밀 라이선스 검출. 빌드 시 opt-in(`SBOM_DEEP_LICENSE=true`)이며 기본값 `false`로 빌드되는 **발행 이미지에는 들어 있지 않습니다** | Apache-2.0 (데이터셋 일부 CC-BY-4.0 등) | https://github.com/aboutcode-org/scancode-toolkit |
+| govulncheck | Go 보안 권고의 도달성 판정(`--reachability`). `golang.org/x/vuln`으로 빌드한 정적 실행 파일 하나이며 Go 표준 라이브러리가 함께 컴파일되어 있다. Go 취약점 데이터베이스(vuln.go.dev, CC-BY-4.0)는 온라인으로 읽고 이미지에 넣지 않는다 | BSD-3-Clause | https://go.googlesource.com/vuln |
+| scancode-toolkit | 정밀 라이선스 검출. 이 이미지에는 없고 opt-in 이미지 `bomlens-deep-license`에만 들어갑니다. 아래 참조 | Apache-2.0 AND CC-BY-4.0 | https://github.com/aboutcode-org/scancode-toolkit |
 | scanoss (scanoss.py) | vendored 오픈소스 식별(기본 포함, 끄려면 `SBOM_SCANOSS=false`) | MIT (동봉 데이터셋 `osadl-copyleft.json`은 CC-BY-4.0) | https://github.com/scanoss/scanoss.py |
 | owasp-aibom-generator | AI 모델 SBOM 생성(opt-in `SBOM_AIBOM`, 별도 이미지 `bomlens-aibom`; HuggingFace API 호출) | Apache-2.0 | https://github.com/GenAI-Security-Project/aibom-generator |
 | jq | SBOM 가공(헬퍼) | MIT (일부 컴포넌트 BSD/ICU/Lucent) | https://github.com/jqlang/jq |
+| Conan | C/C++ 소스 스캔에서 Conan 의존성 그래프 해석(`conan graph info`, recipe만 읽음. `/opt/conan`의 별도 환경에 설치, 아래 참조) | MIT | https://github.com/conan-io/conan |
 
 > 데이터: NVD(취약점 출처)는 public domain이며 "NIST/NVD" 출처 표시가 요구됩니다.
 
+### Conan과 함께 설치되는 파이썬 패키지
+
+Conan과 그 의존성은 이미지를 빌드할 때 `docker/conan-requirements.txt`를 기준으로 `/opt/conan`의 별도 가상 환경에 설치됩니다. 이 파일은 모든 버전을 파일 해시와 함께 고정하므로 아래 표가 이미지에 들어 있는 그대로입니다. 각 패키지의 라이선스 원문은 이미지 안 `/opt/conan/lib/python3.12/site-packages/`의 `*.dist-info/` 디렉터리에 남아 있고, SPDX 원문은 `/usr/local/lib/sbom/licenses/`에도 있습니다.
+
+| 패키지 | 버전 | 라이선스 (SPDX) | Source |
+|--------|------|------------------|--------|
+| conan | 2.34.0 | MIT | https://github.com/conan-io/conan |
+| certifi | 2026.11.20 | MPL-2.0 (수정 없이 소스 형태로 포함) | https://github.com/certifi/python-certifi |
+| charset-normalizer | 3.5.3 | MIT | https://github.com/jawah/charset_normalizer |
+| colorama | 0.4.6 | BSD-3-Clause | https://github.com/tartley/colorama |
+| distro | 1.9.0 | Apache-2.0 | https://github.com/python-distro/distro |
+| fasteners | 0.20 | Apache-2.0 | https://github.com/harlowja/fasteners |
+| idna | 3.20 | BSD-3-Clause | https://github.com/kjd/idna |
+| Jinja2 | 3.1.6 | BSD-3-Clause | https://github.com/pallets/jinja |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe |
+| patch-ng | 1.19.1 | MIT | https://github.com/conan-io/python-patch-ng |
+| PyYAML | 6.0.4 | MIT | https://github.com/yaml/pyyaml |
+| requests | 2.34.2 | Apache-2.0 | https://github.com/psf/requests |
+| truststore | 0.10.5 | MIT | https://github.com/sethmlarson/truststore |
+| urllib3 | 2.8.0 | MIT | https://github.com/urllib3/urllib3 |
+| pip (이 환경 자체의 설치 도구) | 25.0.1 (베이스 이미지 Python에 포함된 판) | MIT | https://github.com/pypa/pip |
+
 ### 동봉된 데이터 스냅샷
 
-두 가지 데이터를 이미지 빌드 시점에 한 번 받아 기본 이미지 안에 함께 넣습니다. 이 데이터를 읽는 검사가 스캔 시점에 네트워크 없이 동작해야 하기 때문입니다. 데이터를 받아 오는 빌드 스크립트는 빌드가 끝나면 이미지에서 지워지므로, 출처는 이 문서에 남깁니다.
+세 가지 데이터를 이미지 빌드 시점에 한 번 받아 기본 이미지 안에 함께 넣습니다. 이 데이터를 읽는 검사가 스캔 시점에 네트워크 없이 동작해야 하기 때문입니다. 데이터를 받아 오는 빌드 스크립트는 빌드가 끝나면 이미지에서 지워지므로, 출처는 이 문서에 남깁니다.
 
 | 데이터 | 이미지 내 경로 | 출처 | 라이선스 |
 |--------|---------------|------|----------|
 | 지원 종료 날짜 | `/usr/local/lib/sbom/eol-data.json`, `eol-purl-map.json` | [endoflife.date](https://endoflife.date)의 공개 API | MIT |
 | 악성 패키지 권고문 | `/usr/local/lib/sbom/malicious-index.json` | OSV 벌크 아카이브(`osv-vulnerabilities.storage.googleapis.com`). 그 안의 `MAL-` 레코드는 OpenSSF Package Analysis 프로젝트가 [ossf/malicious-packages](https://github.com/ossf/malicious-packages)에 발행합니다 | Apache-2.0 (원 권고문 저장소) |
+| Go 취약점 보고서 | `/usr/local/lib/sbom/go-vulndb.zip` | Go 보안 팀(Google)이 관리하는 Go 취약점 데이터베이스 [vuln.go.dev](https://vuln.go.dev)의 오프라인 내보내기 파일(`vulndb.zip`) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) ([이용 조건](https://go.dev/security/vuln/database#license)) |
 
-두 데이터 모두 원본을 그대로 복제하지 않습니다. 검사가 실제로 읽는 부분만 남깁니다. 제품별 지원 종료 날짜, 또는 PURL과 그에 대응하는 권고문 식별자입니다. 스냅샷 날짜는 동봉 파일과 검사가 표시한 각 컴포넌트에 함께 기록됩니다(`bomlens:eol:source`, `bomlens:malicious:source`). 두 프로젝트 모두 BomLens를 보증하거나 인증하지 않으며, 동봉 데이터는 있는 그대로 제공됩니다.
+Go 취약점 데이터베이스 내보내기 파일은 발행된 그대로 고치지 않고 넣으며, 데이터베이스의 수정 날짜는 `index/db.json`에 들어 있습니다. 보안 보고서는 이 데이터베이스를 읽었을 때 그 이름과 날짜를 적습니다. 이 스냅샷이 `BOMLENS_GO_VULNDB_MAX_AGE_DAYS`일보다 오래됐고 오프라인 스캔이 아니면, 스캔이 최신 내보내기 파일을 임시 폴더에 내려받아 대신 읽습니다.
 
-펌웨어 이미지의 CPE 대응 인덱스는 이 둘이 아니라 NVD에서 온 것으로, 출처 표시와 고지는 해당 이미지 안에 `CVE-DATA-NOTICE.txt`로 함께 들어갑니다.
+나머지 두 데이터는 원본을 그대로 복제하지 않습니다. 검사가 실제로 읽는 부분만 남깁니다. 제품별 지원 종료 날짜, 또는 PURL과 그에 대응하는 권고문 식별자입니다. 스냅샷 날짜는 동봉 파일과 검사가 표시한 각 컴포넌트에 함께 기록됩니다(`bomlens:eol:source`, `bomlens:malicious:source`). 세 프로젝트 모두 BomLens를 보증하거나 인증하지 않으며, 동봉 데이터는 있는 그대로 제공됩니다.
+
+CPE 대응 인덱스(`/opt/cve-bin-tool-home/cpe_match.sqlite`, 기본 이미지와 그 이미지에서 만든 이미지에 들어 있음)는 이 셋이 아니라 NVD에서 온 것으로, 출처 표시와 고지는 그 옆에 `CVE-DATA-NOTICE.txt`로 함께 들어갑니다.
 
 ### 웹 UI npm 패키지
 
@@ -48,18 +75,22 @@ BomLens(Apache-2.0)는 자체 코드를 셸 스크립트로 두고, SBOM 생성�
 
 정본은 빌드 시 생성되는 `third-party-licenses.txt`입니다. 번들에 실제로 들어간 패키지만 골라 각 패키지의 라이선스 전문을 그대로 담으며, 웹 UI에서 `/third-party-licenses.txt`로 열 수 있고 이미지 안에서는 `/usr/local/lib/sbom-web/dist/third-party-licenses.txt`에 있습니다. `package.json`의 선언 목록이 아니라 번들 그래프에서 뽑는 이유는 두 목록이 다르기 때문입니다. 선언된 의존성 중 tailwindcss나 typescript처럼 빌드에만 쓰이는 것은 배포물에 들어가지 않고, 반대로 선언되어 설치까지 되었지만 아무 곳에서도 가져다 쓰지 않아 번들에서 빠지는 것도 있습니다.
 
-아래는 현재 번들에 들어가는 23개 패키지입니다. 모두 permissive이며 copyleft는 없습니다.
+아래는 현재 번들에 들어가는 27개 패키지입니다. 모두 permissive이며 copyleft는 없습니다.
 
 | 패키지 | 용도 | 라이선스 (SPDX) |
 |--------|------|------------------|
 | react, react-dom, scheduler | UI 렌더링 | MIT |
+| @primer/react, @primer/primitives | Primer 컴포넌트와 디자인 토큰(테마, 크기, 글자) | MIT |
 | @radix-ui/react-label, react-progress, react-slot, react-primitive, react-context, react-compose-refs | 접근성 있는 기본 컴포넌트 | MIT |
 | cytoscape, cytoscape-dagre, dagre, graphlib, lodash | 의존성 그래프 시각화와 배치 | MIT |
 | i18next, react-i18next, i18next-browser-languagedetector | 한국어·영어·중국어(번체) 전환 | MIT |
 | class-variance-authority | 컴포넌트 변형 정의 | Apache-2.0 |
 | clsx, tailwind-merge | 클래스 이름 결합 | MIT |
 | lucide-react | 아이콘 | ISC |
+| highlight.js | 소스 보기 화면의 구문 강조(문법 정의는 필요할 때 불러옴) | BSD-3-Clause |
 | @fontsource/inter, @fontsource/jetbrains-mono, @fontsource/noto-sans-tc, pretendard | 글꼴(아래 절 참고) | OFL-1.1 |
+
+`@primer/octicons-react`(아이콘, MIT)도 함께 선언했습니다. `@primer/react`를 설치하면 다음 패키지가 따라 들어옵니다. MIT 라이선스인 @primer/behaviors, @primer/live-region-element, @github/relative-time-element, @github/mini-throttle, @tanstack/react-virtual, @tanstack/virtual-core, color2k, deepmerge, history, hsluv, lodash.isempty, lodash.isobject, react-intersection-observer, react-is가 있고, BSD-3-Clause인 @lit-labs/react, @lit-labs/ssr-dom-shim, @oddbird/popover-polyfill, W3C 라이선스인 focus-visible이 있습니다. 이 패키지들은 화면에서 해당 컴포넌트를 쓰기 시작할 때 생성 파일에 나타납니다. @primer/react, @primer/live-region-element, @lit-labs/ssr-dom-shim은 패키지 안에 라이선스 파일이 없어서, Pretendard처럼 전문을 이 저장소의 `docker/web/frontend/licenses/`에 두었습니다.
 
 목록이 낡지 않도록 `npm run notices:check`가 생성 파일을 검사합니다. 라이선스를 선언하지 않은 패키지, 전문을 찾지 못한 패키지, copyleft 라이선스가 하나라도 있으면 CI가 실패합니다.
 
@@ -158,9 +189,66 @@ Windows 배포물이 담겨 오는 컨테이너 형식용 7z, 그다음 binwalk�
 
 | 도구 | 핀 버전 (ARG) | 용도 | 라이선스 (SPDX) | Copyleft | Source |
 |------|------|------|------------------|----------|--------|
-| grype | v0.112.0 (`GRYPE_VERSION`) | CPE 기반 NVD CVE 매칭 | Apache-2.0 | permissive | https://github.com/anchore/grype |
+| grype | v0.120.1 (`GRYPE_VERSION`) | CPE 기반 NVD CVE 매칭 | Apache-2.0 | permissive | https://github.com/anchore/grype |
 
-> 데이터: 빌드 시 이미지에 굽는 grype 취약점 DB는 Anchore가 공개 취약점 출처를 모아 만든 것입니다 — NVD(public domain), GitHub Security Advisories(CC-BY-4.0), 배포판 보안 DB(각 배포판 조건). DB는 `GRYPE_DB_AUTO_UPDATE=false`로 고정되어 스캔 중 네트워크를 쓰지 않습니다.
+> 데이터: 빌드 시 이미지에 굽는 grype 취약점 DB는 Anchore가 공개 취약점 출처를 모아 만든 것입니다 — NVD(public domain), GitHub Security Advisories(CC-BY-4.0), 배포판 보안 DB(각 배포판 조건). 자동 갱신은 꺼져 있습니다(`GRYPE_DB_AUTO_UPDATE=false`). 이미지에 든 DB가 `BOMLENS_GRYPE_DB_MAX_AGE_DAYS`일보다 오래됐고 오프라인 스캔이 아닐 때만 스캔 중에 새 DB를 내려받습니다.
+
+## deep-license 이미지: `ghcr.io/sktelecom/bomlens-deep-license` (LGPL 포함, opt-in)
+
+`--deep-license`용 별도 opt-in 이미지입니다. 프로젝트 자체 파일에서 라이선스와 저작권 표기를 읽는 scancode-toolkit을 더합니다. scancode와 필요한 네이티브 라이브러리가 커서 기본 이미지에서 분리했습니다.
+빌드: `docker build --build-arg SBOM_DEEP_LICENSE=true -t bomlens-deep-license ./docker`.
+
+아래 버전은 `docker/Dockerfile`의 빌드 ARG 기본값과 일치합니다(고정, ARG로 바꿀 수 있음).
+
+| 도구 | 고정 버전 (ARG) | 용도 | 라이선스 (SPDX) | Copyleft | Source |
+|------|------|------|------------------|----------|--------|
+| scancode-toolkit | 32.5.0 (`SCANCODE_VERSION`) | 소스 파일의 라이선스와 저작권 검출 | Apache-2.0(코드) AND CC-BY-4.0(검출 데이터) | permissive | https://github.com/aboutcode-org/scancode-toolkit |
+| chardet | 6.0.0.post1 (`CHARDET_VERSION`) | 문자 인코딩 판별(scancode 의존성), 순수 파이썬 | LGPL-2.1-or-later | 약한 copyleft (LGPL) | https://github.com/chardet/chardet |
+| intbitset | 4.1.2 (`INTBITSET_VERSION`) | 컴파일된 정수 집합 확장 모듈(scancode 의존성) | LGPL-3.0-or-later | 약한 copyleft (LGPL) | https://github.com/inveniosoftware-contrib/intbitset |
+| extractcode-7z | 16.5.210531 (`EXTRACTCODE_7Z_VERSION`, linux/amd64) | scancode가 압축 파일을 풀 때 쓰는 미리 빌드된 7-Zip(p7zip 16.02) | Apache-2.0(패키지). 7-Zip은 LGPL-2.1-or-later이고, RAR 코드에는 unRAR 제한이 더 붙음 | 약한 copyleft (LGPL) | https://github.com/aboutcode-org/scancode-plugins |
+
+데이터: scancode의 라이선스와 저작권 검출 데이터는 CC-BY-4.0(https://creativecommons.org/licenses/by/4.0/legalcode)으로 수정 없이 동봉됩니다. Copyright (c) nexB Inc. and others. All rights reserved. ScanCode is a trademark of nexB Inc.
+
+### scancode-toolkit과 함께 설치되는 파이썬 패키지
+
+scancode-toolkit의 나머지 의존성은 이미지를 빌드할 때 pip이 정하므로 정확한 버전은 빌드에 따라 달라집니다. 아래 표는 작성 시점의 해석 결과입니다. 가지고 있는 이미지의 기록은 그 이미지의 패키지 목록과, 이미지에 첨부된 CycloneDX SBOM입니다.
+
+```bash
+docker run --rm --entrypoint python3 ghcr.io/sktelecom/bomlens-deep-license:latest -m pip list
+```
+
+각 패키지의 라이선스 원문은 이미지 안 `/usr/local/lib/python3.12/site-packages/`의 `*.dist-info/` 디렉터리에 그대로 남아 있습니다.
+
+| 라이선스 (SPDX) | 패키지 |
+|----------------|--------|
+| Apache-2.0 | commoncode, container-inspector, cyseq, extractcode, fasteners, ftfy, importlib-metadata, license-expression, parameter-expansion-patched, plugincode, pygmars, pymaven-patch, requests, saneyaml, spdx-tools, typecode |
+| Apache-2.0 OR BSD (Apache-2.0으로 사용) | cryptography, packaging, packvers |
+| Apache-2.0 AND BSD-3-Clause AND MIT | debian-inspector |
+| MIT | attrs, banal, beartype, beautifulsoup4, binaryornot, charset-normalizer, dparse2, fingerprints, html5lib, jaraco.functools, javaproperties, jsonstreams, more-itertools, normality, packageurl-python, pdfminer.six, pefile, pip-requirements-parser, pkginfo2, pluggy, pyparsing, PyYAML, six, soupsieve, toml, uritools, urllib3, urlpy, wcwidth, xmltodict, zipp |
+| MIT-0 | cffi |
+| BSD-2-Clause | boolean.py, Pygments |
+| BSD-3-Clause | click, colorama, dockerfile-parse, idna, Jinja2, lxml, MarkupSafe, multiregex, ply, pycparser, rdflib, semantic-version, webencodings |
+| BSD-3-Clause AND public domain | pyahocorasick |
+| PSF-2.0 | typing_extensions |
+| MPL-2.0 | certifi, publicsuffix2(MIT AND MPL-2.0). 둘 다 수정 없이 소스 형태로 들어 있음 |
+| GPL-3.0-or-later OR MIT (MIT로 사용) | gemfileparser2 |
+| Artistic-1.0-Perl OR GPL-2.0-or-later (Artistic-1.0-Perl로 사용) | text-unidecode |
+| LGPL | chardet, intbitset (위 표 참조) |
+
+linux/amd64에서는 scancode 플러그인 두 개가 미리 빌드된 네이티브 라이브러리를 더 담고 있으며, 각 패키지의 `licenses/` 디렉터리에 라이선스 파일이 있습니다. extractcode-libarchive(libarchive 3.5.1과 bzip2, expat, libb2, lz4, xz, zlib, zstd. BSD-2-Clause 등 permissive 조건이며 zstd는 BSD-3-Clause로 사용)와 typecode-libmagic(file 5.39의 libmagic과 zlib. BSD-2-Clause 등 permissive 조건)입니다. linux/arm64에서는 이 패키지들과 extractcode-7z에 바이너리가 들어 있지 않습니다.
+
+이 이미지는 기본 이미지에 Debian 패키지 libarchive13t64(BSD-2-Clause 등 permissive 조건), libxml2(MIT), libicu(Unicode-3.0)를 더합니다. 소스는 Debian 소스 패키지입니다. [모든 이미지의 Debian 패키지](#모든-이미지의-debian-패키지)를 보세요.
+
+### LGPL 구성요소와 그 소스
+
+7-Zip(linux/amd64), intbitset, chardet은 수정 없이 재배포됩니다. chardet은 파이썬 소스 형태로 들어 있습니다. 7-Zip 실행 파일은 별도 프로세스로 실행되고 intbitset은 실행 중에 불러오는 확장 모듈이므로, 어느 쪽이든 직접 빌드한 것으로 바꿀 수 있습니다. 라이선스 원문은 이미지 안 `/usr/local/lib/sbom/licenses/`에 있습니다.
+
+7-Zip과 intbitset의 소스는 이미지 안 `/usr/share/bomlens/sources/`에 있습니다.
+
+- `p7zip-16.02/`: p7zip 16.02 원본 소스, Homebrew p7zip 16.02 포뮬러(플러그인 자신의 `INSTALL_RECEIPT.json`이 가리키는 빌드)가 적용하는 Debian 보안 패치와 AES 패치, 빌드 절차를 적은 README.
+- `intbitset-4.1.2/`: 설치된 intbitset 버전의 PyPI 소스 배포본.
+
+각 파일은 이미지를 빌드할 때 고정된 sha256으로 확인하며, 설치된 7-Zip이나 intbitset의 버전이 동봉한 소스와 다르면 빌드가 실패합니다.
 
 ## Android SDK 이미지 — 사용자가 직접 빌드, 배포하지 않음
 
@@ -172,7 +260,7 @@ cdxgen은 Android SDK를 담은 이미지를 제공하지 않고 Android를 전�
 docker build --build-arg ANDROID_API=35 -t bomlens-android-sdk35 docker/android
 ```
 
-`scan-sbom.sh`는 프로젝트의 `compileSdk`를 찾고, 맞는 이미지가 없으면 위 명령을 안내합니다. 다른 곳에서 빌드한 이미지를 쓰려면 `ANDROID_IMAGE_PREFIX`로 지정합니다. 이 방침을 정하기 전인 v1.9.0까지 발행된 `ghcr.io/sktelecom/bomlens-android-sdk<API>` 이미지도 여기에 지정해 쓸 수 있습니다. 이미 나간 릴리스에서 스캔이 깨지지 않도록 그대로 두었을 뿐, 새로 올리지는 않습니다.
+`bomlens.sh`는 프로젝트의 `compileSdk`를 찾고, 맞는 이미지가 없으면 위 명령을 안내합니다. 다른 곳에서 빌드한 이미지를 쓰려면 `ANDROID_IMAGE_PREFIX`로 지정합니다. 이 방침을 정하기 전인 v1.9.0까지 발행된 `ghcr.io/sktelecom/bomlens-android-sdk<API>` 이미지도 여기에 지정해 쓸 수 있습니다. 이미 나간 릴리스에서 스캔이 깨지지 않도록 그대로 두었을 뿐, 새로 올리지는 않습니다.
 
 이 이미지에는 BomLens 코드가 들어 있지 않아 우리 Apache-2.0 허락의 대상이 아닙니다. 들어 있는 것은 다음과 같습니다.
 
@@ -197,6 +285,32 @@ SDK 각 구성요소의 `NOTICE.txt`는 이미지 안 `/opt/android-sdk/` 아래
 Chromium의 제3자 구성요소에는 FFmpeg를 비롯한 LGPL-2.1+ 코드가 있습니다. Electron은 FFmpeg를 정적 링크하지 않고 별도 공유 라이브러리(Windows `libffmpeg.dll`, macOS `libffmpeg.dylib`)로 배포하는데, 이것이 LGPL의 재링크 요건이 요구하는 형태입니다.
 
 BomLens 자신의 이용 조건도 설치본과 함께 나갑니다. `LICENSE`, `NOTICE`, 그리고 이 문서가 앱 리소스 폴더에 들어갑니다(`electron/electron-builder.yml`).
+
+## 웹 UI: 라이선스 의무 데이터
+
+웹 UI의 라이선스 화면은 주요 라이선스가 재배포자에게 요구하는 사항(고지 유지, 소스 공개, 동일 조건 배포)을 보여 줍니다. 이 목록은 choosealicense.com(`github/choosealicense.com`)이 MIT 라이선스로 공개한 라이선스 데이터의 `conditions` 필드에서 가져왔습니다. 문서 작성 보조이며 법률 자문이 아닙니다.
+
+```
+Copyright (c) GitHub, Inc. and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
 ## 모든 이미지의 Debian 패키지
 

@@ -43,10 +43,19 @@ const DOCS_BASE = (
  * switch is too far from the moment they decided to try it.
  */
 export function demoInstallUrl(language: string | undefined): string {
-  // Match the subtag, not a prefix: i18next reports "ko" or "ko-KR", and a
-  // bare startsWith would also claim unrelated codes such as "kor".
-  const korean = /^ko(-|$)/i.test(language ?? "");
-  return `${DOCS_BASE}/${korean ? "ko/" : ""}start/first-scan/`;
+  return `${DOCS_BASE}/${docsPrefix(language)}start/first-scan/`;
+}
+
+/**
+ * The docs URL prefix of a language. Match the subtag, not a prefix: i18next
+ * reports "ko" or "ko-KR", and a bare startsWith would also claim unrelated
+ * codes such as "kor". The Chinese pages exist only on a site this fork builds
+ * (VITE_DEMO_DOCS_BASE); upstream's site has none, so there it reads English.
+ */
+function docsPrefix(language: string | undefined): string {
+  if (/^ko(-|$)/i.test(language ?? "")) return "ko/";
+  if (/^zh(-|$)/i.test(language ?? "") && !DOCS_BASE.includes("sktelecom.github.io")) return "zh-TW/";
+  return "";
 }
 
 /**
@@ -57,11 +66,34 @@ export function demoInstallUrl(language: string | undefined): string {
  * than sending one of them to production.
  */
 export function docsUrl(language: string | undefined): string {
-  const korean = /^ko(-|$)/i.test(language ?? "");
-  return `${DOCS_BASE}/${korean ? "ko/" : ""}`;
+  return `${DOCS_BASE}/${docsPrefix(language)}`;
+}
+
+/** The guide to scanning on a company network (proxies, CA certificates,
+ *  package repositories that need a login), in the reader's language. */
+export function companyNetworkGuideUrl(language: string | undefined): string {
+  return `${docsUrl(language)}guides/company-network/`;
+}
+
+/** What changed in a version: its release page, or the list when the build
+ *  carries no version stamp. */
+export function releaseNotesUrl(version: string | undefined): string {
+  const base = "https://github.com/sktelecom/bomlens/releases";
+  // A pre-release stamp (1.2.3-dev) has no release page of its own.
+  return version && !version.includes("-") ? `${base}/tag/v${version.replace(/^v/, "")}` : base;
 }
 
 /** The public demo, for showing someone the tool without installing it. */
 export function demoUrl(): string {
   return `${DOCS_BASE}/demo/`;
+}
+
+/**
+ * What the primary action of the New scan form does in the demo. Running a
+ * scan is refused everywhere, but the model questionnaire ("ai-declare") runs
+ * in the browser and only needs a server for its last step, so it stays
+ * reachable: its button opens the questions.
+ */
+export function demoRunAction(source: string): "questions" | "disabled" {
+  return source === "ai-declare" ? "questions" : "disabled";
 }
