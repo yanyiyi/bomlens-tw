@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Traditional Chinese (`zh-TW`) joins English and Korean. The web UI carries a third language button and follows a Chinese browser locale on first visit; the human-facing conformance, AI-profile and risk reports render in Chinese with `--lang zh-TW` (`REPORT_LANG=zh-TW`), and the G7 / CISA registries and the AI risk knowledge base carry their Chinese labels alongside the existing ones. The SBOM and the JSON reports stay English, as they do for Korean. The translation was machine-drafted; the strings up to v1.11.8 were then reviewed by a native speaker, those added for v1.16.1 have not been yet. docs/chinese-style-guide.md records the terminology that review settled on.
 
+### Fixed
+
+- A monorepo whose top `package.json` only runs scripts is no longer reported as missing a lock file. When that file declares no dependency, the manifests in the folders below decide, each against the lock file beside it or above it.
+- A package is no longer flagged as malicious on the strength of an OSV advisory that has been withdrawn, for example fastapi 0.136.3 (MAL-2026-4750).
+
 ## [v1.16.1] - 2026-12-22
 
 ### Fixed

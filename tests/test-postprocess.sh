@@ -3775,12 +3775,24 @@ rm -rf "$PINDIR"; mkdir -p "$PINDIR"/{lockfile,exact,ranges,npm,nolock,java,empt
 printf 'flask==3.0.0\nnumpy==1.26.2\n# a comment\n' > "$PINDIR/exact/requirements.txt"
 printf 'flask>=3.0\nnumpy\n' > "$PINDIR/ranges/requirements.txt"
 printf '{}' > "$PINDIR/npm/package.json"; printf '{}' > "$PINDIR/npm/package-lock.json"
-printf '{}' > "$PINDIR/nolock/package.json"
+printf '{"dependencies":{"a":"^1"}}' > "$PINDIR/nolock/package.json"
+# A monorepo whose top package.json only runs scripts: the folders below decide.
+mkdir -p "$PINDIR"/mono/{Backend,Frontend/apps/admin,tests/fixture} "$PINDIR"/monogap/{a,b} "$PINDIR"/scripts "$PINDIR"/toolcfg/sub "$PINDIR"/badjson
+for d in mono monogap scripts toolcfg; do printf '{"private":true,"scripts":{"dev":"x"},"dependencies":{}}' > "$PINDIR/$d/package.json"; done
+printf '[project]\nname = "b"\ndependencies = [\n    "flask>=3",\n]\n' > "$PINDIR/mono/Backend/pyproject.toml"; : > "$PINDIR/mono/Backend/uv.lock"
+printf '{"devDependencies":{"nx":"^1"}}' > "$PINDIR/mono/Frontend/package.json"; : > "$PINDIR/mono/Frontend/pnpm-lock.yaml"
+printf '{"dependencies":{"a":"^1"}}' > "$PINDIR/mono/Frontend/apps/admin/package.json"
+printf '{"dependencies":{"a":"^1"}}' > "$PINDIR/mono/tests/fixture/package.json"
+printf '{"dependencies":{"a":"^1"}}' > "$PINDIR/monogap/a/package.json"; printf '{}' > "$PINDIR/monogap/a/package-lock.json"
+printf '[tool.poetry.dependencies]\npython = "^3.12"\nflask = "^3"\n' > "$PINDIR/monogap/b/pyproject.toml"
+printf '[project]\nname = "t"\ndependencies = []\n\n[tool.ruff]\nline-length = 100\n' > "$PINDIR/toolcfg/sub/pyproject.toml"
+printf '{ not json' > "$PINDIR/badjson/package.json"
 printf '<project/>' > "$PINDIR/java/pom.xml"
 : > "$PINDIR/empty/requirements.txt"
 
 for case in "lockfile:pinned" "exact:pinned" "ranges:unpinned" "npm:pinned" \
-            "nolock:unpinned" "java:none" "empty:none"; do
+            "nolock:unpinned" "java:none" "empty:none" \
+            "mono:pinned" "monogap:unpinned" "scripts:none" "toolcfg:none" "badjson:unpinned"; do
     dir="${case%%:*}"; want="${case##*:}"
     got="$(pin_verdict "$dir")"
     if [ "$got" = "$want" ]; then
@@ -3804,6 +3816,32 @@ fi
 bash "$LIB/detect-version-pinning.sh" "$PINDIR/ranges" "$PINDIR/ranges/bom.json" >/dev/null 2>&1
 n=$(jq '[.metadata.component.properties[]? | select(.name=="bomlens:source:versionPinning")] | length' "$PINDIR/ranges/bom.json")
 [ "$n" = "1" ] && pass "re-running keeps one pinning property" || fail "pinning properties=$n, expected 1"
+
+echo "== malicious index: an advisory that was withdrawn is left out =="
+if python3 - "$ROOT_DIR/docker/build-malicious-index.py" <<'PY'
+import importlib.util, io, json, sys, zipfile
+spec = importlib.util.spec_from_file_location("mal", sys.argv[1])
+mal = importlib.util.module_from_spec(spec); spec.loader.exec_module(mal)
+def adv(i, name, **kw):
+    return dict(id=i, affected=[{"package": {"purl": "pkg:pypi/" + name}, "versions": ["1.0"]}], **kw)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("MAL-1.json", json.dumps(adv("MAL-1", "taken-back", withdrawn="2026-05-26T13:04:03Z")))
+    z.writestr("MAL-2.json", json.dumps(adv("MAL-2", "bad")))
+    # A standing advisory still counts when an earlier one for the package was withdrawn.
+    z.writestr("MAL-3.json", json.dumps(adv("MAL-3", "both", withdrawn="2026-05-26T13:04:03Z")))
+    z.writestr("MAL-4.json", json.dumps(adv("MAL-4", "both")))
+buf.seek(0)
+mal.urllib.request.urlopen = lambda *a, **k: buf
+ids, versions, ranges = mal.fetch_ecosystem("PyPI")
+assert ids == {"pkg:pypi/bad": "MAL-2", "pkg:pypi/both": "MAL-4"}, ids
+assert set(versions) == set(ids), versions
+PY
+then
+    pass "withdrawn MAL advisories are not bundled, standing ones are"
+else
+    fail "withdrawn MAL advisories are still bundled, or a standing one was lost"
+fi
 
 echo "== spdx: the document says which component it describes =="
 # syft converts every input the way it converts an image: the document DESCRIBES

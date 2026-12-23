@@ -86,6 +86,10 @@ def fetch_ecosystem(name):
                 adv = json.loads(zf.read(entry))
             except (ValueError, KeyError):
                 continue
+            # A withdrawn advisory stays in the archive with the date it was
+            # taken back; the package it named is no longer held to be malicious.
+            if adv.get("withdrawn"):
+                continue
             for affected in adv.get("affected", []):
                 purl = (affected.get("package") or {}).get("purl")
                 if not purl:
