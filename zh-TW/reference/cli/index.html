@@ -1,0 +1,465 @@
+<!DOCTYPE html><html lang="zh-TW" dir="ltr" data-theme="dark" data-has-toc data-has-sidebar class="astro-g5ptsecz"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>CLI 參考 | BomLens</title><link rel="canonical" href="https://bomlens.ospo.tw/zh-TW/reference/cli/"/><link rel="alternate" hreflang="en" href="https://bomlens.ospo.tw/reference/cli/"/><link rel="alternate" hreflang="ko" href="https://bomlens.ospo.tw/ko/reference/cli/"/><link rel="alternate" hreflang="zh-TW" href="https://bomlens.ospo.tw/zh-TW/reference/cli/"/><link rel="alternate" hreflang="x-default" href="https://bomlens.ospo.tw/reference/cli/"/><link rel="sitemap" href="/sitemap-index.xml"/><link rel="shortcut icon" href="/favicon.svg" type="image/svg+xml"/><meta name="generator" content="Astro v7.4.4"/><meta name="generator" content="Starlight v0.42.8"/><meta property="og:title" content="CLI 參考"/><meta property="og:type" content="article"/><meta property="og:url" content="https://bomlens.ospo.tw/zh-TW/reference/cli/"/><meta property="og:locale" content="zh_TW"/><meta property="og:description" content="BomLens 的完整 CLI 選項與環境變數，包含產出物位置、映像檔版本固定與疑難排解。"/><meta property="og:site_name" content="BomLens"/><meta name="twitter:card" content="summary_large_image"/><meta name="description" content="BomLens 的完整 CLI 選項與環境變數，包含產出物位置、映像檔版本固定與疑難排解。"/><meta property="og:image" content="https://bomlens.ospo.tw/images/og-card.png"><meta name="twitter:image" content="https://bomlens.ospo.tw/images/og-card.png"><script>
+	window.StarlightThemeProvider = (() => {
+		const storedTheme =
+			typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
+		const theme =
+			storedTheme ||
+			(window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+		document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+		return {
+			updatePickers(theme = storedTheme || 'auto') {
+				document.querySelectorAll('starlight-theme-select').forEach((picker) => {
+					const select = picker.querySelector('select');
+					if (select) select.value = theme;
+					/** @type {HTMLTemplateElement | null} */
+					const tmpl = document.querySelector(`#theme-icons`);
+					const newIcon = tmpl && tmpl.content.querySelector('.' + theme);
+					if (newIcon) {
+						const oldIcon = picker.querySelector('svg.label-icon');
+						if (oldIcon) {
+							oldIcon.replaceChildren(...newIcon.cloneNode(true).childNodes);
+						}
+					}
+				});
+			},
+		};
+	})();
+</script><template id="theme-icons"><svg aria-hidden="true" class="light astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M5 12a1 1 0 0 0-1-1H3a1 1 0 0 0 0 2h1a1 1 0 0 0 1-1Zm.64 5-.71.71a1 1 0 0 0 0 1.41 1 1 0 0 0 1.41 0l.71-.71A1 1 0 0 0 5.64 17ZM12 5a1 1 0 0 0 1-1V3a1 1 0 0 0-2 0v1a1 1 0 0 0 1 1Zm5.66 2.34a1 1 0 0 0 .7-.29l.71-.71a1 1 0 1 0-1.41-1.41l-.66.71a1 1 0 0 0 0 1.41 1 1 0 0 0 .66.29Zm-12-.29a1 1 0 0 0 1.41 0 1 1 0 0 0 0-1.41l-.71-.71a1.004 1.004 0 1 0-1.43 1.41l.73.71ZM21 11h-1a1 1 0 0 0 0 2h1a1 1 0 0 0 0-2Zm-2.64 6A1 1 0 0 0 17 18.36l.71.71a1 1 0 0 0 1.41 0 1 1 0 0 0 0-1.41l-.76-.66ZM12 6.5a5.5 5.5 0 1 0 5.5 5.5A5.51 5.51 0 0 0 12 6.5Zm0 9a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm0 3.5a1 1 0 0 0-1 1v1a1 1 0 0 0 2 0v-1a1 1 0 0 0-1-1Z"/></svg><svg aria-hidden="true" class="dark astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21.64 13a1 1 0 0 0-1.05-.14 8.049 8.049 0 0 1-3.37.73 8.15 8.15 0 0 1-8.14-8.1 8.59 8.59 0 0 1 .25-2A1 1 0 0 0 8 2.36a10.14 10.14 0 1 0 14 11.69 1 1 0 0 0-.36-1.05Zm-9.5 6.69A8.14 8.14 0 0 1 7.08 5.22v.27a10.15 10.15 0 0 0 10.14 10.14 9.784 9.784 0 0 0 2.1-.22 8.11 8.11 0 0 1-7.18 4.32v-.04Z"/></svg><svg aria-hidden="true" class="auto astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21 14h-1V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7H3a1 1 0 0 0-1 1v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-2a1 1 0 0 0-1-1ZM6 7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7H6V7Zm14 10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1h16v1Z"/></svg></template><link rel="stylesheet" href="/_astro/print.ehPL0gv-.css" media="print"><link rel="stylesheet" href="/_astro/common.BGKk33h1.css"><style>@layer starlight.components{svg:where(.astro-hkc32dio){color:var(--sl-icon-color);font-size:var(--sl-icon-size,1em);width:1em;height:1em;overflow:visible}}
+</style><script type="module" src="/_astro/page.cNngjUgL.js"></script></head><body class="astro-g5ptsecz"><a class="sl-skip-link astro-qb7clj6f" href="#_top">跳到內容</a><div class="page sl-flex astro-yntsjkba"><header class="header astro-yntsjkba"><div class="header astro-by6fddyj"><div class="title-wrapper sl-flex astro-by6fddyj"><a href="/zh-TW/" class="site-title sl-flex astro-6rvad3va"><img class="astro-6rvad3va" alt="BomLens" src="/_astro/logo-mark.l8AH_VRg.svg" width="48" height="48"><span class="astro-6rvad3va" translate="no">BomLens</span></a></div><div class="sl-flex print:hidden astro-by6fddyj"><site-search class="astro-by6fddyj astro-b5kgnn7o" data-translations="{&quot;placeholder&quot;:&quot;搜尋&quot;}"><button data-open-modal disabled aria-label="搜尋" aria-keyshortcuts="Control+K" class="astro-b5kgnn7o"><svg aria-hidden="true" class="astro-b5kgnn7o astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21.71 20.29 18 16.61A9 9 0 1 0 16.61 18l3.68 3.68a.999.999 0 0 0 1.42 0 1 1 0 0 0 0-1.39ZM11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg><span class="sl-hidden md:sl-block astro-b5kgnn7o" aria-hidden="true">搜尋</span><kbd class="sl-hidden md:sl-flex astro-b5kgnn7o" style="display: none;"><kbd class="astro-b5kgnn7o">Ctrl</kbd><kbd class="astro-b5kgnn7o">K</kbd></kbd></button><dialog style="padding:0" aria-label="搜尋" class="astro-b5kgnn7o"><div class="dialog-frame sl-flex astro-b5kgnn7o"><button data-close-modal class="sl-flex md:sl-hidden astro-b5kgnn7o">取消</button><div class="search-container astro-b5kgnn7o"><div id="starlight__search" class="astro-b5kgnn7o"></div></div></div></dialog></site-search><script>
+	(() => {
+		const openBtn = document.querySelector('button[data-open-modal]');
+		const shortcut = openBtn?.querySelector('kbd');
+		if (!openBtn || !(shortcut instanceof HTMLElement)) return;
+		const platformKey = shortcut.querySelector('kbd');
+		if (platformKey && /(Mac|iPhone|iPod|iPad)/i.test(navigator.platform)) {
+			platformKey.textContent = '⌘';
+			openBtn.setAttribute('aria-keyshortcuts', 'Meta+K');
+		}
+		shortcut.style.display = '';
+	})();
+</script><script type="module" src="/_astro/Search.astro_astro_type_script_index_0_lang.BEQaLbDh.js"></script><script type="module">var e=document.querySelector(`site-search button[data-open-modal]`),t=e?.querySelector(`:scope > kbd`);if(e&&t){let n=[...t.querySelectorAll(`kbd`)];n.slice(1).forEach(e=>e.before(` `)),t.before(` `);let r=e.getAttribute(`aria-label`)??``,i=n.map(e=>e.textContent?.trim()??``).filter(Boolean).join(` `);r&&i&&e.setAttribute(`aria-label`,`${r} ${i}`)}</script></div><div class="sl-hidden md:sl-flex print:hidden right-group astro-by6fddyj"><div class="sl-flex social-icons astro-by6fddyj"><a href="https://github.com/sktelecom/bomlens" rel="me" class="sl-flex astro-n2mnl6yq"><span class="sr-only astro-n2mnl6yq">GitHub</span><svg aria-hidden="true" class="astro-n2mnl6yq astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z"/></svg></a></div><starlight-theme-select><label style="--sl-select-width: 6.25em" class="astro-2z5xp7gb"><span class="sr-only astro-2z5xp7gb">選擇佈景主題</span><svg aria-hidden="true" class="icon label-icon astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21 14h-1V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7H3a1 1 0 0 0-1 1v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-2a1 1 0 0 0-1-1ZM6 7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7H6V7Zm14 10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1h16v1Z"/></svg><select autocomplete="off" class="astro-2z5xp7gb"><option value="dark" class="astro-2z5xp7gb">深色</option><option value="light" class="astro-2z5xp7gb">淺色</option><option value="auto" selected class="astro-2z5xp7gb">自動</option></select><svg aria-hidden="true" class="icon caret astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M17 9.17a1 1 0 0 0-1.41 0L12 12.71 8.46 9.17a1 1 0 1 0-1.41 1.42l4.24 4.24a1.002 1.002 0 0 0 1.42 0L17 10.59a1.002 1.002 0 0 0 0-1.42Z"/></svg></label></starlight-theme-select><script>
+	StarlightThemeProvider.updatePickers();
+</script><script type="module">var e=`starlight-theme`,t=e=>e===`auto`||e===`dark`||e===`light`?e:`auto`,n=()=>t(typeof localStorage<`u`&&localStorage.getItem(e));function r(t){typeof localStorage<`u`&&localStorage.setItem(e,t===`light`||t===`dark`?t:``)}var i=()=>matchMedia(`(prefers-color-scheme: light)`).matches?`light`:`dark`;function a(e){StarlightThemeProvider.updatePickers(e),document.documentElement.dataset.theme=e===`auto`?i():e,r(e)}matchMedia(`(prefers-color-scheme: light)`).addEventListener(`change`,()=>{n()===`auto`&&a(`auto`)});var o=class extends HTMLElement{constructor(){super(),a(n()),this.querySelector(`select`)?.addEventListener(`change`,e=>{e.currentTarget instanceof HTMLSelectElement&&a(t(e.currentTarget.value))})}};customElements.define(`starlight-theme-select`,o);</script><starlight-lang-select><label style="--sl-select-width: 7em" class="astro-2z5xp7gb"><span class="sr-only astro-2z5xp7gb">選擇語言</span><svg aria-hidden="true" class="icon label-icon astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path fill-rule="evenodd" d="M8.516 3a.94.94 0 0 0-.941.94v1.15H2.94a.94.94 0 1 0 0 1.882h7.362a7.422 7.422 0 0 1-1.787 3.958 7.42 7.42 0 0 1-1.422-2.425.94.94 0 1 0-1.774.627 9.303 9.303 0 0 0 1.785 3.043 7.422 7.422 0 0 1-4.164 1.278.94.94 0 1 0 0 1.881 9.303 9.303 0 0 0 5.575-1.855 9.303 9.303 0 0 0 4.11 1.74l-.763 1.525a.968.968 0 0 0-.016.034l-1.385 2.77a.94.94 0 1 0 1.683.841l1.133-2.267h5.806l1.134 2.267a.94.94 0 0 0 1.683-.841l-1.385-2.769a.95.95 0 0 0-.018-.036l-3.476-6.951a.94.94 0 0 0-1.682 0l-1.82 3.639a7.423 7.423 0 0 1-3.593-1.256 9.303 9.303 0 0 0 2.27-5.203h1.894a.94.94 0 0 0 0-1.881H9.456V3.94A.94.94 0 0 0 8.516 3Zm6.426 11.794a1.068 1.068 0 0 1-.02.039l-.703 1.407h3.924l-1.962-3.924-1.24 2.478Z" clip-rule="evenodd"/></svg><select autocomplete="off" class="astro-2z5xp7gb"><option value="/reference/cli/" class="astro-2z5xp7gb">English</option><option value="/ko/reference/cli/" class="astro-2z5xp7gb">한국어</option><option value="/zh-TW/reference/cli/" selected class="astro-2z5xp7gb">繁體中文</option></select><svg aria-hidden="true" class="icon caret astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M17 9.17a1 1 0 0 0-1.41 0L12 12.71 8.46 9.17a1 1 0 1 0-1.41 1.42l4.24 4.24a1.002 1.002 0 0 0 1.42 0L17 10.59a1.002 1.002 0 0 0 0-1.42Z"/></svg></label></starlight-lang-select><script type="module">var e=class extends HTMLElement{constructor(){super();let e=this.querySelector(`select`);e&&(e.addEventListener(`change`,e=>{e.currentTarget instanceof HTMLSelectElement&&(window.location.pathname=e.currentTarget.value)}),window.addEventListener(`pageshow`,t=>{if(!t.persisted)return;let n=e.querySelector(`option[selected]`)?.index;n!==e.selectedIndex&&(e.selectedIndex=n??0)}))}};customElements.define(`starlight-lang-select`,e);</script></div></div></header><nav class="sidebar print:hidden astro-yntsjkba" aria-label="主要"><button popovertarget="starlight__sidebar" class="sl-menu-button sl-flex md:sl-hidden print:hidden astro-r2osgdlg"><svg aria-hidden="true" class="open-menu astro-r2osgdlg astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M3 8h18a1 1 0 1 0 0-2H3a1 1 0 0 0 0 2Zm18 8H3a1 1 0 0 0 0 2h18a1 1 0 0 0 0-2Zm0-5H3a1 1 0 0 0 0 2h18a1 1 0 0 0 0-2Z"/></svg><svg aria-hidden="true" class="close-menu astro-r2osgdlg astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="m13.41 12 6.3-6.29a1.004 1.004 0 1 0-1.42-1.42L12 10.59l-6.29-6.3a1.004 1.004 0 0 0-1.42 1.42l6.3 6.29-6.3 6.29a1 1 0 0 0 0 1.42.998.998 0 0 0 1.42 0l6.29-6.3 6.29 6.3a.999.999 0 0 0 1.42 0 1 1 0 0 0 0-1.42L13.41 12Z"/></svg><span class="sr-only astro-r2osgdlg">選單</span></button><script type="module">var e=class extends HTMLElement{constructor(){super();let e=matchMedia(`(min-width: 50em)`),t=()=>{this.popover=e.matches?null:`auto`};t(),e.addEventListener(`change`,()=>t()),this.addEventListener(`toggle`,({newState:e})=>this.trapFocus(e===`open`))}trapFocus(e){document.querySelectorAll(`.main-frame, .sl-skip-link`).forEach(t=>{t.toggleAttribute(`inert`,e)})}};customElements.define(`sl-sidebar-pane`,e);</script><sl-sidebar-pane popover id="starlight__sidebar" class="sidebar-pane astro-yntsjkba"><div class="sidebar-content sl-flex astro-yntsjkba"><sl-sidebar-state-persist data-hash="0jfomqu" class="astro-ipdry5cl"><script aria-hidden="true">
+		(() => {
+			try {
+				if (!matchMedia('(min-width: 50em)').matches) return;
+				/** @type {HTMLElement | null} */
+				const target = document.querySelector('sl-sidebar-state-persist');
+				const state = JSON.parse(sessionStorage.getItem('sl-sidebar-state') || '0');
+				if (!target || !state || target.dataset.hash !== state.hash) return;
+				window._starlightScrollRestore = state.scroll;
+				customElements.define(
+					'sl-sidebar-restore',
+					class SidebarRestore extends HTMLElement {
+						connectedCallback() {
+							try {
+								const idx = parseInt(this.dataset.index || '');
+								const details = this.closest('details');
+								if (details && typeof state.open[idx] === 'boolean') details.open = state.open[idx];
+							} catch {}
+						}
+					}
+				);
+			} catch {}
+		})();
+	</script><ul class="top-level astro-rmhv4bp6"><li class="astro-rmhv4bp6"><details open class="astro-rmhv4bp6"><summary class="astro-rmhv4bp6"><span class="group-label astro-rmhv4bp6"><span class="large astro-rmhv4bp6">快速開始</span></span><svg aria-hidden="true" class="caret astro-rmhv4bp6 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="0"></sl-sidebar-restore><ul class="astro-rmhv4bp6"><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/what-is-sbom/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">什麼是 SBOM</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/start/first-scan/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">快速開始</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/start/no-cli/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">免指令列快速開始（不需要 CLI）</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/start/troubleshooting/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Troubleshooting</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/ui/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">網頁介面與桌面版應用程式</span></a></li></ul></details></li><li class="astro-rmhv4bp6"><details open class="astro-rmhv4bp6"><summary class="astro-rmhv4bp6"><span class="group-label astro-rmhv4bp6"><span class="large astro-rmhv4bp6">指南</span></span><svg aria-hidden="true" class="caret astro-rmhv4bp6 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="1"></sl-sidebar-restore><ul class="astro-rmhv4bp6"><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/ai-model/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">AI 模型 SBOM 指南</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/android-gradle/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">How do I scan an Android app that builds with Gradle?</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/by-input/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">輸入情境指南</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/ci-cd/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">在 CI/CD 中使用</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/company-network/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">How do I scan a project that needs my company&#39;s package repository?</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/declared-components/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Declaring your own components</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/firmware/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">韌體分析指南</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/identify-vendored/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">識別內含的開放原始碼 (C/C++)</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/ios-swift/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">How do I scan an iOS app that uses SwiftPM or CocoaPods?</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/java-maven/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">How do I scan a Java project that builds with Maven?</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/linux-device/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Linux device SBOM guide</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/reports/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">產生授權聲明、安全與風險報告</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/server-delivery/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">伺服器 SBOM 指南</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/supplier-sbom/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">供應者 SBOM 驗證指南</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/upload/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">上傳到 Dependency-Track / TRUSCA</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/verify-release/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Verify a release</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/guides/yocto/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Yocto build SBOM guide</span></a></li></ul></details></li><li class="astro-rmhv4bp6"><details open class="astro-rmhv4bp6"><summary class="astro-rmhv4bp6"><span class="group-label astro-rmhv4bp6"><span class="large astro-rmhv4bp6">參考</span></span><svg aria-hidden="true" class="caret astro-rmhv4bp6 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="2"></sl-sidebar-restore><ul class="astro-rmhv4bp6"><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/artifacts/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">產出物參考</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/cli/" aria-current="page" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">CLI 參考</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/code-signing-policy/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Code signing policy</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/docker-image/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">直接使用 Docker 映像檔</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/ecosystems/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">支援的生態系</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/engine-contract/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Engine contract</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/engine-runner/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">Engine runner</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/reference/ui/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">網頁介面與桌面版應用程式</span></a></li></ul></details></li><li class="astro-rmhv4bp6"><details open class="astro-rmhv4bp6"><summary class="astro-rmhv4bp6"><span class="group-label astro-rmhv4bp6"><span class="large astro-rmhv4bp6">概念</span></span><svg aria-hidden="true" class="caret astro-rmhv4bp6 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="3"></sl-sidebar-restore><ul class="astro-rmhv4bp6"><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/architecture/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">架構</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/dependency-resolution/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">How dependencies are resolved</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/limitations/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">What BomLens does not do</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/local-first/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">本機優先的設計</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/pipeline-by-input/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">各輸入類型的流程</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/reports-explained/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">如何解讀報告</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/concepts/what-is-sbom/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">什麼是 SBOM</span></a></li></ul></details></li><li class="astro-rmhv4bp6"><details open class="astro-rmhv4bp6"><summary class="astro-rmhv4bp6"><span class="group-label astro-rmhv4bp6"><span class="large astro-rmhv4bp6">貢獻</span></span><svg aria-hidden="true" class="caret astro-rmhv4bp6 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="4"></sl-sidebar-restore><ul class="astro-rmhv4bp6"><li class="astro-rmhv4bp6"><a href="/zh-TW/contribute/package-managers/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">新增套件管理器</span></a></li><li class="astro-rmhv4bp6"><a href="/zh-TW/contribute/testing/" class="astro-rmhv4bp6"><span class="astro-rmhv4bp6">測試指南</span></a></li></ul></details></li><li class="astro-rmhv4bp6"><a href="/zh-TW/talks/" class="large astro-rmhv4bp6"><span class="astro-rmhv4bp6">演講</span></a></li></ul><script aria-hidden="true">
+		(() => {
+			const scroller = document.getElementById('starlight__sidebar');
+			if (!window._starlightScrollRestore || !scroller) return;
+			scroller.scrollTop = window._starlightScrollRestore;
+			delete window._starlightScrollRestore;
+		})();
+	</script></sl-sidebar-state-persist><div class="md:sl-hidden"><div class="mobile-preferences sl-flex astro-p4azlveh"><div class="social-icons astro-p4azlveh"><a href="https://github.com/sktelecom/bomlens" rel="me" class="sl-flex astro-n2mnl6yq"><span class="sr-only astro-n2mnl6yq">GitHub</span><svg aria-hidden="true" class="astro-n2mnl6yq astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z"/></svg></a></div><starlight-theme-select><label style="--sl-select-width: 6.25em" class="astro-2z5xp7gb"><span class="sr-only astro-2z5xp7gb">選擇佈景主題</span><svg aria-hidden="true" class="icon label-icon astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21 14h-1V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7H3a1 1 0 0 0-1 1v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-2a1 1 0 0 0-1-1ZM6 7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7H6V7Zm14 10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1h16v1Z"/></svg><select autocomplete="off" class="astro-2z5xp7gb"><option value="dark" class="astro-2z5xp7gb">深色</option><option value="light" class="astro-2z5xp7gb">淺色</option><option value="auto" selected class="astro-2z5xp7gb">自動</option></select><svg aria-hidden="true" class="icon caret astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M17 9.17a1 1 0 0 0-1.41 0L12 12.71 8.46 9.17a1 1 0 1 0-1.41 1.42l4.24 4.24a1.002 1.002 0 0 0 1.42 0L17 10.59a1.002 1.002 0 0 0 0-1.42Z"/></svg></label></starlight-theme-select><script>
+	StarlightThemeProvider.updatePickers();
+</script><starlight-lang-select><label style="--sl-select-width: 7em" class="astro-2z5xp7gb"><span class="sr-only astro-2z5xp7gb">選擇語言</span><svg aria-hidden="true" class="icon label-icon astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path fill-rule="evenodd" d="M8.516 3a.94.94 0 0 0-.941.94v1.15H2.94a.94.94 0 1 0 0 1.882h7.362a7.422 7.422 0 0 1-1.787 3.958 7.42 7.42 0 0 1-1.422-2.425.94.94 0 1 0-1.774.627 9.303 9.303 0 0 0 1.785 3.043 7.422 7.422 0 0 1-4.164 1.278.94.94 0 1 0 0 1.881 9.303 9.303 0 0 0 5.575-1.855 9.303 9.303 0 0 0 4.11 1.74l-.763 1.525a.968.968 0 0 0-.016.034l-1.385 2.77a.94.94 0 1 0 1.683.841l1.133-2.267h5.806l1.134 2.267a.94.94 0 0 0 1.683-.841l-1.385-2.769a.95.95 0 0 0-.018-.036l-3.476-6.951a.94.94 0 0 0-1.682 0l-1.82 3.639a7.423 7.423 0 0 1-3.593-1.256 9.303 9.303 0 0 0 2.27-5.203h1.894a.94.94 0 0 0 0-1.881H9.456V3.94A.94.94 0 0 0 8.516 3Zm6.426 11.794a1.068 1.068 0 0 1-.02.039l-.703 1.407h3.924l-1.962-3.924-1.24 2.478Z" clip-rule="evenodd"/></svg><select autocomplete="off" class="astro-2z5xp7gb"><option value="/reference/cli/" class="astro-2z5xp7gb">English</option><option value="/ko/reference/cli/" class="astro-2z5xp7gb">한국어</option><option value="/zh-TW/reference/cli/" selected class="astro-2z5xp7gb">繁體中文</option></select><svg aria-hidden="true" class="icon caret astro-2z5xp7gb astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M17 9.17a1 1 0 0 0-1.41 0L12 12.71 8.46 9.17a1 1 0 1 0-1.41 1.42l4.24 4.24a1.002 1.002 0 0 0 1.42 0L17 10.59a1.002 1.002 0 0 0 0-1.42Z"/></svg></label></starlight-lang-select></div></div></div></sl-sidebar-pane></nav><div class="main-frame astro-yntsjkba"><script type="module">var e=document.getElementById(`starlight__sidebar`),t=e?.querySelector(`sl-sidebar-state-persist`),n=`sl-sidebar-state`,r=()=>{let r=[],i=t?.dataset.hash||``;try{let e=sessionStorage.getItem(n),t=JSON.parse(e||`{}`);Array.isArray(t.open)&&t.hash===i&&(r=t.open)}catch{}return{hash:i,open:r,scroll:e?.scrollTop||0}},i=e=>{try{sessionStorage.setItem(n,JSON.stringify(e))}catch{}},a=()=>i(r()),o=(e,t)=>{let n=r();n.open[t]=e,i(n)};t?.addEventListener(`click`,e=>{if(!(e.target instanceof Element))return;let t=e.target.closest(`summary`)?.closest(`details`);if(!t)return;let n=t.querySelector(`sl-sidebar-restore`),r=parseInt(n?.dataset.index||``);isNaN(r)||o(!t.open,r)}),addEventListener(`visibilitychange`,()=>{document.visibilityState===`hidden`&&a()});</script><div class="lg:sl-flex astro-lrzkfocr"><aside class="right-sidebar-container print:hidden astro-lrzkfocr"><div class="right-sidebar astro-lrzkfocr"><div class="lg:sl-hidden astro-qok35upx"><mobile-starlight-toc data-min-h="2" data-max-h="3" class="astro-66cqc7ze"><nav aria-labelledby="starlight__on-this-page--mobile" class="astro-66cqc7ze"><details id="starlight__mobile-toc" class="astro-66cqc7ze"><summary id="starlight__on-this-page--mobile" class="sl-flex astro-66cqc7ze"><span class="toggle sl-flex astro-66cqc7ze">本頁內容<svg aria-hidden="true" class="caret astro-66cqc7ze astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></span><span class="display-current astro-66cqc7ze"></span></summary><div class="dropdown astro-66cqc7ze"><ul class="isMobile astro-jugkfwgx" style="--depth: 0;"><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#_top" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">概述</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#options-reference" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">選項參考</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#where-outputs-go" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">產出物存放位置</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#固定掃描器映像檔版本" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">固定掃描器映像檔版本</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#troubleshooting" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">疑難排解</span></a><ul class="isMobile astro-jugkfwgx" style="--depth: 1;"><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#windows看不到任何產出物" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">Windows：看不到任何產出物</span></a></li><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#docker-權限錯誤-linuxwsl2" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">Docker 權限錯誤 (Linux/WSL2)</span></a></li><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#磁碟空間不足" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">磁碟空間不足</span></a></li><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#其他問題" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">其他問題</span></a></li></ul></li></ul></div></details></nav></mobile-starlight-toc><script type="module" src="/_astro/MobileTableOfContents.astro_astro_type_script_index_0_lang.C3fM4Kra.js"></script></div><div class="right-sidebar-panel sl-hidden lg:sl-block astro-qok35upx"><div class="sl-container astro-qok35upx"><starlight-toc data-min-h="2" data-max-h="3"><nav aria-labelledby="starlight__on-this-page"><h2 id="starlight__on-this-page">本頁內容</h2><ul class="astro-jugkfwgx" style="--depth: 0;"><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#_top" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">概述</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#options-reference" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">選項參考</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#where-outputs-go" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">產出物存放位置</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#固定掃描器映像檔版本" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">固定掃描器映像檔版本</span></a></li><li style="--depth: 0;" class="astro-jugkfwgx"><a href="#troubleshooting" style="--depth: 0;" class="astro-jugkfwgx"><span style="--depth: 0;" class="astro-jugkfwgx">疑難排解</span></a><ul class="astro-jugkfwgx" style="--depth: 1;"><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#windows看不到任何產出物" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">Windows：看不到任何產出物</span></a></li><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#docker-權限錯誤-linuxwsl2" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">Docker 權限錯誤 (Linux/WSL2)</span></a></li><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#磁碟空間不足" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">磁碟空間不足</span></a></li><li style="--depth: 1;" class="astro-jugkfwgx"><a href="#其他問題" style="--depth: 1;" class="astro-jugkfwgx"><span style="--depth: 1;" class="astro-jugkfwgx">其他問題</span></a></li></ul></li></ul></nav></starlight-toc><script type="module" src="/_astro/TableOfContents.astro_astro_type_script_index_0_lang.BpJaGz7G.js"></script></div></div></div></aside><div class="main-pane astro-lrzkfocr"><main data-pagefind-body class="astro-g5ptsecz" lang="zh-TW" dir="ltr"><div class="content-panel astro-a7po4psb"><div class="sl-container astro-a7po4psb"><nav class="breadcrumbs astro-u72m6wot" aria-label="目前位置"><ol class="astro-u72m6wot"><li class="astro-u72m6wot"><a href="/zh-TW/" class="astro-u72m6wot">首頁</a></li><li class="astro-u72m6wot"><span class="astro-u72m6wot">參考</span></li></ol></nav><h1 id="_top" class="astro-u72m6wot">CLI 參考</h1></div></div><div class="content-panel astro-a7po4psb"><div class="sl-container astro-a7po4psb"><div class="sl-markdown-content"><p>BomLens 的完整選項、分析模式、CI/CD 整合與疑難排解說明。</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="options-reference">選項參考</h2><a class="sl-anchor-link" href="#options-reference"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “選項參考”</span></a></div>
+<div class="expressive-code"><link rel="stylesheet" href="/_astro/ec.c9wez.css"><script type="module" src="/_astro/ec.0vx5m.js"></script><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="bash"><code><div class="ec-line"><div class="code"><span style="--0:#6F42C1;--1:#B392F0">./scripts/scan-sbom.sh</span><span style="--0:#24292E;--1:#E1E4E8"> [options]</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="./scripts/scan-sbom.sh [options]"><div></div></button></div></figure></div>
+<blockquote>
+<p><strong>Windows</strong>：這裡的指令是以 macOS/Linux 為準。請從下列方式中選一種。安裝方式請看<a href="/zh-TW/start/first-scan/">快速開始</a>。</p>
+<ul>
+<li>把 <code dir="auto">./scripts/scan-sbom.sh</code> 換成 <code dir="auto">scripts\scan-sbom.bat</code>（需要 Git Bash）。</li>
+<li>在 WSL2 底下直接照原樣執行這些指令。</li>
+<li>不想用指令列的話，可以雙擊 <code dir="auto">scripts\sbom-ui.bat</code>，或是下載桌面版應用程式。</li>
+</ul>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>選項</th>
+<th>預設值</th>
+<th>說明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code dir="auto">--project &#x3C;name></code></td>
+<td>—</td>
+<td>**（必要）**專案名稱</td>
+</tr>
+<tr>
+<td><code dir="auto">--version &#x3C;version></code></td>
+<td>—</td>
+<td>**（必要）**專案版本</td>
+</tr>
+<tr>
+<td><code dir="auto">--target &#x3C;target></code></td>
+<td>目前目錄</td>
+<td>分析對象：目錄（原始碼樹，或是 OS rootfs、建置產出物的 staging 目錄）、Docker 映像檔、二進位檔案，或 <code dir="auto">.zip</code>/<code dir="auto">.tar.gz</code> 壓縮檔。Yocto 建置目錄會被辨識出來，此時不會走訪建置樹，而是改為分析建置發佈在 <code dir="auto">tmp/deploy/images/</code> 底下的映像檔 SBOM（參考<a href="/zh-TW/guides/supplier-sbom/#yocto-images">供應者 SBOM 指南</a>）</td>
+</tr>
+<tr>
+<td><code dir="auto">--git &#x3C;url></code></td>
+<td>—</td>
+<td>以淺層 clone (shallow) 取得 git/GitHub URL 並當作原始碼分析（私有儲存庫：<code dir="auto">GIT_TOKEN</code> 環境變數）</td>
+</tr>
+<tr>
+<td><code dir="auto">--branch &#x3C;ref></code></td>
+<td>預設分支</td>
+<td><code dir="auto">--git</code> 目標的分支、標籤或 commit（別名 <code dir="auto">--ref</code>）</td>
+</tr>
+<tr>
+<td><code dir="auto">--firmware</code></td>
+<td>false</td>
+<td>強制以韌體模式處理 <code dir="auto">--target</code> 指定的檔案（opt-in 韌體映像檔）</td>
+</tr>
+<tr>
+<td><code dir="auto">--analyze &#x3C;sbom></code></td>
+<td>—</td>
+<td>驗證並分析供應者 SBOM（別名 <code dir="auto">--sbom</code>）。支援 CycloneDX/SPDX。與 <code dir="auto">--target</code> 互斥</td>
+</tr>
+<tr>
+<td><code dir="auto">--model &#x3C;owner/name></code></td>
+<td>—</td>
+<td>透過 OWASP AIBOM Generator 為 HuggingFace 模型產生 AI SBOM (CycloneDX 1.7 ML-BOM)；使用 opt-in 的 <code dir="auto">bomlens-aibom</code> 映像檔，會透過網路取得模型卡後設資料。與 <code dir="auto">--target</code>/<code dir="auto">--analyze</code>/<code dir="auto">--git</code>/<code dir="auto">--merge</code> 互斥</td>
+</tr>
+<tr>
+<td><code dir="auto">--model-file &#x3C;path></code></td>
+<td>—</td>
+<td>讀取單一 AI 模型檔案，只依檔案自身的標頭來描述它：支援 GGUF、safetensors、PyTorch (<code dir="auto">.pt</code>/<code dir="auto">.pth</code>/<code dir="auto">.ckpt</code>)、pickle、npz、npy 與 ONNX。離線運作，不需要 HuggingFace 帳號，連從未發佈的模型也能處理。可填入的資訊依格式而異——GGUF 帶有名稱、授權條款與架構，safetensors 通常只有張量形狀；檔案沒有宣告的欄位會留空，不會用猜測值填補。傳給 <code dir="auto">--target</code> 的 <code dir="auto">.gguf</code>/<code dir="auto">.safetensors</code>/<code dir="auto">.pt</code>/… 路徑也會以這種方式讀取。與 <code dir="auto">--target</code>/<code dir="auto">--analyze</code>/<code dir="auto">--git</code> 互斥</td>
+</tr>
+<tr>
+<td><code dir="auto">--license &#x3C;spdx-id></code></td>
+<td>—</td>
+<td>專案對外散布時採用的授權條款（例如 <code dir="auto">Apache-2.0</code>）。會記錄在 SBOM 的根元件上，並用來標記條款與它衝突的相依項目。原始碼掃描無法推斷這個值——cdxgen 在 maven 與 gradle 會把根授權條款留空——因此未指定時不會產生衝突判定。SBOM 中已有的根授權條款（供應者自己宣告的值）絕不會被取代</td>
+</tr>
+<tr>
+<td><code dir="auto">--sbom-author &#x3C;name></code></td>
+<td>—</td>
+<td>產生這份 SBOM 的主體——指執行掃描的組織或個人，既不是工具，也不是撰寫軟體的一方。以不含縮寫的完整名稱記錄在 <code dir="auto">metadata.authors</code>。掃描過程無從得知這個值，因此未指定時會直接省略該欄位，而不是填入佔位字串</td>
+</tr>
+<tr>
+<td><code dir="auto">--usage &#x3C;scenario></code></td>
+<td>—</td>
+<td>依模型實際的使用方式調整 AI 模型風險評估（<code dir="auto">--model</code> 與 <code dir="auto">--model-file</code>）：<code dir="auto">internal</code>、<code dir="auto">product</code>、<code dir="auto">redistribute</code> 或 <code dir="auto">outputs-only</code>。只有約束該情境的授權條件會決定判定結果，報告中也會註明是以哪個情境判定。未指定時會以全部條件判定</td>
+</tr>
+<tr>
+<td><code dir="auto">--merge &#x3C;a.json> &#x3C;b.json> …</code></td>
+<td>—</td>
+<td>把兩份以上的 CycloneDX SBOM 合併成一份，依 purl 去除重複，並將根元件標記為 <code dir="auto">--project</code>/<code dir="auto">--version</code>。這是選用功能——當外部系統要求每個產品只有單一 BOM 時，可用來產生伺服器 SBOM；其他情況請讓各層維持獨立（參考<a href="/zh-TW/guides/server-delivery/">伺服器 SBOM 指南</a>）。與 <code dir="auto">--target</code>/<code dir="auto">--analyze</code>/<code dir="auto">--git</code> 互斥</td>
+</tr>
+<tr>
+<td><code dir="auto">--merge-root &#x3C;file></code></td>
+<td>—</td>
+<td>搭配 <code dir="auto">--merge</code> 使用：保留這個輸入檔的 <code dir="auto">specVersion</code> 與根元件（例如帶有模型卡的 ML-BOM CycloneDX 1.7 根元件），而不是另外寫入一個全新的 1.6 根元件。必須是 <code dir="auto">--merge</code> 的輸入檔之一；保留下來的根元件會被改名為 <code dir="auto">--project</code>/<code dir="auto">--version</code></td>
+</tr>
+<tr>
+<td><code dir="auto">--generate-only</code></td>
+<td>false</td>
+<td>只儲存在本機，不上傳</td>
+</tr>
+<tr>
+<td><code dir="auto">--upload-target &#x3C;target></code></td>
+<td><code dir="auto">dependency-track</code></td>
+<td>上傳目的地：<code dir="auto">dependency-track</code>（DT 相容）或 <code dir="auto">trusca</code>（原生 ingest）</td>
+</tr>
+<tr>
+<td><code dir="auto">--trusca &#x3C;project_id></code></td>
+<td>—</td>
+<td>上傳到 TRUSCA（等同 <code dir="auto">--upload-target trusca</code> 加上 project id）。需要 <code dir="auto">API_URL</code> 與 Bearer <code dir="auto">API_KEY</code></td>
+</tr>
+<tr>
+<td><code dir="auto">--notice</code></td>
+<td>（預設開啟）</td>
+<td>產生開放原始碼授權聲明（NOTICE，txt+html）</td>
+</tr>
+<tr>
+<td><code dir="auto">--security</code></td>
+<td>（預設開啟）</td>
+<td>產生 Trivy 安全報告 (json+md+html)，包含 CVSS、EPSS 與 CISA KEV 優先順序訊號</td>
+</tr>
+<tr>
+<td><code dir="auto">--spdx</code></td>
+<td>false</td>
+<td>額外把 SBOM 匯出為 SPDX 2.3 JSON (<code dir="auto">_bom.spdx.json</code>)，內容由最終的 CycloneDX 輸出轉換而來</td>
+</tr>
+<tr>
+<td><code dir="auto">--all</code></td>
+<td>—</td>
+<td><code dir="auto">--notice --security --spdx</code></td>
+</tr>
+<tr>
+<td><code dir="auto">--no-report</code></td>
+<td>false</td>
+<td>略過開放原始碼風險分析報告（見下文）</td>
+</tr>
+<tr>
+<td><code dir="auto">--lang &#x3C;en|ko|zh-TW></code></td>
+<td><code dir="auto">en</code></td>
+<td>給人閱讀的符合性報告與 AI 合規概況報告 (<code dir="auto">.md</code>/<code dir="auto">.html</code>) 所使用的語言。SBOM 與 JSON 報告不受此設定影響，一律維持英文</td>
+</tr>
+<tr>
+<td><code dir="auto">--deep-license</code></td>
+<td>false</td>
+<td>以 scancode 進行精確的授權條款偵測（opt-in 映像檔）</td>
+</tr>
+<tr>
+<td><code dir="auto">--deep-cve</code></td>
+<td>false</td>
+<td>透過 grype 的 NVD CPE 比對器再加一輪 CVE 比對（opt-in <code dir="auto">bomlens-deep-cve</code> 映像檔，會自動下載）。可補回 Trivy 漏掉的 NVD 專有 CVE，這類 CVE 大多出現在較舊的 Maven 函式庫，因為 BomLens 只為 Maven 元件附上可與 NVD 比對的 CPE；會一併開啟 <code dir="auto">--security</code>。未與即時 NVD 版本範圍核對過的結果，會在報告中標示為版本未驗證——參考<a href="/zh-TW/guides/reports/">深度 CVE 比對指南</a></td>
+</tr>
+<tr>
+<td><code dir="auto">--identify-vendored</code></td>
+<td>false</td>
+<td>識別被複製納入 (vendored) 到沒有套件管理器的 C/C++ 原始碼裡的開放原始碼。會把檔案指紋與 OSSKB 服務比對（已包含在發佈的映像檔中；傳送的是雜湊值，不是原始碼）。參考<a href="/zh-TW/guides/identify-vendored/">識別內含的開放原始碼指南</a></td>
+</tr>
+<tr>
+<td><code dir="auto">--byte-stable</code></td>
+<td>false</td>
+<td>決定性（可重現）的 SBOM 輸出</td>
+</tr>
+<tr>
+<td><code dir="auto">--sign</code></td>
+<td>false</td>
+<td>cosign 簽章（需要 <code dir="auto">COSIGN_KEY</code>）</td>
+</tr>
+<tr>
+<td><code dir="auto">--output-dir &#x3C;dir></code></td>
+<td>目前目錄</td>
+<td>產出物的基準目錄（別名 <code dir="auto">-o</code>）。每次掃描都會落在它底下的 <code dir="auto">{Project}_{Version}/</code> 子資料夾，讓同一次執行的檔案集中在一起，也不會散落到原始碼樹裡</td>
+</tr>
+<tr>
+<td><code dir="auto">--timestamp</code></td>
+<td>false</td>
+<td>在執行的子資料夾名稱後面加上 <code dir="auto">_YYYYMMDD-HHMMSS</code>，讓同一個專案與版本重複掃描時能並存保留，而不是被覆寫。只影響資料夾名稱，SBOM 的位元組內容不變</td>
+</tr>
+<tr>
+<td><code dir="auto">--ui</code></td>
+<td>—</td>
+<td>啟動本機網頁介面</td>
+</tr>
+<tr>
+<td><code dir="auto">--mount &#x3C;dir></code></td>
+<td>—</td>
+<td>搭配 <code dir="auto">--ui</code> 使用：把額外的主機目錄開放給網頁介面，作為<strong>目錄路徑</strong>輸入欄的唯讀掃描目標（可重複指定）。這讓介面能掃描啟動資料夾以外的 OS 樹，包括用 <code dir="auto">--mount /</code> 掃描正在執行的主機 OS。結果仍然存放在啟動資料夾底下</td>
+</tr>
+<tr>
+<td><code dir="auto">--help</code></td>
+<td>—</td>
+<td>印出說明</td>
+</tr>
+</tbody>
+</table>
+<p>環境變數可以調整行為。</p>
+<table>
+<thead>
+<tr>
+<th>環境變數</th>
+<th>預設值</th>
+<th>說明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code dir="auto">SBOM_SCANNER_IMAGE</code></td>
+<td><code dir="auto">ghcr.io/sktelecom/bomlens:latest</code></td>
+<td>覆寫掃描器映像檔</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_FIRMWARE_IMAGE</code></td>
+<td><code dir="auto">ghcr.io/sktelecom/bomlens-firmware:latest</code></td>
+<td>韌體分析所使用的映像檔</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_AIBOM_IMAGE</code></td>
+<td><code dir="auto">ghcr.io/sktelecom/bomlens-aibom:latest</code></td>
+<td>產生 AI 模型 (ML-BOM) 時所使用的映像檔</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_DEEP_CVE_IMAGE</code></td>
+<td><code dir="auto">ghcr.io/sktelecom/bomlens-deep-cve:latest</code></td>
+<td><code dir="auto">--deep-cve</code>（grype CPE 比對）所使用的映像檔，網頁介面中同一個開關也會用它</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_OUTPUT_FLAT</code></td>
+<td>—</td>
+<td>設為 <code dir="auto">1</code> 時，產出物會平鋪寫在輸出基準目錄，不建立每次執行的子資料夾（隔離之前的舊配置，供仍預期舊路徑的 CI 使用）</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_OUTPUT_DIR</code></td>
+<td><code dir="auto">~/sbom-output</code></td>
+<td>桌面版應用程式與網頁介面的輸出基準目錄（CLI 則改用 <code dir="auto">--output-dir</code>）。每次掃描同樣會落在它底下的 <code dir="auto">{Project}_{Version}/</code> 子資料夾</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_UI_MOUNT_DIR</code></td>
+<td>—</td>
+<td>給不接受 CLI 參數的 Windows 啟動程式 <code dir="auto">sbom-ui.bat</code> 使用：一個要開放給網頁介面、作為唯讀的目錄路徑掃描目標的額外資料夾（<code dir="auto">--ui --mount</code> 的雙擊版對應做法）。請使用不含 `&#x26; ^</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_LANG</code></td>
+<td>系統語系</td>
+<td><code dir="auto">en</code> 或 <code dir="auto">ko</code>，用於 Windows 啟動程式與桌面版應用程式。不是韓文的設定值一律顯示英文</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_PULL</code></td>
+<td><code dir="auto">missing</code></td>
+<td>Windows 啟動程式的下載行為。<code dir="auto">missing</code> 只在映像檔不存在時下載，<code dir="auto">always</code> 每次執行都重新檢查 registry（可取得較新的 <code dir="auto">:latest</code>），<code dir="auto">never</code> 完全不碰網路</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_IMAGE_TAR</code></td>
+<td>—</td>
+<td>由 <code dir="auto">docker save</code> 產生的映像檔 tar 路徑。Windows 啟動程式會載入它，而不是從網路 pull；放在指令碼旁邊、檔名為 <code dir="auto">bomlens-image.tar</code> 的檔案會被自動採用。搭配 <code dir="auto">SBOM_PULL=never</code> 就能做到完全離線安裝</td>
+</tr>
+<tr>
+<td><code dir="auto">CVE_BIN_TOOL_MODE</code></td>
+<td><code dir="auto">auto</code></td>
+<td>韌體的 CVE 比對方式。<code dir="auto">auto</code> 在內建 CVE 資料庫存在時使用它，否則在網路可連線時從 NVD 下載。<code dir="auto">offline</code> 只與內建資料庫比對。<code dir="auto">online</code> 一律從網路更新。<code dir="auto">components-only</code> 略過 CVE 比對，只產生僅含元件的 SBOM</td>
+</tr>
+<tr>
+<td><code dir="auto">CVE_BIN_TOOL_HOME</code></td>
+<td><code dir="auto">/opt/cve-bin-tool-home</code></td>
+<td>內建的 cve-bin-tool CVE 資料庫位置。cve-bin-tool 會讀取 <code dir="auto">$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/cve.db</code>（它的快取是以 <code dir="auto">HOME</code> 為索引）</td>
+</tr>
+<tr>
+<td><code dir="auto">CVE_BIN_TOOL_DISABLE_SOURCES</code></td>
+<td><code dir="auto">GAD</code></td>
+<td>韌體掃描時要停用的 cve-bin-tool 資料來源。<code dir="auto">GAD</code>(GitLab Advisory) 預設停用，因為它在抓取資料時會讓內建的 cve-bin-tool 當掉</td>
+</tr>
+<tr>
+<td><code dir="auto">SCANOSS_API_URL</code></td>
+<td>OSSKB 免費 API</td>
+<td><code dir="auto">--identify-vendored</code> 使用的端點。在封閉網路或大量使用的情境下，可指向 SCANOSS 的商業或自架端點</td>
+</tr>
+<tr>
+<td><code dir="auto">SCANOSS_API_KEY</code></td>
+<td>—</td>
+<td><code dir="auto">SCANOSS_API_URL</code> 需要時所使用的認證資訊</td>
+</tr>
+<tr>
+<td><code dir="auto">SCANOSS_MIN_FILES</code></td>
+<td><code dir="auto">2</code></td>
+<td>一個函式庫要被列出所需的最少相符檔案數，用來濾掉一次性的下游 fork 雜訊。設為 <code dir="auto">1</code> 就會保留所有僅單一檔案相符的結果</td>
+</tr>
+<tr>
+<td><code dir="auto">GIT_TOKEN</code></td>
+<td>—</td>
+<td>clone 私有 git 儲存庫所使用的權杖</td>
+</tr>
+<tr>
+<td><code dir="auto">HF_TOKEN</code></td>
+<td>—</td>
+<td><code dir="auto">--model</code> 以及 AI SBOM 分析期間查詢資料集後設資料所使用的 HuggingFace 讀取權杖。私有或受管制 (gated) 的儲存庫必須提供，這也是在發佈模型之前先檢視它的做法。<code dir="auto">HUGGING_FACE_HUB_TOKEN</code> 也可以當作別名使用</td>
+</tr>
+<tr>
+<td><code dir="auto">ENRICH_HF_SECURITY</code></td>
+<td><code dir="auto">true</code></td>
+<td>在 <code dir="auto">--model</code> 掃描中讀取 HuggingFace 自己執行的檔案安全掃描結果（逐檔的 ClamAV 與 picklescan），並記錄到 ML-BOM 裡。只讀取後設資料，不下載檔案。設為 <code dir="auto">false</code> 可略過這項查詢</td>
+</tr>
+<tr>
+<td><code dir="auto">COSIGN_KEY</code></td>
+<td>—</td>
+<td><code dir="auto">--sign</code> 所使用的簽章金鑰路徑</td>
+</tr>
+<tr>
+<td><code dir="auto">FETCH_LICENSE</code></td>
+<td><code dir="auto">true</code></td>
+<td>在原始碼掃描期間解析相依項目的授權條款。設為 <code dir="auto">false</code> 可略過查詢，執行得更快</td>
+</tr>
+<tr>
+<td><code dir="auto">PROJECT_LICENSE</code></td>
+<td>—</td>
+<td>與 <code dir="auto">--license</code> 相同。以 SPDX 識別碼指定專案對外散布時採用的授權條款。它會決定 <code dir="auto">bomlens:licenseConflict</code> 的判定，以及風險報告的衝突章節</td>
+</tr>
+<tr>
+<td><code dir="auto">SBOM_AUTHOR</code></td>
+<td>—</td>
+<td>與 <code dir="auto">--sbom-author</code> 相同。產生這份 SBOM 的主體，記錄在 <code dir="auto">metadata.authors</code></td>
+</tr>
+<tr>
+<td><code dir="auto">SECURITY_ENRICH</code></td>
+<td><code dir="auto">true</code></td>
+<td>為安全報告補上 EPSS 與 CISA KEV 訊號。在封閉網路可設為 <code dir="auto">false</code>，略過對外查詢</td>
+</tr>
+<tr>
+<td><code dir="auto">SECURITY_NVD_VERIFY</code></td>
+<td><code dir="auto">false</code></td>
+<td>搭配 <code dir="auto">--deep-cve</code> 使用：把 grype 的每一筆 <code dir="auto">nvd:cpe</code> 結果與即時的 NVD 版本範圍核對，濾掉範圍外的誤判（需要 <code dir="auto">NVD_API_KEY</code> 與網路連線，會多花幾分鐘）。預設關閉——結果會保留下來，並標示為版本未驗證</td>
+</tr>
+<tr>
+<td><code dir="auto">NVD_API_KEY</code></td>
+<td>—</td>
+<td><code dir="auto">SECURITY_NVD_VERIFY</code> 使用的 NVD API 金鑰。只以名稱傳入容器，絕不會直接寫進指令中</td>
+</tr>
+<tr>
+<td><code dir="auto">API_URL</code></td>
+<td>—</td>
+<td>上傳伺服器的 URL（DT 伺服器，或 TRUSCA 的基準網址）</td>
+</tr>
+<tr>
+<td><code dir="auto">API_KEY</code></td>
+<td>—</td>
+<td>上傳用的認證資訊。在 DT 用作 <code dir="auto">X-Api-Key</code>，在 TRUSCA 用作 Bearer 權杖</td>
+</tr>
+<tr>
+<td><code dir="auto">UPLOAD_TARGET</code></td>
+<td><code dir="auto">dependency-track</code></td>
+<td>上傳目的地：<code dir="auto">dependency-track</code> 或 <code dir="auto">trusca</code></td>
+</tr>
+<tr>
+<td><code dir="auto">TRUSCA_PROJECT_ID</code></td>
+<td>—</td>
+<td>TRUSCA 的 project id (UUID)。目標為 <code dir="auto">trusca</code> 時必填</td>
+</tr>
+<tr>
+<td><code dir="auto">TRUSCA_REF</code></td>
+<td><code dir="auto">main</code></td>
+<td>ingest 的 ref 標籤</td>
+</tr>
+<tr>
+<td><code dir="auto">TRUSCA_RELEASE</code></td>
+<td><code dir="auto">--version</code> 的值</td>
+<td>ingest 的 release 標籤</td>
+</tr>
+</tbody>
+</table>
+<p>在 Windows 上，於命令提示字元設定的環境變數不會延續到雙擊執行。 因此啟動程式也會從純文字檔讀取 <code dir="auto">UI_PORT</code>、<code dir="auto">SBOM_LANG</code>、 <code dir="auto">SBOM_PULL</code>、<code dir="auto">SBOM_IMAGE_TAR</code>、<code dir="auto">SBOM_SCANNER_IMAGE</code>、<code dir="auto">SBOM_OUTPUT_DIR</code> 與 <code dir="auto">SBOM_UI_MOUNT_DIR</code>：把 <code dir="auto">scripts/bomlens.settings.example.txt</code> 複製到指令碼旁邊並命名為 <code dir="auto">bomlens.settings.txt</code>（或放到 <code dir="auto">%USERPROFILE%\.bomlens\settings.txt</code>）。 真正的環境變數一律優先於這個檔案。</p>
+<p>輸出旗標的細節請看<a href="/zh-TW/guides/reports/">產生報告指南</a>；收到供應者 SBOM 後的驗證方式請看<a href="/zh-TW/guides/supplier-sbom/">供應者 SBOM 驗證</a>。</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="where-outputs-go">產出物存放位置</h2><a class="sl-anchor-link" href="#where-outputs-go"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “產出物存放位置”</span></a></div>
+<p>每次掃描都隔離在自己的 <code dir="auto">{Project}_{Version}/</code> 子資料夾裡，因此同一次執行產生的檔案會集中在一起，CLI 也絕不會弄亂它所掃描的原始碼樹。這個子資料夾會建立在某個基準目錄底下：</p>
+<ul>
+<li><strong>CLI</strong> (<code dir="auto">scan-sbom.sh</code>)：基準目錄就是你執行指令時所在的目錄。可用 <code dir="auto">--output-dir &#x3C;dir></code>（別名 <code dir="auto">-o</code>）覆寫。</li>
+<li><strong>桌面版應用程式與網頁介面</strong>：基準目錄是 <code dir="auto">~/sbom-output</code>（Windows 上是 <code dir="auto">C:\Users\&#x3C;you>\sbom-output</code>）。可用 <code dir="auto">SBOM_OUTPUT_DIR</code> 環境變數覆寫。</li>
+</ul>
+<p>使用 <code dir="auto">--git</code> 或壓縮檔輸入時，clone 與解壓縮都在暫存目錄裡進行，結束時會清除，最後只留下輸出的子資料夾。</p>
+<p>重新掃描同一個專案與版本時，預設會覆寫它的子資料夾，只保留最新結果。想改成每次執行都保留，就加上 <code dir="auto">--timestamp</code>：它會在資料夾名稱後面加上 <code dir="auto">_YYYYMMDD-HHMMSS</code>，例如 <code dir="auto">MyApp_1.0.0_20260626-143000/</code>。這個旗標只改資料夾名稱，不動 SBOM 的檔名與位元組內容，所以可以和 <code dir="auto">--byte-stable</code> 一起使用。</p>
+<p>想恢復先前的平鋪配置，也就是所有檔案直接寫在基準目錄、不建立每次執行的子資料夾，請設定 <code dir="auto">SBOM_OUTPUT_FLAT=1</code>。這是給仍然預期舊路徑的 CI 使用的。</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="固定掃描器映像檔版本">固定掃描器映像檔版本</h2><a class="sl-anchor-link" href="#固定掃描器映像檔版本"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “固定掃描器映像檔版本”</span></a></div>
+<p>用 <code dir="auto">SBOM_SCANNER_IMAGE</code> 覆寫掃描器映像檔。</p>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="bash"><code><div class="ec-line"><div class="code"><span style="--0:#24292E;--1:#E1E4E8">SBOM_SCANNER_IMAGE</span><span style="--0:#BF3441;--1:#F97583">=</span><span style="--0:#032F62;--1:#9ECBFF">"ghcr.io/sktelecom/bomlens:1.8.0"</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#6F42C1;--1:#B392F0">\</span></div></div><div class="ec-line"><div class="code"><span class="indent">  </span><span style="--0:#032F62;--1:#9ECBFF">./scripts/scan-sbom.sh</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#005CC5;--1:#79B8FF">--project</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">"MyApp"</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#005CC5;--1:#79B8FF">--version</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">"1.0.0"</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#005CC5;--1:#79B8FF">--generate-only</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="SBOM_SCANNER_IMAGE=&#x22;ghcr.io/sktelecom/bomlens:1.8.0&#x22; \  ./scripts/scan-sbom.sh --project &#x22;MyApp&#x22; --version &#x22;1.0.0&#x22; --generate-only"><div></div></button></div></figure></div>
+<div class="sl-heading-wrapper level-h2"><h2 id="troubleshooting">疑難排解</h2><a class="sl-anchor-link" href="#troubleshooting"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “疑難排解”</span></a></div>
+<div class="sl-heading-wrapper level-h3"><h3 id="windows看不到任何產出物">Windows：看不到任何產出物</h3><a class="sl-anchor-link" href="#windows看不到任何產出物"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “Windows：看不到任何產出物”</span></a></div>
+<p>掃描結束了卻找不到輸出檔案時，請確認你執行指令的資料夾位在 Docker 的檔案共享路徑內。家目錄 (<code dir="auto">C:\Users\...</code>) 底下的路徑在 Rancher Desktop 與 Docker Desktop 都預設共享。在未共享的位置執行時，容器無法把結果寫回主機。</p>
+<div class="sl-heading-wrapper level-h3"><h3 id="docker-權限錯誤-linuxwsl2">Docker 權限錯誤 (Linux/WSL2)</h3><a class="sl-anchor-link" href="#docker-權限錯誤-linuxwsl2"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “Docker 權限錯誤 (Linux/WSL2)”</span></a></div>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="plaintext"><code><div class="ec-line"><div class="code"><span style="--0:#24292e;--1:#e1e4e8">Got permission denied while trying to connect to the Docker daemon</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="Got permission denied while trying to connect to the Docker daemon"><div></div></button></div></figure></div>
+<p>在使用 Rancher Desktop 或 Docker Desktop 的 Windows/macOS 上不會遇到這個問題。請把你的使用者加入 <code dir="auto">docker</code> 群組。</p>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="bash"><code><div class="ec-line"><div class="code"><span style="--0:#6F42C1;--1:#B392F0">sudo</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">usermod</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#005CC5;--1:#79B8FF">-aG</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">docker</span><span style="--0:#24292E;--1:#E1E4E8"> $USER</span></div></div><div class="ec-line"><div class="code"><span style="--0:#6F42C1;--1:#B392F0">newgrp</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">docker</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="sudo usermod -aG docker $USERnewgrp docker"><div></div></button></div></figure></div>
+<div class="sl-heading-wrapper level-h3"><h3 id="磁碟空間不足">磁碟空間不足</h3><a class="sl-anchor-link" href="#磁碟空間不足"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “磁碟空間不足”</span></a></div>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="plaintext"><code><div class="ec-line"><div class="code"><span style="--0:#24292e;--1:#e1e4e8">no space left on device</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="no space left on device"><div></div></button></div></figure></div>
+<p>清理 Docker 快取。在終端機執行：</p>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="bash"><code><div class="ec-line"><div class="code"><span style="--0:#6F42C1;--1:#B392F0">docker</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">system</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#032F62;--1:#9ECBFF">prune</span><span style="--0:#24292E;--1:#E1E4E8"> </span><span style="--0:#005CC5;--1:#79B8FF">-f</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="docker system prune -f"><div></div></button></div></figure></div>
+<p>使用 Rancher Desktop 或 Docker Desktop 的話，也可以在應用程式本身的偏好設定 (Preferences) 畫面做同樣的清理。</p>
+<div class="sl-heading-wrapper level-h3"><h3 id="其他問題">其他問題</h3><a class="sl-anchor-link" href="#其他問題"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “其他問題”</span></a></div>
+<ol>
+<li>用 <code dir="auto">VERBOSE=true ./tests/test-scan.sh</code> 查看詳細日誌。</li>
+<li>更新 Docker 映像檔：<code dir="auto">docker pull ghcr.io/sktelecom/bomlens:latest</code>。</li>
+<li>如果仍然失敗，請附上你的環境資訊與日誌，開一則 <a href="https://github.com/sktelecom/bomlens/issues">GitHub Issue</a>。</li>
+</ol>
+<p>各模式的使用方式請看<a href="/zh-TW/guides/by-input/">依輸入類型的指南</a>；產出物的種類請看<a href="/zh-TW/reference/artifacts/">產出物參考</a>；程式語言偵測請看<a href="/zh-TW/reference/ecosystems/">支援的生態系</a>。</p></div><footer class="sl-flex astro-ddtxxk7k"><div class="meta sl-flex astro-ddtxxk7k"><a href="https://github.com/sktelecom/bomlens/edit/main/docs/reference/cli.zh-TW.md" class="sl-flex print:hidden astro-qlekgd3o"><svg aria-hidden="true" class="astro-qlekgd3o astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.2em;"><path d="M22 7.24a1 1 0 0 0-.29-.71l-4.24-4.24a1 1 0 0 0-1.1-.22 1 1 0 0 0-.32.22l-2.83 2.83L2.29 16.05a1 1 0 0 0-.29.71V21a1 1 0 0 0 1 1h4.24a1 1 0 0 0 .76-.29l10.87-10.93L21.71 8c.1-.1.17-.2.22-.33a1 1 0 0 0 0-.24v-.14l.07-.05ZM6.83 20H4v-2.83l9.93-9.93 2.83 2.83L6.83 20ZM18.17 8.66l-2.83-2.83 1.42-1.41 2.82 2.82-1.41 1.42Z"/></svg>編輯頁面</a></div><div class="pagination-links print:hidden astro-b5raizh3" dir="ltr"><a href="/zh-TW/reference/artifacts/" rel="prev" class="astro-b5raizh3"><svg aria-hidden="true" class="astro-b5raizh3 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17 11H9.41l3.3-3.29a1.004 1.004 0 1 0-1.42-1.42l-5 5a1 1 0 0 0-.21.33 1 1 0 0 0 0 .76 1 1 0 0 0 .21.33l5 5a1.002 1.002 0 0 0 1.639-.325 1 1 0 0 0-.219-1.095L9.41 13H17a1 1 0 0 0 0-2Z"/></svg><span class="astro-b5raizh3">前一則<br class="astro-b5raizh3"><span class="link-title astro-b5raizh3">產出物參考</span></span></a><a href="/zh-TW/reference/code-signing-policy/" rel="next" class="astro-b5raizh3"><svg aria-hidden="true" class="astro-b5raizh3 astro-hkc32dio" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17.92 11.62a1.001 1.001 0 0 0-.21-.33l-5-5a1.003 1.003 0 1 0-1.42 1.42l3.3 3.29H7a1 1 0 0 0 0 2h7.59l-3.3 3.29a1.002 1.002 0 0 0 .325 1.639 1 1 0 0 0 1.095-.219l5-5a1 1 0 0 0 .21-.33 1 1 0 0 0 0-.76Z"/></svg><span class="astro-b5raizh3">下一則<br class="astro-b5raizh3"><span class="link-title astro-b5raizh3">Code signing policy</span></span></a></div></footer><script type="module" src="/_astro/Mermaid.astro_astro_type_script_index_0_lang.C3dSJKuK.js"></script><script type="module">var e=()=>{document.querySelectorAll(`.expressive-code pre`).forEach(e=>{e.scrollWidth>e.clientWidth?e.setAttribute(`tabindex`,`0`):e.removeAttribute(`tabindex`)})};e(),window.addEventListener(`resize`,e);</script><p class="site-copyright astro-jo6i4kqk"><a href="https://owasp.org/www-project-bomlens/" class="astro-jo6i4kqk">OWASP BomLens</a>，OWASP Incubator 專案 &middot;<a href="https://github.com/sktelecom/bomlens/blob/main/CONTRIBUTING.md" class="astro-jo6i4kqk">貢獻方式</a></p><p class="site-copyright astro-jo6i4kqk">Copyright &copy; 2026 SK Telecom Co., Ltd. &middot;<a href="https://github.com/sktelecom/bomlens/blob/main/LICENSE" class="astro-jo6i4kqk">Apache-2.0</a> &middot;<a href="https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md" class="astro-jo6i4kqk">Third-party licenses</a></p></div></div></main></div></div></div></div></body></html>
